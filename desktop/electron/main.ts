@@ -19,6 +19,7 @@ function createWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: false,
+      webSecurity: false,
     },
   });
 
@@ -419,6 +420,19 @@ ipcMain.handle('app:get-pictures-path', () => {
   }
 });
 
+ipcMain.handle('app:get-videos-path', () => {
+  try {
+    const videosPath = app.getPath('videos');
+    const myStudioPath = path.join(videosPath, 'MyStudio');
+    if (!fs.existsSync(myStudioPath)) {
+      fs.mkdirSync(myStudioPath, { recursive: true });
+    }
+    return myStudioPath;
+  } catch (e) {
+    return 'C:\\Videos\\MyStudio';
+  }
+});
+
 ipcMain.handle('recording:select-folder', async () => {
   const result = await dialog.showOpenDialog({
     properties: ['openDirectory', 'createDirectory']
@@ -431,12 +445,103 @@ ipcMain.handle('recording:select-folder', async () => {
 
 ipcMain.handle('recording:start', async (event, pathStr: string, settingsStr: string) => {
   if (!nativeEngine || !nativeEngine.startRecording) return false;
-  return nativeEngine.startRecording(pathStr, settingsStr);
+  
+  try {
+    const dir = path.dirname(pathStr);
+    if (!fs.existsSync(dir)) {
+      fs.mkdirSync(dir, { recursive: true });
+    }
+  } catch (e) {
+    console.error("Failed to create recording directory:", e);
+  }
+
+  return nativeEngine.startRecording(pathStr, typeof settingsStr === 'object' ? JSON.stringify(settingsStr) : settingsStr);
 });
 
 ipcMain.handle('recording:stop', async () => {
   if (nativeEngine && nativeEngine.stopRecording) {
     nativeEngine.stopRecording();
+  }
+});
+
+ipcMain.handle('recording:pause', async () => {
+  if (nativeEngine && nativeEngine.pauseRecording) {
+    nativeEngine.pauseRecording();
+  }
+});
+
+ipcMain.handle('recording:resume', async () => {
+  if (nativeEngine && nativeEngine.resumeRecording) {
+    nativeEngine.resumeRecording();
+  }
+});
+
+ipcMain.handle('recording:save-frontend', async (event, fullPath: string, buffer: ArrayBuffer, settings?: any) => {
+  try {
+    const tempPath = fullPath + '.temp.webm';
+    fs.writeFileSync(tempPath, Buffer.from(buffer));
+    
+    const ffmpegPath = isDev 
+      ? path.join(__dirname, '../../../engine/third_party/ffmpeg/bin/ffmpeg.exe')
+      : path.join(process.resourcesPath, 'ffmpeg', 'bin', 'ffmpeg.exe');
+
+    let ffmpegArgs = `-c copy`; // Default fast remux for mp4/mkv
+    const ext = path.extname(fullPath).toLowerCase();
+    
+    // Parse settings
+    const vBitrate = settings?.videoBitrateKbps ? `${settings.videoBitrateKbps}k` : '3000k';
+    const aBitrate = settings?.audioBitrateKbps ? `${settings.audioBitrateKbps}k` : '128k';
+    const fps = settings?.fps || 30;
+    
+    // Preset Mapping (Quality = slow, Balanced = medium, Speed = ultrafast)
+    let presetArg = 'medium';
+    if (settings?.preset === 'Quality') presetArg = 'slow';
+    if (settings?.preset === 'Speed') presetArg = 'ultrafast';
+
+    // Bitrate Type Mapping
+    let bitrateArgs = `-b:v ${vBitrate} -b:a ${aBitrate}`;
+    if (settings?.bitrateType === 'CBR') {
+      bitrateArgs += ` -maxrate ${vBitrate} -bufsize ${vBitrate}`;
+    } else if (settings?.bitrateType === 'VBR' && settings?.maxBitrateKbps) {
+      bitrateArgs += ` -maxrate ${settings.maxBitrateKbps}k -bufsize ${settings.videoBitrateKbps * 2}k`;
+    }
+
+    // Encoder Mapping
+    let vCodec = 'libx264';
+    if (settings?.videoEncoder) {
+      if (settings.videoEncoder.includes('NVidia')) vCodec = 'h264_nvenc';
+      else if (settings.videoEncoder.includes('Intel')) vCodec = 'h264_qsv';
+      else if (settings.videoEncoder.includes('AMD')) vCodec = 'h264_amf';
+    }
+
+    if (ext === '.gif') {
+      ffmpegArgs = `-vf "fps=${fps},scale=720:-1:flags=lanczos,split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse" -loop 0`;
+    } else if (ext === '.flv' || ext === '.mov' || settings) {
+      // If settings are explicitly provided, we force a re-encode to apply the bitrate/preset, even for mp4/mkv.
+      let scaleArg = '';
+      if (settings?.resolution?.width && settings?.resolution?.height) {
+        scaleArg = `-vf "scale=${settings.resolution.width}:${settings.resolution.height}"`;
+      }
+      ffmpegArgs = `-c:v ${vCodec} -preset ${presetArg} ${bitrateArgs} ${scaleArg} -c:a aac`;
+    }
+
+    return new Promise((resolve) => {
+      exec(`"${ffmpegPath}" -y -i "${tempPath}" ${ffmpegArgs} "${fullPath}"`, (error, stdout, stderr) => {
+        try { fs.unlinkSync(tempPath); } catch(e) {}
+        
+        if (error) {
+          console.error('FFmpeg remux error:', stderr);
+          // If ffmpeg fails, at least rename the temp file to the final path so the user has the file
+          try { fs.renameSync(tempPath, fullPath); } catch(e) {}
+          resolve(false);
+        } else {
+          resolve(true);
+        }
+      });
+    });
+  } catch (e) {
+    console.error('Failed to save frontend recording:', e);
+    return false;
   }
 });
 
@@ -696,4 +801,215 @@ ipcMain.handle('app:rename-snapshot', async (event, oldPath: string, newName: st
     console.error("Failed to rename snapshot:", e);
   }
   return { success: false };
+});
+
+const { shell } = require('electron');
+
+ipcMain.handle('app:list-recordings', async (event, folderPath: string, prefix: string) => {
+  try {
+    if (!fs.existsSync(folderPath)) {
+      return [];
+    }
+
+    const files = fs.readdirSync(folderPath);
+    const recordings = files
+      .filter(file => {
+        const fileLower = file.toLowerCase();
+        return ['.mp4', '.mkv', '.mov', '.flv', '.gif'].some(ext => fileLower.endsWith(ext));
+      })
+      .map(file => {
+        const filePath = path.join(folderPath, file);
+        const stats = fs.statSync(filePath);
+        return {
+          name: file,
+          path: filePath,
+          mtimeMs: stats.mtimeMs
+        };
+      })
+      .sort((a, b) => b.mtimeMs - a.mtimeMs) // newest first
+      .map(({ name, path }) => ({ name, path }));
+
+    return recordings;
+  } catch (err) {
+    console.error("Failed to list recordings:", err);
+    return [];
+  }
+});
+
+ipcMain.handle('app:delete-recording', async (event, filePath: string) => {
+  try {
+    if (fs.existsSync(filePath)) {
+      fs.unlinkSync(filePath);
+      return true;
+    }
+  } catch(e) {
+    console.error("Failed to delete recording:", e);
+  }
+  return false;
+});
+
+ipcMain.handle('app:rename-recording', async (event, oldPath: string, newName: string) => {
+  try {
+    if (fs.existsSync(oldPath)) {
+      const folderPath = path.dirname(oldPath);
+      if (!newName.toLowerCase().endsWith('.mp4')) {
+         newName += '.mp4';
+      }
+      const newPath = path.join(folderPath, newName);
+      fs.renameSync(oldPath, newPath);
+      return { success: true, newPath, newName };
+    }
+  } catch(e) {
+    console.error("Failed to rename recording:", e);
+  }
+  return { success: false };
+});
+
+
+
+ipcMain.handle('app:open-recording', async (event, filePath: string) => {
+  try {
+    if (fs.existsSync(filePath)) {
+      await shell.openPath(filePath);
+      return true;
+    }
+  } catch(e) {
+    console.error("Failed to open recording:", e);
+  }
+  return false;
+});
+
+ipcMain.handle('app:get-video-thumbnail', async (event, filePath: string) => {
+  try {
+    if (fs.existsSync(filePath)) {
+      const ffmpegPath = isDev 
+        ? path.join(__dirname, '../../../engine/third_party/ffmpeg/bin/ffmpeg.exe')
+        : path.join(process.resourcesPath, 'ffmpeg', 'bin', 'ffmpeg.exe');
+
+      return new Promise((resolve) => {
+        exec(`"${ffmpegPath}" -i "${filePath}" -ss 00:00:00.000 -vframes 1 -vf scale=320:-1 -f image2pipe -vcodec png -`, { encoding: 'buffer', maxBuffer: 1024 * 1024 * 10 }, (error, stdout, stderr) => {
+          let durationStr = "00:00";
+          if (stderr) {
+            const stderrStr = stderr.toString('utf8');
+            const match = stderrStr.match(/Duration:\s(\d+:\d+:\d+)/);
+            if (match) {
+               const parts = match[1].split(':');
+               if (parts[0] === "00") {
+                 durationStr = `${parts[1]}:${parts[2]}`;
+               } else {
+                 durationStr = match[1];
+               }
+            }
+          }
+
+          if ((error && (!stdout || stdout.length === 0)) || !stdout || stdout.length === 0) {
+            console.error('Failed to generate thumbnail for:', filePath);
+            resolve(null);
+          } else {
+            const base64 = stdout.toString('base64');
+            resolve({ dataUrl: `data:image/png;base64,${base64}`, durationStr });
+          }
+        });
+      });
+    }
+  } catch(e) {
+    console.error("Failed to extract video thumbnail:", e);
+  }
+  return null;
+});
+
+// --------------------------------------------------------
+// CUSTOM ALBUMS IPC HANDLERS
+// --------------------------------------------------------
+const getAlbumsBasePath = () => {
+  return path.join(app.getPath('pictures'), 'MyStudio', 'Albums');
+};
+
+ipcMain.handle('app:create-album', async (event, albumName: string) => {
+  try {
+    const albumPath = path.join(getAlbumsBasePath(), albumName);
+    if (!fs.existsSync(albumPath)) {
+      fs.mkdirSync(albumPath, { recursive: true });
+      return true;
+    }
+  } catch(e) { console.error(e); }
+  return false;
+});
+
+ipcMain.handle('app:list-albums', async () => {
+  try {
+    const basePath = getAlbumsBasePath();
+    if (!fs.existsSync(basePath)) return [];
+    return fs.readdirSync(basePath, { withFileTypes: true })
+      .filter(dirent => dirent.isDirectory())
+      .map(dirent => ({ name: dirent.name, path: path.join(basePath, dirent.name) }));
+  } catch(e) { console.error(e); return []; }
+});
+
+ipcMain.handle('app:rename-album', async (event, oldName: string, newName: string) => {
+  try {
+    const basePath = getAlbumsBasePath();
+    const oldPath = path.join(basePath, oldName);
+    const newPath = path.join(basePath, newName);
+    if (fs.existsSync(oldPath)) {
+      fs.renameSync(oldPath, newPath);
+      return true;
+    }
+  } catch(e) { console.error(e); }
+  return false;
+});
+
+ipcMain.handle('app:delete-album', async (event, albumName: string) => {
+  try {
+    const albumPath = path.join(getAlbumsBasePath(), albumName);
+    if (fs.existsSync(albumPath)) {
+      fs.rmSync(albumPath, { recursive: true, force: true });
+      return true;
+    }
+  } catch(e) { console.error(e); }
+  return false;
+});
+
+ipcMain.handle('app:add-media-to-album', async (event, albumName: string) => {
+  try {
+    const { dialog } = require('electron');
+    const result = await dialog.showOpenDialog({
+      properties: ['openFile', 'multiSelections'],
+      filters: [
+        { name: 'Media', extensions: ['jpg', 'jpeg', 'png', 'mp4', 'webm', 'mkv'] }
+      ]
+    });
+    if (!result.canceled && result.filePaths.length > 0) {
+      const albumPath = path.join(getAlbumsBasePath(), albumName);
+      if (!fs.existsSync(albumPath)) fs.mkdirSync(albumPath, { recursive: true });
+      for (const filePath of result.filePaths) {
+        const destPath = path.join(albumPath, path.basename(filePath));
+        fs.copyFileSync(filePath, destPath);
+      }
+      return true;
+    }
+  } catch(e) { console.error(e); }
+  return false;
+});
+
+ipcMain.handle('app:list-album-media', async (event, albumName: string) => {
+  try {
+    const albumPath = path.join(getAlbumsBasePath(), albumName);
+    if (!fs.existsSync(albumPath)) return [];
+    
+    const files = fs.readdirSync(albumPath);
+    const media = files.map(file => {
+      const filePath = path.join(albumPath, file);
+      const ext = path.extname(file).toLowerCase();
+      const stats = fs.statSync(filePath);
+      
+      let type: 'image' | 'video' | 'unknown' = 'unknown';
+      if (['.jpg', '.jpeg', '.png'].includes(ext)) type = 'image';
+      if (['.mp4', '.webm', '.mkv'].includes(ext)) type = 'video';
+      
+      return { name: file, path: filePath, type, mtimeMs: stats.mtimeMs };
+    }).filter(m => m.type !== 'unknown').sort((a, b) => b.mtimeMs - a.mtimeMs);
+    
+    return media;
+  } catch(e) { console.error(e); return []; }
 });

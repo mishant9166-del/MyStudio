@@ -241,10 +241,111 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
 
   // Sync Layout to Native Engine for Recording
   useEffect(() => {
-    if (activeScene) {
-      window.electronAPI.updateRecordingLayout(JSON.stringify(activeScene));
-    }
+    const syncLayout = () => {
+      if (activeScene) {
+        window.electronAPI.updateRecordingLayout(JSON.stringify(activeScene));
+      }
+    };
+    
+    // Sync on scene change
+    syncLayout();
+
+    // Resync when recording starts, in case the native engine resets its layout state
+    window.addEventListener('recording-started', syncLayout);
+    return () => window.removeEventListener('recording-started', syncLayout);
   }, [activeScene]);
+
+  // Frontend MediaRecorder Fallback
+  useEffect(() => {
+    let mediaRecorder: MediaRecorder | null = null;
+    let recordedChunks: Blob[] = [];
+
+    const handleStart = (e: Event) => {
+      const customEvent = e as CustomEvent;
+      const { settings, fullPath } = customEvent.detail || {};
+      if (!settings || !fullPath || !canvasRef.current) return;
+      
+      try {
+        // Capture at desired FPS (default 30)
+        const stream = (canvasRef.current as any).captureStream(settings.fps || 30);
+        
+        // Prioritize hardware-accelerated H264 (avc1) in Chrome, fallback to VP9
+        let mimeType = 'video/webm;codecs=vp9';
+        if (MediaRecorder.isTypeSupported('video/x-matroska;codecs=avc1')) {
+          mimeType = 'video/x-matroska;codecs=avc1';
+        } else if (MediaRecorder.isTypeSupported('video/webm;codecs=h264')) {
+          mimeType = 'video/webm;codecs=h264';
+        }
+        
+        mediaRecorder = new MediaRecorder(stream, {
+          mimeType,
+          videoBitsPerSecond: (settings.videoBitrateKbps || 3000) * 1000
+        });
+
+        mediaRecorder.ondataavailable = (event) => {
+          if (event.data && event.data.size > 0) {
+            recordedChunks.push(event.data);
+          }
+        };
+
+        mediaRecorder.onstop = async () => {
+          const blob = new Blob(recordedChunks, { type: mimeType });
+          recordedChunks = [];
+          try {
+            const buffer = await blob.arrayBuffer();
+            const success = await window.electronAPI.saveFrontendRecording(fullPath, buffer, settings);
+            if (success) {
+               // Notify gallery that the file has been successfully written
+               window.dispatchEvent(new Event('recording-stopped-successfully'));
+            } else {
+               console.error("Failed to save frontend recording file.");
+               window.dispatchEvent(new Event('recording-stopped-error'));
+            }
+          } catch (err) {
+            console.error("Error generating frontend recording buffer:", err);
+            window.dispatchEvent(new Event('recording-stopped-error'));
+          }
+        };
+
+        mediaRecorder.start(1000);
+      } catch (err) {
+        console.error("Failed to start MediaRecorder:", err);
+      }
+    };
+
+    const handleStop = () => {
+      if (mediaRecorder && mediaRecorder.state !== 'inactive') {
+        mediaRecorder.stop();
+      }
+    };
+
+    const handlePause = () => {
+      if (mediaRecorder && mediaRecorder.state === 'recording') {
+        mediaRecorder.pause();
+      }
+    };
+
+    const handleResume = () => {
+      if (mediaRecorder && mediaRecorder.state === 'paused') {
+        mediaRecorder.resume();
+      }
+    };
+
+    window.addEventListener('recording-started', handleStart);
+    window.addEventListener('recording-stopped', handleStop);
+    window.addEventListener('recording-paused', handlePause);
+    window.addEventListener('recording-resumed', handleResume);
+
+    return () => {
+      window.removeEventListener('recording-started', handleStart);
+      window.removeEventListener('recording-stopped', handleStop);
+      window.removeEventListener('recording-paused', handlePause);
+      window.removeEventListener('recording-resumed', handleResume);
+      if (mediaRecorder && mediaRecorder.state !== 'inactive') {
+        mediaRecorder.stop();
+      }
+    };
+  }, []);
 
   // 2. Compositor Loop
   useEffect(() => {

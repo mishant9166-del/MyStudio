@@ -8,7 +8,7 @@ import { MoreVertical, ListVideo, Video, Radio, Camera, MicOff, Maximize, Grid2X
 const SHUTTER_AUDIO = new Audio('/mixkit-camera-shutter-hard-click-1430.wav');
 
 export const Controls = ({ onOpenSettings }: { onOpenSettings: () => void }) => {
-  const { isRecording, startRecording, stopRecording } = useRecording();
+  const { isRecording, isPaused, isSaving, recordingTime, startRecording, stopRecording, pauseRecording, resumeRecording } = useRecording();
   const { isStreaming, startStreaming, stopStreaming } = useStreaming();
   const { isVCamActive, startVirtualCamera, stopVirtualCamera } = useVirtualCamera();
 
@@ -166,14 +166,57 @@ export const Controls = ({ onOpenSettings }: { onOpenSettings: () => void }) => 
         {/* Center Action Cluster */}
         <div className="flex items-center justify-center space-x-4 flex-1">
 
-          {/* Record Video Button */}
-          <button
-            onClick={isRecording ? stopRecording : startRecording}
-            className={`w-9 h-9 rounded-full flex items-center justify-center transition-all ${isRecording ? 'bg-red-50 text-red-500' : 'text-slate-300 hover:bg-slate-100 hover:text-slate-500'}`}
-            title={isRecording ? "Stop Recording" : "Start Recording"}
-          >
-            <Video className="w-[25px] h-[25px] fill-current" strokeWidth={2} />
-          </button>
+          {/* Record Video Area */}
+          <div className="relative flex items-center justify-center w-9 h-9">
+            {isRecording && (
+              <div className="absolute right-full mr-3 flex items-center space-x-3">
+                <span className="text-[13px] font-medium text-slate-500 font-mono tracking-wider">
+                  {String(Math.floor(recordingTime / 60)).padStart(2, '0')}:{String(recordingTime % 60).padStart(2, '0')}
+                </span>
+                <button 
+                  onClick={isPaused ? resumeRecording : pauseRecording}
+                  className={`w-7 h-7 rounded-full border-2 ${isPaused ? 'border-[#00a9eb] bg-blue-50' : 'border-slate-400 hover:bg-slate-100'} flex items-center justify-center transition-colors`} 
+                  title={isPaused ? "Resume Recording" : "Pause Recording"}
+                >
+                  {isPaused ? (
+                    <div className="w-0 h-0 border-t-[4px] border-t-transparent border-l-[6px] border-l-[#00a9eb] border-b-[4px] border-b-transparent ml-0.5"></div>
+                  ) : (
+                    <div className="flex space-x-[2px]">
+                      <div className="w-[2px] h-[10px] bg-slate-400 rounded-full"></div>
+                      <div className="w-[2px] h-[10px] bg-slate-400 rounded-full"></div>
+                    </div>
+                  )}
+                </button>
+              </div>
+            )}
+            
+            {isRecording ? (
+              <button
+                onClick={stopRecording}
+                className="relative flex items-center justify-center transition-transform hover:scale-105"
+                title="Stop recording"
+              >
+                <Video className="w-[25px] h-[25px] text-[#ff6b6b] fill-current" strokeWidth={0} />
+                <div className="absolute top-[2px] left-[2px] w-[5px] h-[5px] bg-[#8ba0ad] border border-white"></div>
+              </button>
+            ) : isSaving ? (
+              <button
+                disabled
+                className="w-9 h-9 rounded-full flex items-center justify-center text-[#ff6b6b] animate-spin cursor-not-allowed"
+                title="Saving Recording..."
+              >
+                <div className="w-[22px] h-[22px] border-[3px] border-[#ff6b6b] border-t-transparent rounded-full"></div>
+              </button>
+            ) : (
+              <button
+                onClick={startRecording}
+                className="w-9 h-9 rounded-full flex items-center justify-center transition-all text-slate-300 hover:bg-slate-100 hover:text-slate-500"
+                title="Start Recording"
+              >
+                <Video className="w-[25px] h-[25px] fill-current" strokeWidth={2} />
+              </button>
+            )}
+          </div>
 
           {/* Massive Broadcast Button */}
           <button
