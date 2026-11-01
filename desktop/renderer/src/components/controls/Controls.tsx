@@ -4,6 +4,7 @@ import { useRecording } from '../../context/RecordingContext';
 import { useStreaming } from '../../context/StreamingContext';
 import { useVirtualCamera } from '../../context/VirtualCameraContext';
 import { MoreVertical, ListVideo, Video, Radio, Camera, MicOff, Maximize, Grid2X2, MonitorOff, Settings } from 'lucide-react';
+import { StreamConfigModal } from '../streaming/StreamConfigModal';
 
 const SHUTTER_AUDIO = new Audio('/mixkit-camera-shutter-hard-click-1430.wav');
 
@@ -13,6 +14,7 @@ export const Controls = ({ onOpenSettings }: { onOpenSettings: () => void }) => 
   const { isVCamActive, startVirtualCamera, stopVirtualCamera } = useVirtualCamera();
 
   const [showDisplayMenu, setShowDisplayMenu] = useState(false);
+  const [showStreamingModal, setShowStreamingModal] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [countdown, setCountdown] = useState<number | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -220,9 +222,9 @@ export const Controls = ({ onOpenSettings }: { onOpenSettings: () => void }) => 
 
           {/* Massive Broadcast Button */}
           <button
-            onClick={isStreaming ? stopStreaming : startStreaming}
+            onClick={() => setShowStreamingModal(true)}
             className={`w-11 h-11 rounded-full flex items-center justify-center text-white transition-transform ${isStreaming ? 'bg-red-500 hover:bg-red-600 animate-pulse' : 'bg-[#1bc1ff] hover:bg-[#00a9eb] hover:scale-105'}`}
-            title={isStreaming ? "Stop Streaming" : "Start Streaming"}
+            title="Configure Stream"
           >
             <Radio className="w-7 h-7" strokeWidth={2.5} />
           </button>
@@ -249,6 +251,10 @@ export const Controls = ({ onOpenSettings }: { onOpenSettings: () => void }) => 
         </div>
 
       </div>
+
+      {showStreamingModal && (
+        <StreamConfigModal onClose={() => setShowStreamingModal(false)} />
+      )}
     </>
   );
 };

@@ -56,8 +56,16 @@ function App() {
     const handleOpenMenu = () => {
       setActiveSidebarTab('sources');
     };
+    const handleSelectSource = (e: Event) => {
+      const customEvent = e as CustomEvent;
+      setSelectedSourceId(customEvent.detail);
+    };
     window.addEventListener('open-source-menu', handleOpenMenu);
-    return () => window.removeEventListener('open-source-menu', handleOpenMenu);
+    window.addEventListener('select-source', handleSelectSource);
+    return () => {
+      window.removeEventListener('open-source-menu', handleOpenMenu);
+      window.removeEventListener('select-source', handleSelectSource);
+    };
   }, []);
 
   const RightPanel = (
@@ -75,7 +83,7 @@ function App() {
       {activeSidebarTab === 'streaming' && <StreamingSettings onClose={() => setActiveSidebarTab(null)} />}
       {activeSidebarTab === 'presets' && <PresetsPanel selectedSourceId={selectedSourceId} onSelectSource={setSelectedSourceId} />}
       {activeSidebarTab === 'audio' && <AudioMixer />}
-      {activeSidebarTab === 'effects' && <EffectsPanel />}
+      {activeSidebarTab === 'effects' && <EffectsPanel selectedSourceId={selectedSourceId} />}
       {activeSidebarTab === 'time' && <TimePanel />}
       {activeSidebarTab === 'background' && <BackgroundPanel />}
       {activeSidebarTab === 'lowerthirds' && <LowerThirdsPanel />}

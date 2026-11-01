@@ -56,6 +56,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
 
   // ----------------------------------------------------
+  // APP UTILS
+  // ----------------------------------------------------
+  openExternal: (url: string) => ipcRenderer.invoke('app:open-external', url),
+
+  // ----------------------------------------------------
   // RECORDING
   // ----------------------------------------------------
   getPicturesPath: () => ipcRenderer.invoke('app:get-pictures-path'),

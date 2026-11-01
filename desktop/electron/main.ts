@@ -404,6 +404,14 @@ app.whenReady().then(() => {
 });
 
 // --------------------------------------------------------
+// APP IPC HANDLERS
+// --------------------------------------------------------
+ipcMain.handle('app:open-external', async (event, url: string) => {
+  const { shell } = require('electron');
+  await shell.openExternal(url);
+});
+
+// --------------------------------------------------------
 // RECORDING IPC HANDLERS
 // --------------------------------------------------------
 

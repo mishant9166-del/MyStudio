@@ -21,7 +21,7 @@ const TABS = [
   { id: 'recordings', label: 'Recordings', icon: Video },
   { id: 'video', label: 'Video', icon: Camera },
   { id: 'audio', label: 'Audio', icon: Volume2 },
-  { id: 'network', label: 'Network', icon: Globe },
+  // { id: 'network', label: 'Network', icon: Globe },
   { id: 'game', label: 'Game', icon: Gamepad2 },
   { id: 'desktop', label: 'Desktop', icon: Monitor },
   { id: 'rtmp-streaming', label: 'RTMP Streaming', icon: Radio },
@@ -143,6 +143,7 @@ export const SettingsModal = ({ onClose, onOpenAuth, initialTab = 'general', use
   const [maxBitrate, setMaxBitrate] = useState(() => localStorage.getItem('mystudio_recording_max_bitrate') || '20000');
   const [useRecommendedBitrate, setUseRecommendedBitrate] = useState(() => localStorage.getItem('mystudio_recording_use_recommended_bitrate') !== 'false'); // default true
   const [recordingPreset, setRecordingPreset] = useState(() => localStorage.getItem('mystudio_recording_preset') || 'Quality');
+  const [recordingFramerate, setRecordingFramerate] = useState(() => localStorage.getItem('mystudio_recording_framerate') || '30');
   const [audioBitrate, setAudioBitrate] = useState(() => localStorage.getItem('mystudio_recording_audio_bitrate') || '128');
 
   useEffect(() => {
@@ -1176,8 +1177,8 @@ export const SettingsModal = ({ onClose, onOpenAuth, initialTab = 'general', use
               <div className="flex items-center justify-between mb-8">
                 <h1 className="text-lg font-light text-slate-600">Desktop Settings</h1>
                 <button className="flex items-center space-x-1.5 text-[#00a9eb] hover:text-[#0092cc] text-xs font-medium">
-                  <HelpCircle className="w-4 h-4 fill-current text-white" strokeWidth={1} />
-                  <span>Learn how to use Desktop Capture</span>
+                  {/* <HelpCircle className="w-4 h-4 fill-current text-white" strokeWidth={1} /> */}
+                  {/* <span>Learn how to use Desktop Capture</span> */}
                 </button>
               </div>
               
