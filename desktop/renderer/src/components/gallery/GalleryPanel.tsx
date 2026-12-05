@@ -9,6 +9,7 @@ export const GalleryPanel = () => {
   interface MediaFile {
     name: string;
     path: string;
+    type?: 'image' | 'video';
     dataUrl?: string; // For images
     duration?: string; // For videos
   }
@@ -23,6 +24,10 @@ export const GalleryPanel = () => {
   useEffect(() => {
     const loadSnapshots = async () => {
       let folderPath = localStorage.getItem('mystudio_snapshot_path');
+      const isMac = (window as any).electronAPI?.platform === 'darwin' || navigator.userAgent.includes('Mac');
+      if (isMac && folderPath && /^[a-zA-Z]:\\/.test(folderPath)) {
+        folderPath = null;
+      }
       if (!folderPath && (window as any).electronAPI?.getPicturesPath) {
         folderPath = await (window as any).electronAPI.getPicturesPath();
       }
@@ -711,7 +716,7 @@ export const GalleryPanel = () => {
               
               <div className="flex items-center justify-end space-x-2">
                 <button 
-                  onClick={() => setDeleteConfirm({ show: false, filePath: '' })}
+                  onClick={() => setDeleteConfirm({ show: false, filePath: '', type: 'snapshot' })}
                   className="px-4 py-1.5 rounded-lg text-[11px] font-semibold text-slate-600 hover:bg-slate-100 transition-colors"
                 >
                   Cancel

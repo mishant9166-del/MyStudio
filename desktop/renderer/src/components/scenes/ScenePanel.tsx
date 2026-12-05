@@ -1,6 +1,8 @@
 import { useState, useRef, useEffect } from 'react';
 import { Plus, ChevronRight, ChevronLeft, Layers, Trash2, Camera, Monitor, FileText, Image as ImageIcon } from 'lucide-react';
 import { useScenes } from '../../context/SceneContext';
+import { useTime } from '../../context/TimeContext';
+import { drawTimeOverlays } from '../time/TimeRenderer';
 import type { Scene } from '../../../../../shared/types';
 import { getPdfPageAsCanvas } from '../../services/pdfService';
 
@@ -38,10 +40,10 @@ const LiveThumbnail = () => {
 
 const StaticThumbnail = ({ scene }: { scene: Scene }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const { getTimeStateForScene } = useTime();
+  const sceneTime = getTimeStateForScene(scene.id);
 
   useEffect(() => {
-    if (scene.sources.length === 0) return;
-    
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
@@ -55,6 +57,21 @@ const StaticThumbnail = ({ scene }: { scene: Scene }) => {
     ctx.fillRect(0, 0, 160, 90);
 
     const scale = 160 / 1920;
+
+    const drawOverlaysIfAny = () => {
+      if (sceneTime && (sceneTime.clock.enabled || sceneTime.stopwatch.enabled || sceneTime.timer.enabled)) {
+        ctx.save();
+        ctx.scale(scale, scale);
+        drawTimeOverlays(ctx, sceneTime, 1920, 1080, false);
+        ctx.restore();
+      }
+    };
+
+    if (scene.sources.length === 0) {
+      drawOverlaysIfAny();
+      return;
+    }
+
     const sortedSources = [...scene.sources].sort((a, b) => a.zIndex - b.zIndex);
 
     const loadPromises = sortedSources.map(async (source) => {
@@ -124,9 +141,11 @@ const StaticThumbnail = ({ scene }: { scene: Scene }) => {
 
         ctx.restore();
       });
+
+      drawOverlaysIfAny();
     });
 
-  }, [scene.sources]);
+  }, [scene.sources, sceneTime]);
 
 
   return <canvas ref={canvasRef} className="absolute inset-0 w-full h-full object-contain pointer-events-none opacity-100" />;

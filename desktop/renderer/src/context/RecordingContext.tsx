@@ -19,7 +19,6 @@ export const RecordingProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const [isPaused, setIsPaused] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [recordingTime, setRecordingTime] = useState(0);
-
   useEffect(() => {
     const handleSaved = () => setIsSaving(false);
     window.addEventListener('recording-stopped-successfully', handleSaved);
@@ -54,7 +53,11 @@ export const RecordingProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   const startRecording = async () => {
     // Read latest settings from local storage, fallback to defaults
+    const isMac = (window as any).electronAPI?.platform === 'darwin' || navigator.userAgent.includes('Mac');
     let folderPath = localStorage.getItem('mystudio_recording_path');
+    if (isMac && folderPath && /^[a-zA-Z]:\\/.test(folderPath)) {
+      folderPath = null;
+    }
     if (!folderPath && (window as any).electronAPI?.getVideosPath) {
       folderPath = await (window as any).electronAPI.getVideosPath();
     }

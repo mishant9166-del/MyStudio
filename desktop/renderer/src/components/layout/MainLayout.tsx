@@ -1,5 +1,6 @@
 import React from 'react';
-import { Volume2, Clock, Wand2, Image as ImageIcon, Images, Maximize, ChevronRightCircle, Info } from 'lucide-react';
+import { Volume2, VolumeX, Clock, Wand2, Image as ImageIcon, Images, Maximize, ChevronRightCircle, Info } from 'lucide-react';
+import { useAudio } from '../../context/AudioContext';
 
 export const MainLayout: React.FC<{
   header: React.ReactNode;
@@ -10,6 +11,7 @@ export const MainLayout: React.FC<{
   activeSidebarTab: 'presets' | 'effects' | 'time' | 'background' | 'sources' | 'audio' | 'settings' | 'streaming' | 'vcam' | 'lowerthirds' | 'magic' | 'gallery' | 'arrangement' | null;
   onTabChange: (tab: 'presets' | 'effects' | 'time' | 'background' | 'sources' | 'audio' | 'settings' | 'streaming' | 'vcam' | 'lowerthirds' | 'magic' | 'gallery' | 'arrangement' | null) => void;
 }> = ({ header, preview, controls, scenes, rightPanel, activeSidebarTab, onTabChange }) => {
+  const { state: audioState } = useAudio();
 
   return (
     <div className="flex flex-col h-screen bg-slate-50 text-slate-800 font-sans selection:bg-cyan-100">
@@ -46,7 +48,7 @@ export const MainLayout: React.FC<{
         </div>
 
         {/* Right Sidebar Flyout */}
-        <aside className={`${activeSidebarTab !== null ? 'w-[240px] border-l' : 'w-0 border-none overflow-hidden'} bg-white border-slate-200 shadow-xl z-20 flex flex-col shrink-0 transition-all duration-300`}>
+        <aside className={`${activeSidebarTab !== null ? 'w-[260px] border-l' : 'w-0 border-none overflow-hidden'} bg-white border-slate-200 shadow-xl z-20 flex flex-col shrink-0 transition-all duration-300`}>
           {rightPanel}
         </aside>
 
@@ -70,9 +72,13 @@ export const MainLayout: React.FC<{
             <button
               onClick={() => onTabChange(activeSidebarTab === 'audio' ? null : 'audio')}
               className={`w-full aspect-square flex items-center justify-center transition-colors ${activeSidebarTab === 'audio' ? 'bg-[#00B4FF] text-white' : 'text-slate-400 hover:bg-slate-100 hover:text-slate-600'}`}
-              title="Audio"
+              title={audioState.globalSound ? "Audio" : "Audio (Muted)"}
             >
-              <Volume2 className="w-5 h-5" strokeWidth={2.5} />
+              {audioState.globalSound ? (
+                <Volume2 className="w-5 h-5" strokeWidth={2.5} />
+              ) : (
+                <VolumeX className="w-5 h-5" strokeWidth={2.5} />
+              )}
             </button>
 
             {/* 3. Squiggle */}

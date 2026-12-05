@@ -23,3 +23,12 @@ body {
 }
 
 .animate-shutter { animation: shutter 300ms ease-in-out forwards; }
+
+@keyframes marquee-scroll {
+  0% {
+    transform: translateX(0%);
+  }
+  100% {
+    transform: translateX(-50%);
+  }
+}

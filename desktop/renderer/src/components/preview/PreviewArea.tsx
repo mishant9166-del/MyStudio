@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { useScenes } from '../../context/SceneContext';
+import { useTime } from '../../context/TimeContext';
 import { drawLowerThird } from '../effects/LowerThirdRenderer';
+import { drawTimeOverlays, activeTimeOverlayBounds } from '../time/TimeRenderer';
 import { v4 as uuidv4 } from 'uuid';
 
 import { getPdfPageAsCanvas, hasPdfCached } from '../../services/pdfService';
@@ -14,6 +16,13 @@ interface Props {
 
 export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
   const { activeScene, dispatch } = useScenes();
+  const { state: timeState, setClockPos, setStopwatchPos, setTimerPos } = useTime();
+  const timeStateRef = useRef(timeState);
+  useEffect(() => {
+    timeStateRef.current = timeState;
+  }, [timeState]);
+  const [draggingTimeOverlay, setDraggingTimeOverlay] = useState<'clock' | 'stopwatch' | 'timer' | null>(null);
+  const dragStartTimeOverlay = useRef({ x: 0, y: 0, sourceX: 0, sourceY: 0 });
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const lastTimeRef = useRef<number>(performance.now());
   const scrollOffsetsRef = useRef<Record<string, number>>({});
@@ -113,40 +122,104 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
         neededStreams.add(source.id);
         if (!activeStreams.current.has(source.id)) {
           activeStreams.current.add(source.id);
-          window.electronAPI.startCamera(source.deviceId, source.id).catch(console.error);
-          
-          window.electronAPI.onVideoFrame(source.id, async (buffer, width, height) => {
-            // BGRA -> RGBA Fast Swap
-            const rgba = new Uint8ClampedArray(buffer.length);
-            const source32 = new Uint32Array(buffer.buffer, buffer.byteOffset, buffer.byteLength / 4);
-            const dest32 = new Uint32Array(rgba.buffer);
-            for (let i = 0; i < source32.length; i++) {
-              const p = source32[i];
-              dest32[i] = (p & 0xFF00FF00) | ((p & 0x00FF0000) >> 16) | ((p & 0x000000FF) << 16);
+          window.electronAPI.startCamera(source.deviceId, source.id).then(started => {
+            if (started) {
+              window.electronAPI.onVideoFrame(source.id, async (buffer, width, height) => {
+                // BGRA -> RGBA Fast Swap
+                const rgba = new Uint8ClampedArray(buffer.length);
+                const source32 = new Uint32Array(buffer.buffer, buffer.byteOffset, buffer.byteLength / 4);
+                const dest32 = new Uint32Array(rgba.buffer);
+                for (let i = 0; i < source32.length; i++) {
+                  const p = source32[i];
+                  dest32[i] = (p & 0xFF00FF00) | ((p & 0x00FF0000) >> 16) | ((p & 0x000000FF) << 16);
+                }
+                const imgData = new ImageData(rgba, width, height);
+                const bmp = await createImageBitmap(imgData);
+                frameCache.current[source.id] = bmp;
+              });
+            } else {
+              // WebRTC camera fallback (macOS or Windows when native C++ engine is absent)
+              const startStream = (c: MediaStreamConstraints) => {
+                return navigator.mediaDevices.getUserMedia(c).then(async stream => {
+                  const video = document.createElement('video');
+                  video.srcObject = stream;
+                  video.muted = true;
+                  video.playsInline = true;
+                  await video.play();
+                  frameCache.current[source.id] = video;
+                });
+              };
+              const constraints: MediaStreamConstraints = {
+                audio: false,
+                video: source.deviceId ? { deviceId: { exact: source.deviceId } } : true
+              };
+              startStream(constraints).catch(() => {
+                startStream({ audio: false, video: true }).catch(console.error);
+              });
             }
-            const imgData = new ImageData(rgba, width, height);
-            const bmp = await createImageBitmap(imgData);
-            frameCache.current[source.id] = bmp;
-          });
+          }).catch(console.error);
         }
       } else if (source.type === 'screen') {
         neededStreams.add(source.id);
         if (!activeStreams.current.has(source.id)) {
           activeStreams.current.add(source.id);
-          window.electronAPI.startScreen(source.displayId, source.id).catch(console.error);
-          
-          window.electronAPI.onVideoFrame(source.id, async (buffer, width, height) => {
-            const rgba = new Uint8ClampedArray(buffer.length);
-            const source32 = new Uint32Array(buffer.buffer, buffer.byteOffset, buffer.byteLength / 4);
-            const dest32 = new Uint32Array(rgba.buffer);
-            for (let i = 0; i < source32.length; i++) {
-              const p = source32[i];
-              dest32[i] = (p & 0xFF00FF00) | ((p & 0x00FF0000) >> 16) | ((p & 0x000000FF) << 16);
+          window.electronAPI.startScreen(source.displayId, source.id).then(async started => {
+            if (started) {
+              window.electronAPI.onVideoFrame(source.id, async (buffer, width, height) => {
+                const rgba = new Uint8ClampedArray(buffer.length);
+                const source32 = new Uint32Array(buffer.buffer, buffer.byteOffset, buffer.byteLength / 4);
+                const dest32 = new Uint32Array(rgba.buffer);
+                for (let i = 0; i < source32.length; i++) {
+                  const p = source32[i];
+                  dest32[i] = (p & 0xFF00FF00) | ((p & 0x00FF0000) >> 16) | ((p & 0x000000FF) << 16);
+                }
+                const imgData = new ImageData(rgba, width, height);
+                const bmp = await createImageBitmap(imgData);
+                frameCache.current[source.id] = bmp;
+              });
+            } else {
+              // WebRTC screen fallback (macOS or Windows when native C++ engine is absent)
+              try {
+                let stream: MediaStream | null = null;
+                const screenSourceId = window.electronAPI.getScreenSourceId
+                  ? await window.electronAPI.getScreenSourceId(source.displayId)
+                  : null;
+                if (screenSourceId) {
+                  try {
+                    const constraints: any = {
+                      audio: false,
+                      video: {
+                        mandatory: {
+                          chromeMediaSource: 'desktop',
+                          chromeMediaSourceId: screenSourceId,
+                          minWidth: 1280,
+                          maxWidth: 3840,
+                          minHeight: 720,
+                          maxHeight: 2160
+                        }
+                      }
+                    };
+                    stream = await navigator.mediaDevices.getUserMedia(constraints);
+                  } catch (e) {
+                    console.warn('getUserMedia desktop capture failed, falling back to getDisplayMedia', e);
+                  }
+                }
+                if (!stream && navigator.mediaDevices.getDisplayMedia) {
+                  stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+                }
+                if (stream) {
+                  const video = document.createElement('video');
+                  video.srcObject = stream;
+                  video.muted = true;
+                  video.playsInline = true;
+                  await video.play();
+                  frameCache.current[source.id] = video;
+                }
+              } catch (err) {
+                console.error('Screen capture WebRTC fallback error:', err);
+              }
             }
-            const imgData = new ImageData(rgba, width, height);
-            const bmp = await createImageBitmap(imgData);
-            frameCache.current[source.id] = bmp;
-          });
+          }).catch(console.error);
         }
       } else if (source.type === 'powerpoint') {
         neededStreams.add(source.id);
@@ -237,6 +310,14 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
         window.electronAPI.removeVideoFrameListener(sourceId);
         window.electronAPI.stopCamera(sourceId).catch(() => {});
         window.electronAPI.stopScreen(sourceId).catch(() => {});
+        const cached = frameCache.current[sourceId];
+        if (cached && (cached as HTMLVideoElement).srcObject) {
+          try {
+            const stream = (cached as HTMLVideoElement).srcObject as MediaStream;
+            stream.getTracks().forEach(track => track.stop());
+            (cached as HTMLVideoElement).srcObject = null;
+          } catch (e) {}
+        }
         activeStreams.current.delete(sourceId);
         delete frameCache.current[sourceId];
       }
@@ -417,6 +498,12 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
         const cy = source.transform.y + source.transform.height / 2;
         ctx.translate(cx, cy);
         ctx.rotate(source.transform.rotation * Math.PI / 180);
+        if (source.flipX) {
+          ctx.scale(-1, 1);
+        }
+        if (source.flipY) {
+          ctx.scale(1, -1);
+        }
         ctx.translate(-cx, -cy);
 
         ctx.globalAlpha = source.opacity;
@@ -427,6 +514,17 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
         const h = source.transform.height;
 
         if (source.type === 'camera' || source.type === 'screen' || source.type === 'image' || source.type === 'pdf' || source.type === 'powerpoint') {
+          if (source.cornerRadius && source.cornerRadius > 0) {
+            const r = Math.min(w, h) * (source.cornerRadius / 200);
+            ctx.beginPath();
+            if (ctx.roundRect) {
+              ctx.roundRect(x, y, w, h, r);
+            } else {
+              ctx.rect(x, y, w, h);
+            }
+            ctx.clip();
+          }
+
           if (source.type === 'pdf') {
             ctx.fillStyle = '#454b51'; 
             ctx.fillRect(x, y, w, h);
@@ -932,6 +1030,11 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
         ctx.restore();
       });
 
+      // Draw Time Overlays (Clock, Stopwatch, Timer)
+      if (timeStateRef.current) {
+        drawTimeOverlays(ctx, timeStateRef.current, 1920, 1080);
+      }
+
       ctx.restore(); // End clipping
 
       // Phase 2: Draw UI Overlays (Handles)
@@ -1051,6 +1154,16 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
       return;
     }
 
+    // 0. Check if clicked an active time overlay (timer, clock, stopwatch)
+    const hitOverlay = [...activeTimeOverlayBounds].reverse().find(b => 
+      x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h
+    );
+    if (hitOverlay) {
+      setDraggingTimeOverlay(hitOverlay.type);
+      dragStartTimeOverlay.current = { x, y, sourceX: hitOverlay.x, sourceY: hitOverlay.y };
+      return;
+    }
+
     if (selectedSourceId) {
       const selectedSource = activeScene.sources.find(s => s.id === selectedSourceId);
       if (selectedSource && !selectedSource.locked && selectedSource.visible) {
@@ -1105,6 +1218,22 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
   const handleMouseMove = (e: React.MouseEvent) => {
     const { x, y } = getLogicalMousePos(e);
 
+    // 0. Dragging Time Overlay
+    if (draggingTimeOverlay) {
+      const dx = x - dragStartTimeOverlay.current.x;
+      const dy = y - dragStartTimeOverlay.current.y;
+      const newX = Math.round(dragStartTimeOverlay.current.sourceX + dx);
+      const newY = Math.round(dragStartTimeOverlay.current.sourceY + dy);
+      if (draggingTimeOverlay === 'timer') {
+        setTimerPos(newX, newY);
+      } else if (draggingTimeOverlay === 'clock') {
+        setClockPos(newX, newY);
+      } else if (draggingTimeOverlay === 'stopwatch') {
+        setStopwatchPos(newX, newY);
+      }
+      return;
+    }
+
     if (drawingRef.current.isDrawing && drawingRef.current.currentPathId) {
       drawingRef.current.activePoints.push({ x, y });
       return;
@@ -1114,6 +1243,17 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
     if (!interactionMode) {
       let newCursor = 'default';
       let hoveringPdf = false;
+
+      // Check if hovering over an active time overlay
+      const hoveredOverlay = activeTimeOverlayBounds.find(b => 
+        x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h
+      );
+      if (hoveredOverlay) {
+        if (cursorStyle !== 'move') {
+          setCursorStyle('move');
+        }
+        return;
+      }
       
       if (activeScene && selectedSourceId) {
         const selectedSource = activeScene.sources.find(s => s.id === selectedSourceId);
@@ -1306,10 +1446,12 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
       return;
     }
     setInteractionMode(null);
+    setDraggingTimeOverlay(null);
   };
 
   const handleMouseLeave = () => {
     setInteractionMode(null);
+    setDraggingTimeOverlay(null);
     setIsPdfHovered(false);
   };
 
