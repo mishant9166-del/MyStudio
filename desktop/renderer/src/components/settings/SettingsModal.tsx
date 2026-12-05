@@ -21,7 +21,7 @@ const TABS = [
   { id: 'recordings', label: 'Recordings', icon: Video },
   { id: 'video', label: 'Video', icon: Camera },
   { id: 'audio', label: 'Audio', icon: Volume2 },
-  { id: 'network', label: 'Network', icon: Globe },
+  // { id: 'network', label: 'Network', icon: Globe },
   { id: 'game', label: 'Game', icon: Gamepad2 },
   { id: 'desktop', label: 'Desktop', icon: Monitor },
   { id: 'rtmp-streaming', label: 'RTMP Streaming', icon: Radio },
@@ -48,7 +48,9 @@ export const SettingsModal = ({ onClose, onOpenAuth, initialTab = 'general', use
   const [isAddingPhone, setIsAddingPhone] = useState(false);
   const [newPhone, setNewPhone] = useState('');
   const [phoneError, setPhoneError] = useState('');
-  const [snapshotPath, setSnapshotPath] = useState('C:\\Users\\Default\\Pictures\\MyStudio');
+  const [snapshotPath, setSnapshotPath] = useState(
+    (window as any).electronAPI?.platform === 'win32' ? 'C:\\Users\\Default\\Pictures\\MyStudio' : ''
+  );
 
   useEffect(() => {
     const savedPath = localStorage.getItem('mystudio_snapshot_path');
@@ -95,6 +97,58 @@ export const SettingsModal = ({ onClose, onOpenAuth, initialTab = 'general', use
   const [newEmail, setNewEmail] = useState('');
   const [emailError, setEmailError] = useState('');
   const [licenseInfo, setLicenseInfo] = useState<{status: string, plan: string} | null>(null);
+
+  // Recording states
+  const [recordingPath, setRecordingPath] = useState(
+    (window as any).electronAPI?.platform === 'win32' ? 'C:\\Users\\Default\\Videos\\MyStudio' : ''
+  );
+
+  useEffect(() => {
+    const savedPath = localStorage.getItem('mystudio_recording_path');
+    if (savedPath) {
+      setRecordingPath(savedPath);
+    } else if ((window as any).electronAPI?.getVideosPath) {
+      (window as any).electronAPI.getVideosPath().then(setRecordingPath).catch(() => {});
+    }
+  }, []);
+
+  const handleSelectRecordingFolder = async () => {
+    if ((window as any).electronAPI?.selectOutputFolder) {
+      const folder = await (window as any).electronAPI.selectOutputFolder();
+      if (folder) {
+        setRecordingPath(folder);
+        localStorage.setItem('mystudio_recording_path', folder);
+      }
+    }
+  };
+
+  const [isRecordingSaveCopyEnabled, setIsRecordingSaveCopyEnabled] = useState(() => localStorage.getItem('mystudio_recording_save_copy') === 'true');
+  const [recordingCopyPaths, setRecordingCopyPaths] = useState<string[]>(() => {
+    const saved = localStorage.getItem('mystudio_recording_copy_paths');
+    return saved ? JSON.parse(saved) : [];
+  });
+  const [recordingPrefix, setRecordingPrefix] = useState(() => localStorage.getItem('mystudio_recording_prefix') || 'My Recording');
+
+  const handleAddRecordingCopyPath = async () => {
+    if ((window as any).electronAPI?.selectOutputFolder) {
+      const folder = await (window as any).electronAPI.selectOutputFolder();
+      if (folder && !recordingCopyPaths.includes(folder)) {
+        const newPaths = [...recordingCopyPaths, folder];
+        setRecordingCopyPaths(newPaths);
+        localStorage.setItem('mystudio_recording_copy_paths', JSON.stringify(newPaths));
+      }
+    }
+  };
+
+  const [recordingFormat, setRecordingFormat] = useState(() => localStorage.getItem('mystudio_recording_format') || 'MP4');
+  const [recordingEncoder, setRecordingEncoder] = useState(() => localStorage.getItem('mystudio_recording_encoder') || 'Intel Quick Sync (Hardware)');
+  const [bitrateType, setBitrateType] = useState(() => localStorage.getItem('mystudio_recording_bitrate_type') || 'CBR');
+  const [videoBitrate, setVideoBitrate] = useState(() => localStorage.getItem('mystudio_recording_video_bitrate') || '3000');
+  const [maxBitrate, setMaxBitrate] = useState(() => localStorage.getItem('mystudio_recording_max_bitrate') || '20000');
+  const [useRecommendedBitrate, setUseRecommendedBitrate] = useState(() => localStorage.getItem('mystudio_recording_use_recommended_bitrate') !== 'false'); // default true
+  const [recordingPreset, setRecordingPreset] = useState(() => localStorage.getItem('mystudio_recording_preset') || 'Quality');
+  const [recordingFramerate, setRecordingFramerate] = useState(() => localStorage.getItem('mystudio_recording_framerate') || '30');
+  const [audioBitrate, setAudioBitrate] = useState(() => localStorage.getItem('mystudio_recording_audio_bitrate') || '128');
 
   useEffect(() => {
     if (!user || activeTab !== 'account' || licenseInfo) return;
@@ -753,22 +807,48 @@ export const SettingsModal = ({ onClose, onOpenAuth, initialTab = 'general', use
               <div>
                 <label className="block text-xs font-semibold text-slate-500 mb-2">Save to</label>
                 <div className="flex space-x-2">
-                  <input type="text" defaultValue="C:\Users\tm32t\Videos\MyStudio" className="flex-1 bg-white border border-slate-300 rounded px-3 py-1.5 text-xs text-slate-700 outline-none focus:border-[#00a9eb]" />
-                  <button className="px-3 border border-slate-300 rounded text-slate-500 hover:bg-slate-50 transition-colors">...</button>
+                  <input type="text" value={recordingPath} readOnly className="flex-1 bg-white border border-slate-300 rounded px-3 py-1.5 text-xs text-slate-700 outline-none focus:border-[#00a9eb]" />
+                  <button onClick={handleSelectRecordingFolder} className="px-3 border border-slate-300 rounded text-slate-500 hover:bg-slate-50 transition-colors">...</button>
                 </div>
               </div>
 
               <label className="flex items-center space-x-3 cursor-pointer group">
-                <div className="w-10 h-5 rounded-full relative transition-colors bg-slate-300">
-                  <div className="absolute top-0.5 left-0.5 bg-white w-4 h-4 rounded-full transition-transform translate-x-0"></div>
+                <div className={`w-10 h-5 rounded-full relative transition-colors ${isRecordingSaveCopyEnabled ? 'bg-[#00a9eb]' : 'bg-slate-300'}`}>
+                  <div className={`absolute top-0.5 left-0.5 bg-white w-4 h-4 rounded-full transition-transform ${isRecordingSaveCopyEnabled ? 'translate-x-5' : 'translate-x-0'}`}></div>
                 </div>
                 <span className="text-xs text-slate-600 group-hover:text-slate-900">Save Copy</span>
+                <input type="checkbox" className="hidden" checked={isRecordingSaveCopyEnabled} onChange={(e) => {
+                  setIsRecordingSaveCopyEnabled(e.target.checked);
+                  localStorage.setItem('mystudio_recording_save_copy', String(e.target.checked));
+                }} />
               </label>
+
+              {isRecordingSaveCopyEnabled && (
+                <div className="pl-6 space-y-2">
+                  {recordingCopyPaths.map((cp, idx) => (
+                    <div key={idx} className="flex items-center space-x-2">
+                      <div className="flex-1 bg-slate-50 border border-slate-200 rounded px-3 py-1.5 text-xs text-slate-600 truncate">{cp}</div>
+                      <button onClick={() => {
+                        const newPaths = recordingCopyPaths.filter((_, i) => i !== idx);
+                        setRecordingCopyPaths(newPaths);
+                        localStorage.setItem('mystudio_recording_copy_paths', JSON.stringify(newPaths));
+                      }} className="p-1.5 text-slate-400 hover:text-red-500 transition-colors"><X className="w-4 h-4" /></button>
+                    </div>
+                  ))}
+                  <button onClick={handleAddRecordingCopyPath} className="text-xs text-[#00a9eb] hover:text-[#0092cc] font-medium flex items-center space-x-1">
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Add location</span>
+                  </button>
+                </div>
+              )}
 
               <div>
                 <label className="block text-xs font-semibold text-slate-500 mb-2">Output File Naming</label>
                 <div className="flex items-center space-x-3">
-                  <input type="text" defaultValue="My Recording" className="w-[300px] bg-white border border-slate-300 rounded px-3 py-1.5 text-xs text-slate-700 outline-none focus:border-[#00a9eb]" />
+                  <input type="text" value={recordingPrefix} onChange={(e) => {
+                    setRecordingPrefix(e.target.value);
+                    localStorage.setItem('mystudio_recording_prefix', e.target.value);
+                  }} className="w-[300px] bg-white border border-slate-300 rounded px-3 py-1.5 text-xs text-slate-700 outline-none focus:border-[#00a9eb]" />
                   <span className="text-xs text-slate-500">+ 1, 2, 3 ...</span>
                 </div>
               </div>
@@ -777,54 +857,134 @@ export const SettingsModal = ({ onClose, onOpenAuth, initialTab = 'general', use
 
               <div>
                 <label className="block text-xs font-semibold text-slate-500 mb-2">Recording Format</label>
-                <select className="w-[300px] bg-white border border-slate-300 rounded px-3 py-1.5 text-xs text-slate-700 outline-none focus:border-[#00a9eb]">
-                  <option>MP4</option>
+                <select value={recordingFormat} onChange={(e) => {
+                  setRecordingFormat(e.target.value);
+                  localStorage.setItem('mystudio_recording_format', e.target.value);
+                }} className="w-[300px] bg-white border border-slate-300 rounded px-3 py-1.5 text-xs text-slate-700 outline-none focus:border-[#00a9eb]">
+                  <option value="MP4">MP4</option>
+                  {/* <option value="GIF">GIF</option> */}
+                  {/* <option value="FLV">FLV</option> */}
+                  <option value="MKV">MKV</option>
+                  <option value="MOV">MOV</option>
                 </select>
               </div>
 
-              <div>
-                <label className="flex items-center text-xs font-semibold text-slate-500 mb-2">
-                  <span>Encoder</span>
-                  <HelpCircle className="w-3.5 h-3.5 ml-1 text-[#00a9eb]" />
+              <div className={recordingFormat === 'GIF' ? 'opacity-40 pointer-events-none select-none transition-opacity' : 'transition-opacity'}>
+                <div className="space-y-6">
+                  <div>
+                    <label className="flex items-center text-xs font-semibold text-slate-500 mb-2">
+                      <span>Encoder</span>
+                      <HelpCircle className="w-3.5 h-3.5 ml-1 text-[#00a9eb]" />
                 </label>
-                <select className="w-[300px] bg-white border border-slate-300 rounded px-3 py-1.5 text-xs text-slate-700 outline-none focus:border-[#00a9eb]">
-                  <option>Intel Quick Sync (Hardware)</option>
+                <select value={recordingEncoder} disabled={recordingFormat === 'GIF'} onChange={(e) => {
+                  setRecordingEncoder(e.target.value);
+                  localStorage.setItem('mystudio_recording_encoder', e.target.value);
+                }} className={`w-[300px] bg-white border border-slate-300 rounded px-3 py-1.5 text-xs text-slate-700 outline-none focus:border-[#00a9eb] ${recordingFormat === 'GIF' ? 'opacity-70 bg-slate-50 cursor-not-allowed' : ''}`}>
+                  <option value="Software H.264 Encoder">Software H.264 Encoder</option>
+                  <option value="Intel Quick Sync (Hardware)">Intel Quick Sync (Hardware)</option>
+                  <option value="NVidia Encoder (Hardware)">NVidia Encoder (Hardware)</option>
+                  <option value="AMD VCE (Hardware)">AMD VCE (Hardware)</option>
+                  <option value="Cisco OpenH264">Cisco OpenH264</option>
                 </select>
               </div>
 
-              <div className="flex space-x-6">
+              <div className={`flex space-x-6 ${useRecommendedBitrate && recordingFormat !== 'GIF' ? 'opacity-40 pointer-events-none select-none transition-opacity' : 'transition-opacity'}`}>
                 <div className="flex-1">
                   <label className="block text-xs font-semibold text-slate-500 mb-2">Bitrate type</label>
-                  <select className="w-full bg-white border border-slate-300 rounded px-3 py-1.5 text-xs text-slate-700 outline-none focus:border-[#00a9eb]">
-                    <option>CBR</option>
+                  <select value={bitrateType} disabled={useRecommendedBitrate || recordingFormat === 'GIF'} onChange={(e) => {
+                    setBitrateType(e.target.value);
+                    localStorage.setItem('mystudio_recording_bitrate_type', e.target.value);
+                  }} className={`w-full bg-white border border-slate-300 rounded px-3 py-1.5 text-xs text-slate-700 outline-none focus:border-[#00a9eb] ${useRecommendedBitrate || recordingFormat === 'GIF' ? 'opacity-70 bg-slate-50 cursor-not-allowed' : ''}`}>
+                    <option value="CBR">CBR</option>
+                    <option value="VBR">VBR</option>
                   </select>
                 </div>
                 <div className="flex-1">
                   <label className="block text-xs font-semibold text-slate-500 mb-2">Video bitrate (Kbit/s)</label>
-                  <input type="text" defaultValue="2900" className="w-full bg-white border border-slate-300 rounded px-3 py-1.5 text-xs text-slate-700 outline-none focus:border-[#00a9eb]" />
+                  <input type="text" disabled={recordingFormat === 'GIF'} value={videoBitrate} onChange={(e) => {
+                    let val = e.target.value.replace(/\D/g, '');
+                    if (val !== '') {
+                      const num = parseInt(val, 10);
+                      if (num > 99999) val = '99999';
+                    }
+                    setVideoBitrate(val);
+                    localStorage.setItem('mystudio_recording_video_bitrate', val || '3000');
+                  }} onBlur={(e) => {
+                    let val = e.target.value;
+                    if (val === '' || parseInt(val, 10) < 1) {
+                      setVideoBitrate('1');
+                      localStorage.setItem('mystudio_recording_video_bitrate', '1');
+                    }
+                  }} className={`w-full bg-white border border-slate-300 rounded px-3 py-1.5 text-xs text-slate-700 outline-none focus:border-[#00a9eb] ${recordingFormat === 'GIF' ? 'opacity-70 bg-slate-50 cursor-not-allowed' : ''}`} />
                 </div>
+                {bitrateType === 'VBR' && (
+                  <div className="flex-1">
+                    <label className="block text-xs font-semibold text-slate-500 mb-2">Max bitrate (Kbit/s)</label>
+                    <input type="text" value={maxBitrate} onChange={(e) => {
+                      let val = e.target.value.replace(/\D/g, '');
+                      if (val !== '') {
+                        const num = parseInt(val, 10);
+                        if (num > 99999) val = '99999';
+                      }
+                      setMaxBitrate(val);
+                      localStorage.setItem('mystudio_recording_max_bitrate', val || '20000');
+                    }} onBlur={(e) => {
+                      let val = e.target.value;
+                      if (val === '' || parseInt(val, 10) < 1) {
+                        setMaxBitrate('1');
+                        localStorage.setItem('mystudio_recording_max_bitrate', '1');
+                      }
+                    }} disabled={useRecommendedBitrate} className={`w-full bg-white border border-slate-300 rounded px-3 py-1.5 text-xs text-slate-700 outline-none focus:border-[#00a9eb] ${useRecommendedBitrate ? 'opacity-70 bg-slate-50 cursor-not-allowed' : ''}`} />
+                  </div>
+                )}
               </div>
 
-              <label className="flex items-center space-x-3 cursor-pointer group">
-                <div className="w-10 h-5 rounded-full relative transition-colors bg-[#00a9eb]">
-                  <div className="absolute top-0.5 left-0.5 bg-white w-4 h-4 rounded-full transition-transform translate-x-5"></div>
-                </div>
-                <span className="text-xs text-slate-600 group-hover:text-slate-900">Use recommended bitrate settings</span>
+                <label className="flex items-center space-x-3 cursor-pointer group">
+                  <div className={`w-10 h-5 rounded-full relative transition-colors ${useRecommendedBitrate ? 'bg-[#00a9eb]' : 'bg-slate-300'}`}>
+                    <div className={`absolute top-0.5 left-0.5 bg-white w-4 h-4 rounded-full transition-transform ${useRecommendedBitrate ? 'translate-x-5' : 'translate-x-0'}`}></div>
+                  </div>
+                  <span className="text-xs text-slate-600 group-hover:text-slate-900">Use recommended bitrate settings</span>
+                  <input type="checkbox" disabled={recordingFormat === 'GIF'} className="hidden" checked={useRecommendedBitrate} onChange={(e) => {
+                  const checked = e.target.checked;
+                  setUseRecommendedBitrate(checked);
+                  localStorage.setItem('mystudio_recording_use_recommended_bitrate', String(checked));
+                  if (checked) {
+                    setVideoBitrate('3000');
+                    localStorage.setItem('mystudio_recording_video_bitrate', '3000');
+                    setMaxBitrate('20000');
+                    localStorage.setItem('mystudio_recording_max_bitrate', '20000');
+                    setBitrateType('CBR');
+                    localStorage.setItem('mystudio_recording_bitrate_type', 'CBR');
+                  }
+                }} />
               </label>
 
-              <div>
-                <label className="block text-xs font-semibold text-slate-500 mb-2">Preset</label>
-                <select className="w-[300px] bg-white border border-slate-300 rounded px-3 py-1.5 text-xs text-slate-700 outline-none focus:border-[#00a9eb]">
-                  <option>Quality</option>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-500 mb-2">Preset</label>
+                  <select value={recordingPreset} disabled={recordingFormat === 'GIF'} onChange={(e) => {
+                    setRecordingPreset(e.target.value);
+                    localStorage.setItem('mystudio_recording_preset', e.target.value);
+                  }} className="w-[300px] bg-white border border-slate-300 rounded px-3 py-1.5 text-xs text-slate-700 outline-none focus:border-[#00a9eb]">
+                  <option value="Quality">Quality</option>
+                  <option value="Balanced">Balanced</option>
+                  <option value="Speed">Speed</option>
                 </select>
               </div>
 
               <div>
                 <label className="block text-xs font-semibold text-slate-500 mb-2">Audio bitrate (Kbit/s)</label>
-                <select className="w-[300px] bg-white border border-slate-300 rounded px-3 py-1.5 text-xs text-slate-700 outline-none focus:border-[#00a9eb]">
-                  <option>128</option>
+                <select value={audioBitrate} disabled={recordingFormat === 'GIF'} onChange={(e) => {
+                  setAudioBitrate(e.target.value);
+                  localStorage.setItem('mystudio_recording_audio_bitrate', e.target.value);
+                }} className={`w-[300px] bg-white border border-slate-300 rounded px-3 py-1.5 text-xs text-slate-700 outline-none focus:border-[#00a9eb] ${recordingFormat === 'GIF' ? 'opacity-70 bg-slate-50 cursor-not-allowed' : ''}`}>
+                  <option value="96">96</option>
+                  <option value="128">128</option>
+                  <option value="160">160</option>
+                  <option value="192">192</option>
                 </select>
               </div>
+            </div>
+            </div>
             </div>
           )}
 
@@ -880,7 +1040,10 @@ export const SettingsModal = ({ onClose, onOpenAuth, initialTab = 'general', use
 
               <div>
                 <label className="block text-xs font-semibold text-slate-500 mb-2">Frames per second (FPS)</label>
-                <select className="w-[300px] bg-white border border-slate-300 rounded px-3 py-1.5 text-xs text-slate-700 outline-none focus:border-[#00a9eb]">
+                <select value={recordingFramerate} disabled={recordingFormat === 'GIF'} onChange={(e) => {
+                  setRecordingFramerate(e.target.value);
+                  localStorage.setItem('mystudio_recording_framerate', e.target.value);
+                }} className={`w-[300px] bg-white border border-slate-300 rounded px-3 py-1.5 text-xs text-slate-700 outline-none focus:border-[#00a9eb] ${recordingFormat === 'GIF' ? 'opacity-70 bg-slate-50 cursor-not-allowed' : ''}`}>
                   <option>30</option>
                   <option>60</option>
                 </select>
@@ -1018,8 +1181,8 @@ export const SettingsModal = ({ onClose, onOpenAuth, initialTab = 'general', use
               <div className="flex items-center justify-between mb-8">
                 <h1 className="text-lg font-light text-slate-600">Desktop Settings</h1>
                 <button className="flex items-center space-x-1.5 text-[#00a9eb] hover:text-[#0092cc] text-xs font-medium">
-                  <HelpCircle className="w-4 h-4 fill-current text-white" strokeWidth={1} />
-                  <span>Learn how to use Desktop Capture</span>
+                  {/* <HelpCircle className="w-4 h-4 fill-current text-white" strokeWidth={1} /> */}
+                  {/* <span>Learn how to use Desktop Capture</span> */}
                 </button>
               </div>
               

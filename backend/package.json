@@ -10,13 +10,22 @@
     "start": "node dist/index.js"
   },
   "dependencies": {
+    "cors": "^2.8.5",
+    "dotenv": "^18.0.0",
     "express": "^4.19.2",
-    "cors": "^2.8.5"
+    "express-session": "^1.19.0",
+    "passport": "^0.7.0",
+    "passport-facebook": "^3.0.0",
+    "passport-twitch-new": "^0.0.3",
+    "passport-youtube-v3": "^2.1.0"
   },
   "devDependencies": {
-    "typescript": "^5.5.4",
-    "ts-node-dev": "^2.0.0",
+    "@types/cors": "^2.8.17",
     "@types/express": "^4.17.21",
-    "@types/cors": "^2.8.17"
+    "@types/express-session": "^1.19.0",
+    "@types/passport": "^1.0.17",
+    "@types/passport-facebook": "^3.0.4",
+    "ts-node-dev": "^2.0.0",
+    "typescript": "^5.5.4"
   }
 }

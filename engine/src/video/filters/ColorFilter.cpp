@@ -1,6 +1,8 @@
 #include "ColorFilter.h"
 #include <algorithm>
+#ifdef _WIN32
 #include <execution>
+#endif
 #include <vector>
 #include <cmath>
 
@@ -19,7 +21,11 @@ void ColorFilter::apply(uint8_t* bgraBuffer, int width, int height) {
     float c = m_contrast;
     float s = m_saturation;
 
+#ifdef _WIN32
     std::for_each(std::execution::par, rows.begin(), rows.end(), [&](int y) {
+#else
+    std::for_each(rows.begin(), rows.end(), [&](int y) {
+#endif
         for (int x = 0; x < width; ++x) {
             int idx = (y * width + x) * 4;
             

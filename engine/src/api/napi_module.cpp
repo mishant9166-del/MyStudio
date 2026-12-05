@@ -14,6 +14,8 @@
 #include <iostream>
 #include <memory>
 #include <map>
+#include <thread>
+#include <chrono>
 
 using namespace vs_engine::capture;
 using namespace vs_engine::audio;
@@ -290,7 +292,7 @@ Napi::Value OnAudioMeters(const Napi::CallbackInfo& info) {
     // For simplicity, we create a basic thread that polls.
     std::thread([]() {
         while (true) {
-            Sleep(50);
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
             if (!metersTsfn || !audioMixer) break;
             
             metersTsfn.BlockingCall([](Napi::Env env, Napi::Function jsCallback) {

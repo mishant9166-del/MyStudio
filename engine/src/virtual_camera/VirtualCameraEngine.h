@@ -1,5 +1,7 @@
 #pragma once
+#ifdef _WIN32
 #include <windows.h>
+#endif
 #include <vector>
 #include <string>
 
@@ -24,9 +26,11 @@ private:
     ~VirtualCameraEngine();
 
     bool m_running;
+#ifdef _WIN32
     HANDLE m_hMapFile;
     unsigned char* m_pBuf;
     HANDLE m_hEvent;
+#endif
 };
 
 } // namespace vs_engine

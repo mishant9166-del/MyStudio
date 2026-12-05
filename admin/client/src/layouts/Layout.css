@@ -1,0 +1,31 @@
+.app-layout {
+  display: flex;
+  min-height: 100vh;
+}
+
+.main-wrapper {
+  flex: 1;
+  margin-left: 260px; /* matches sidebar width */
+  display: flex;
+  flex-direction: column;
+  transition: margin-left 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.sidebar-closed .main-wrapper {
+  margin-left: 80px;
+}
+
+.main-content {
+  padding: 32px;
+  flex: 1;
+  position: relative;
+}
+
+/* @media (max-width: 768px) {
+  .main-wrapper {
+    margin-left: 0 !important;
+  }
+  .main-content {
+    padding: 16px;
+  }
+} */

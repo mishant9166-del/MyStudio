@@ -6,9 +6,11 @@
 #include <thread>
 #include <atomic>
 #include <mutex>
+#ifdef _WIN32
 #include <windows.h>
 #include <d3d11.h>
 #include <dxgi1_2.h>
+#endif
 
 namespace vs_engine {
 namespace capture {
@@ -31,18 +33,22 @@ public:
     void stopCapture();
 
 private:
+#ifdef _WIN32
     void captureLoop();
     bool initDXGI(int displayIndex);
 
     std::thread captureThread;
-    std::atomic<bool> isCapturing{false};
-    std::mutex captureMutex;
-    std::function<void(const uint8_t*, size_t, int, int)> onFrame;
-
     ID3D11Device* d3dDevice = nullptr;
     ID3D11DeviceContext* d3dContext = nullptr;
     IDXGIOutputDuplication* deskDupl = nullptr;
     ID3D11Texture2D* stagingTexture = nullptr;
+#else
+    struct Impl;
+    Impl* impl = nullptr;
+#endif
+    std::atomic<bool> isCapturing{false};
+    std::mutex captureMutex;
+    std::function<void(const uint8_t*, size_t, int, int)> onFrame;
 
     int currentWidth = 0;
     int currentHeight = 0;

@@ -4,9 +4,11 @@
 #include <vector>
 #include <atomic>
 #include <thread>
+#ifdef _WIN32
 #include <windows.h>
 #include <mmdeviceapi.h>
 #include <Audioclient.h>
+#endif
 
 namespace vs_engine {
 namespace audio {
@@ -30,10 +32,15 @@ private:
     bool isLoopback;
     AudioCallback m_callback;
 
+#ifdef _WIN32
     IMMDevice* pDevice;
     IAudioClient* pAudioClient;
     IAudioCaptureClient* pCaptureClient;
     WAVEFORMATEX* pFormat;
+#else
+    struct Impl;
+    Impl* impl = nullptr;
+#endif
 };
 
 } // namespace audio

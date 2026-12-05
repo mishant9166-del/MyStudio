@@ -1,6 +1,8 @@
 #include "ChromaKeyFilter.h"
 #include <algorithm>
+#ifdef _WIN32
 #include <execution>
+#endif
 #include <vector>
 #include <cmath>
 
@@ -17,7 +19,11 @@ void ChromaKeyFilter::apply(uint8_t* bgraBuffer, int width, int height) {
 
     float maxDist = m_tolerance * 442.0f; // sqrt(255^2 * 3) ~ 441.67
 
+#ifdef _WIN32
     std::for_each(std::execution::par, rows.begin(), rows.end(), [&](int y) {
+#else
+    std::for_each(rows.begin(), rows.end(), [&](int y) {
+#endif
         for (int x = 0; x < width; ++x) {
             int idx = (y * width + x) * 4;
             

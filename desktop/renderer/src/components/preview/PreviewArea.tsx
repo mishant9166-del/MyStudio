@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useScenes } from '../../context/SceneContext';
 import { drawLowerThird } from '../effects/LowerThirdRenderer';
+import { v4 as uuidv4 } from 'uuid';
 
 import { getPdfPageAsCanvas, hasPdfCached } from '../../services/pdfService';
 
@@ -14,6 +15,8 @@ interface Props {
 export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
   const { activeScene, dispatch } = useScenes();
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const lastTimeRef = useRef<number>(performance.now());
+  const scrollOffsetsRef = useRef<Record<string, number>>({});
   
   // Cache for the latest hardware frames and loaded static images
   const frameCache = useRef<Record<string, ImageBitmap | HTMLImageElement | HTMLCanvasElement | HTMLVideoElement>>({});
@@ -30,6 +33,8 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
   const [canvasLayout, setCanvasLayout] = useState({ scale: 1, offsetX: 0, offsetY: 0 });
   const [isShutterAnimating, setIsShutterAnimating] = useState(false);
   const dragStart = useRef({ x: 0, y: 0, sourceX: 0, sourceY: 0, sourceWidth: 0, sourceHeight: 0 });
+  
+  const drawingRef = useRef<{ isDrawing: boolean, currentPathId: string | null, activeSourceId: string | null, activePoints: {x: number, y: number}[] }>({ isDrawing: false, currentPathId: null, activeSourceId: null, activePoints: [] });
 
   // Track canvas layout for overlay positioning
   useEffect(() => {
@@ -241,10 +246,111 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
 
   // Sync Layout to Native Engine for Recording
   useEffect(() => {
-    if (activeScene) {
-      window.electronAPI.updateRecordingLayout(JSON.stringify(activeScene));
-    }
+    const syncLayout = () => {
+      if (activeScene) {
+        window.electronAPI.updateRecordingLayout(JSON.stringify(activeScene));
+      }
+    };
+    
+    // Sync on scene change
+    syncLayout();
+
+    // Resync when recording starts, in case the native engine resets its layout state
+    window.addEventListener('recording-started', syncLayout);
+    return () => window.removeEventListener('recording-started', syncLayout);
   }, [activeScene]);
+
+  // Frontend MediaRecorder Fallback
+  useEffect(() => {
+    let mediaRecorder: MediaRecorder | null = null;
+    let recordedChunks: Blob[] = [];
+
+    const handleStart = (e: Event) => {
+      const customEvent = e as CustomEvent;
+      const { settings, fullPath } = customEvent.detail || {};
+      if (!settings || !fullPath || !canvasRef.current) return;
+      
+      try {
+        // Capture at desired FPS (default 30)
+        const stream = (canvasRef.current as any).captureStream(settings.fps || 30);
+        
+        // Prioritize hardware-accelerated H264 (avc1) in Chrome, fallback to VP9
+        let mimeType = 'video/webm;codecs=vp9';
+        if (MediaRecorder.isTypeSupported('video/x-matroska;codecs=avc1')) {
+          mimeType = 'video/x-matroska;codecs=avc1';
+        } else if (MediaRecorder.isTypeSupported('video/webm;codecs=h264')) {
+          mimeType = 'video/webm;codecs=h264';
+        }
+        
+        mediaRecorder = new MediaRecorder(stream, {
+          mimeType,
+          videoBitsPerSecond: (settings.videoBitrateKbps || 3000) * 1000
+        });
+
+        mediaRecorder.ondataavailable = (event) => {
+          if (event.data && event.data.size > 0) {
+            recordedChunks.push(event.data);
+          }
+        };
+
+        mediaRecorder.onstop = async () => {
+          const blob = new Blob(recordedChunks, { type: mimeType });
+          recordedChunks = [];
+          try {
+            const buffer = await blob.arrayBuffer();
+            const success = await window.electronAPI.saveFrontendRecording(fullPath, buffer, settings);
+            if (success) {
+               // Notify gallery that the file has been successfully written
+               window.dispatchEvent(new Event('recording-stopped-successfully'));
+            } else {
+               console.error("Failed to save frontend recording file.");
+               window.dispatchEvent(new Event('recording-stopped-error'));
+            }
+          } catch (err) {
+            console.error("Error generating frontend recording buffer:", err);
+            window.dispatchEvent(new Event('recording-stopped-error'));
+          }
+        };
+
+        mediaRecorder.start(1000);
+      } catch (err) {
+        console.error("Failed to start MediaRecorder:", err);
+      }
+    };
+
+    const handleStop = () => {
+      if (mediaRecorder && mediaRecorder.state !== 'inactive') {
+        mediaRecorder.stop();
+      }
+    };
+
+    const handlePause = () => {
+      if (mediaRecorder && mediaRecorder.state === 'recording') {
+        mediaRecorder.pause();
+      }
+    };
+
+    const handleResume = () => {
+      if (mediaRecorder && mediaRecorder.state === 'paused') {
+        mediaRecorder.resume();
+      }
+    };
+
+    window.addEventListener('recording-started', handleStart);
+    window.addEventListener('recording-stopped', handleStop);
+    window.addEventListener('recording-paused', handlePause);
+    window.addEventListener('recording-resumed', handleResume);
+
+    return () => {
+      window.removeEventListener('recording-started', handleStart);
+      window.removeEventListener('recording-stopped', handleStop);
+      window.removeEventListener('recording-paused', handlePause);
+      window.removeEventListener('recording-resumed', handleResume);
+      if (mediaRecorder && mediaRecorder.state !== 'inactive') {
+        mediaRecorder.stop();
+      }
+    };
+  }, []);
 
   // 2. Compositor Loop
   useEffect(() => {
@@ -256,6 +362,10 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
         return;
       }
 
+      const now = performance.now();
+      const dt = (now - lastTimeRef.current) / 1000;
+      lastTimeRef.current = now;
+
       const canvas = canvasRef.current;
       const ctx = canvas.getContext('2d');
       if (!ctx) return;
@@ -266,6 +376,11 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
 
       if (canvas.width !== physicalWidth) canvas.width = physicalWidth;
       if (canvas.height !== physicalHeight) canvas.height = physicalHeight;
+
+      if (physicalWidth <= 0 || physicalHeight <= 0) {
+        animationId = requestAnimationFrame(render);
+        return;
+      }
 
       ctx.clearRect(0, 0, canvas.width, canvas.height);
 
@@ -440,13 +555,378 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
           }
         } 
         else if (source.type === 'text') {
-          ctx.fillStyle = source.color;
-          ctx.font = `${source.fontWeight} ${source.fontSize}px ${source.fontFamily}`;
+          const txtSrc = source as any;
+          if (!txtSrc.text) {
+            ctx.restore();
+            return;
+          }
+          
+          ctx.save();
+          // Clip to the source bounds for scrolling or clean background
+          ctx.beginPath();
+          ctx.rect(x, y, w, h);
+          ctx.clip();
+          
+          ctx.globalAlpha = txtSrc.opacity ?? 1;
+
+          if (txtSrc.backgroundColor && txtSrc.backgroundColor !== '#FFFFFF' && txtSrc.backgroundColor !== 'transparent') {
+            ctx.fillStyle = txtSrc.backgroundColor;
+            ctx.fillRect(x, y, w, h);
+          }
+          
+          ctx.fillStyle = txtSrc.color || '#000000';
+          
+          let mappedStyle = '';
+          let mappedWeight = '400';
+          
+          if (txtSrc.fontStyle === 'Italic' || txtSrc.fontWeight === 'Italic') {
+            mappedStyle = 'italic';
+          }
+          
+          if (txtSrc.fontWeight === 'Light') mappedWeight = '300';
+          else if (txtSrc.fontWeight === 'Regular' || txtSrc.fontWeight === 'Italic') mappedWeight = '400';
+          else if (txtSrc.fontWeight === 'Medium') mappedWeight = '500';
+          else if (txtSrc.fontWeight === 'Bold') mappedWeight = '700';
+          else if (txtSrc.fontWeight === 'Black') mappedWeight = '900';
+          
+          const scaledFontSize = (txtSrc.fontSize || 48) * 4;
+          ctx.font = `${mappedStyle} ${mappedWeight} ${scaledFontSize}px ${txtSrc.fontFamily || 'sans-serif'}`.trim();
           ctx.textBaseline = 'top';
-          ctx.fillText(source.text, x, y);
+          
+          const lines = txtSrc.text.split('\n');
+          const lineHeight = scaledFontSize * 1.2;
+          
+          let textX = x;
+          let scrollOffsetX = 0;
+          let scrollOffsetY = 0;
+
+          if (txtSrc.scrollDirection && txtSrc.scrollDirection !== 'None' && txtSrc.scrollDirection !== 'No Scrolling') {
+            const metrics = ctx.measureText(lines[0]);
+            const textWidth = metrics.width;
+            const textHeight = lines.length * lineHeight;
+            if (scrollOffsetsRef.current[txtSrc.id] === undefined) scrollOffsetsRef.current[txtSrc.id] = 0;
+            const speed = txtSrc.scrollSpeed || 50; 
+            scrollOffsetsRef.current[txtSrc.id] += speed * dt;
+            
+            const totalWidth = w + textWidth;
+            const totalHeight = h + textHeight;
+            const currentOffset = scrollOffsetsRef.current[txtSrc.id];
+            
+            if (txtSrc.scrollDirection === 'Left to right') {
+              const scrollDistance = currentOffset % totalWidth;
+              scrollOffsetX = -textWidth + scrollDistance;
+            } else if (txtSrc.scrollDirection === 'Right to left') {
+              const scrollDistance = currentOffset % totalWidth;
+              scrollOffsetX = w - scrollDistance;
+            } else if (txtSrc.scrollDirection === 'Top to bottom') {
+              const scrollDistance = currentOffset % totalHeight;
+              scrollOffsetY = -textHeight + scrollDistance;
+            } else if (txtSrc.scrollDirection === 'Bottom to top') {
+              const scrollDistance = currentOffset % totalHeight;
+              scrollOffsetY = h - scrollDistance;
+            }
+          }
+
+          const isHorizontalScroll = txtSrc.scrollDirection === 'Left to right' || txtSrc.scrollDirection === 'Right to left';
+
+          if (!isHorizontalScroll && txtSrc.textAlign === 'center') {
+            ctx.textAlign = 'center';
+            textX = x + w / 2;
+          } else if (!isHorizontalScroll && txtSrc.textAlign === 'right') {
+            ctx.textAlign = 'right';
+            textX = x + w;
+          } else {
+            ctx.textAlign = 'left';
+            textX = x;
+          }
+          
+          lines.forEach((line: string, index: number) => {
+            const lineY = y + index * lineHeight + scrollOffsetY;
+            ctx.fillText(line, textX + scrollOffsetX, lineY);
+            
+            if (txtSrc.textDecoration === 'underline' || txtSrc.textDecoration === 'line-through') {
+              const metrics = ctx.measureText(line);
+              const textWidth = metrics.width;
+              let decY = lineY;
+              if (txtSrc.textDecoration === 'underline') decY = lineY + scaledFontSize;
+              if (txtSrc.textDecoration === 'line-through') decY = lineY + scaledFontSize / 2;
+              
+              ctx.beginPath();
+              let startX = textX + scrollOffsetX;
+              if (txtSrc.textAlign === 'center') startX -= textWidth / 2;
+              if (txtSrc.textAlign === 'right') startX -= textWidth;
+              
+              ctx.moveTo(startX, decY);
+              ctx.lineTo(startX + textWidth, decY);
+              
+              ctx.strokeStyle = txtSrc.color || '#000000';
+              ctx.lineWidth = Math.max(2, (txtSrc.fontSize || 48) / 15);
+              ctx.stroke();
+            }
+          });
+          
+          ctx.restore();
+        }
+        else if (source.type === 'blur') {
+          try {
+            const blurSrc = source as any;
+            if (!blurSrc.paths || blurSrc.paths.length === 0) {
+              ctx.restore();
+              return;
+            }
+
+            if (!(window as any).blurMaskCanvas) (window as any).blurMaskCanvas = document.createElement('canvas');
+            if (!(window as any).blurredTempCanvas) (window as any).blurredTempCanvas = document.createElement('canvas');
+            if (!(window as any).blurDownscale1) (window as any).blurDownscale1 = document.createElement('canvas');
+            if (!(window as any).blurDownscale2) (window as any).blurDownscale2 = document.createElement('canvas');
+
+            const maskCanvas = (window as any).blurMaskCanvas as HTMLCanvasElement;
+            const blurredCanvas = (window as any).blurredTempCanvas as HTMLCanvasElement;
+            const downscale1 = (window as any).blurDownscale1 as HTMLCanvasElement;
+            const downscale2 = (window as any).blurDownscale2 as HTMLCanvasElement;
+
+            const physicalWidth = canvasRef.current!.width;
+            const physicalHeight = canvasRef.current!.height;
+
+            const downscaleFactor = 0.25; 
+            const dw = Math.max(1, Math.floor(physicalWidth * downscaleFactor));
+            const dh = Math.max(1, Math.floor(physicalHeight * downscaleFactor));
+
+            if (maskCanvas.width !== physicalWidth || maskCanvas.height !== physicalHeight) {
+              maskCanvas.width = physicalWidth; maskCanvas.height = physicalHeight;
+              blurredCanvas.width = physicalWidth; blurredCanvas.height = physicalHeight;
+              downscale1.width = dw; downscale1.height = dh;
+              downscale2.width = dw; downscale2.height = dh;
+            }
+
+            const maskCtx = maskCanvas.getContext('2d')!;
+            maskCtx.globalCompositeOperation = 'source-over';
+            maskCtx.clearRect(0, 0, physicalWidth, physicalHeight);
+            
+            maskCtx.save();
+            maskCtx.translate(offsetX, offsetY);
+            maskCtx.scale(scale, scale);
+
+            blurSrc.paths.forEach((path: any) => {
+              let points = path.points || [];
+              if (path.id === drawingRef.current.currentPathId) {
+                 points = drawingRef.current.activePoints;
+              }
+              if (points.length === 0) return;
+              
+              maskCtx.strokeStyle = 'black';
+              maskCtx.lineWidth = path.size || 30;
+              maskCtx.lineCap = 'round';
+              maskCtx.lineJoin = 'round';
+              
+              if (path.tool === 'eraser') {
+                maskCtx.globalCompositeOperation = 'destination-out';
+              } else {
+                maskCtx.globalCompositeOperation = 'source-over';
+              }
+              
+              maskCtx.beginPath();
+              maskCtx.moveTo(points[0].x, points[0].y);
+              for (let i = 1; i < points.length; i++) {
+                maskCtx.lineTo(points[i].x, points[i].y);
+              }
+              maskCtx.stroke();
+            });
+            maskCtx.restore();
+
+            const dCtx1 = downscale1.getContext('2d')!;
+            dCtx1.globalCompositeOperation = 'source-over';
+            dCtx1.clearRect(0, 0, dw, dh);
+            
+            dCtx1.filter = 'none';
+            if (canvasRef.current) {
+              dCtx1.drawImage(canvasRef.current, 0, 0, dw, dh);
+            }
+
+            const dCtx2 = downscale2.getContext('2d')!;
+            dCtx2.globalCompositeOperation = 'source-over';
+            dCtx2.clearRect(0, 0, dw, dh);
+
+            const offset = Math.max(1, (blurSrc.blurAmount || 10) * downscaleFactor);
+            
+            dCtx2.globalAlpha = 1.0;
+            dCtx2.drawImage(downscale1, 0, 0);
+            dCtx2.globalAlpha = 0.4;
+            dCtx2.drawImage(downscale1, offset, offset);
+            dCtx2.drawImage(downscale1, -offset, -offset);
+            dCtx2.drawImage(downscale1, offset, -offset);
+            dCtx2.drawImage(downscale1, -offset, offset);
+            dCtx2.globalAlpha = 1.0;
+
+            dCtx1.clearRect(0, 0, dw, dh);
+            dCtx1.drawImage(downscale2, 0, 0);
+            dCtx1.globalAlpha = 0.3;
+            dCtx1.drawImage(downscale2, 0, offset * 1.5);
+            dCtx1.drawImage(downscale2, 0, -offset * 1.5);
+            dCtx1.drawImage(downscale2, offset * 1.5, 0);
+            dCtx1.drawImage(downscale2, -offset * 1.5, 0);
+            dCtx1.globalAlpha = 1.0;
+
+            const bCtx = blurredCanvas.getContext('2d')!;
+            bCtx.globalCompositeOperation = 'source-over';
+            bCtx.clearRect(0, 0, physicalWidth, physicalHeight);
+            
+            bCtx.filter = 'none';
+            bCtx.drawImage(downscale1, 0, 0, physicalWidth, physicalHeight);
+            bCtx.globalCompositeOperation = 'destination-in';
+            bCtx.drawImage(maskCanvas, 0, 0);
+
+            ctx.save();
+            ctx.resetTransform();
+            ctx.globalCompositeOperation = 'source-over';
+            ctx.drawImage(blurredCanvas, 0, 0);
+            ctx.restore();
+          } catch (e: any) {
+            ctx.save();
+            ctx.resetTransform();
+            ctx.fillStyle = 'red';
+            ctx.font = 'bold 24px Arial';
+            ctx.fillText(`Blur Render Error: ${e?.message || 'Unknown'}`, 50, 50);
+            ctx.restore();
+          }
+        }
+        else if (source.type === 'draw') {
+          const drawSrc = source as any;
+          ctx.save();
+          drawSrc.paths?.forEach((path: any) => {
+            let points = path.points || [];
+            if (path.id === drawingRef.current.currentPathId) {
+               points = drawingRef.current.activePoints;
+            }
+            if (points.length === 0) return;
+            
+            if (path.tool === 'pen' || path.tool === 'eraser') {
+               ctx.strokeStyle = path.color || '#FF0000';
+               ctx.lineWidth = path.size || 5;
+               ctx.lineCap = 'round';
+               ctx.lineJoin = 'round';
+               
+               if (path.tool === 'eraser') {
+                 ctx.globalCompositeOperation = 'destination-out';
+                 ctx.strokeStyle = 'rgba(0,0,0,1)';
+               } else {
+                 ctx.globalCompositeOperation = 'source-over';
+               }
+               
+               ctx.beginPath();
+               ctx.moveTo(x + points[0].x, y + points[0].y);
+               for (let i = 1; i < points.length; i++) {
+                 ctx.lineTo(x + points[i].x, y + points[i].y);
+               }
+               ctx.stroke();
+            }
+          });
+          ctx.restore();
         }
         else if (source.type === 'lower-third') {
           drawLowerThird(ctx, source as any, x, y, w, h);
+        }
+        else if (source.type === 'time') {
+          const timeSrc = source as any;
+          const { timeMode, fontStyle, timeColor, dateFormat, timeFormat, showSeconds, targetTime, countdownSeconds, isRunning } = timeSrc;
+          
+          let displayStr = '';
+          const now = Date.now();
+          
+          if (timeMode === 'clock') {
+            const d = new Date(now);
+            const hrs24 = d.getHours();
+            const mins = d.getMinutes().toString().padStart(2, '0');
+            const secs = d.getSeconds().toString().padStart(2, '0');
+            
+            let hrsStr = hrs24.toString().padStart(2, '0');
+            let ampm = '';
+            
+            if (timeFormat === '12 hr') {
+              const h12 = hrs24 % 12 || 12;
+              hrsStr = h12.toString().padStart(2, '0');
+              ampm = hrs24 >= 12 ? ' PM' : ' AM';
+            }
+            
+            displayStr = `${hrsStr}:${mins}${showSeconds ? `:${secs}` : ''}${ampm}`;
+            
+            if (dateFormat && dateFormat !== 'Do not show') {
+               const day = d.getDate().toString().padStart(2, '0');
+               const month = (d.getMonth() + 1).toString().padStart(2, '0');
+               const year = d.getFullYear().toString().slice(-2);
+               const fullYear = d.getFullYear().toString();
+               
+               let dateStr = '';
+               if (dateFormat === 'DD/MM/YY') dateStr = `${day}/${month}/${year}`;
+               else if (dateFormat === 'MM/DD/YY') dateStr = `${month}/${day}/${year}`;
+               else if (dateFormat === 'DD/MM/YYYY') dateStr = `${day}/${month}/${fullYear}`;
+               else if (dateFormat === 'MM/DD/YYYY') dateStr = `${month}/${day}/${fullYear}`;
+               
+               displayStr += ` - ${dateStr}`;
+            }
+          } else if (timeMode === 'stopwatch') {
+            const elapsed = isRunning 
+               ? (now - (targetTime || now)) + (timeSrc.pausedTime || 0)
+               : (timeSrc.pausedTime || 0);
+            const totalSecs = Math.floor(elapsed / 1000);
+            const hrs = Math.floor(totalSecs / 3600);
+            const mins = Math.floor((totalSecs % 3600) / 60);
+            const secs = totalSecs % 60;
+            displayStr = `${hrs.toString().padStart(2, '0')}:${mins.toString().padStart(2, '0')}${showSeconds ? `:${secs.toString().padStart(2, '0')}` : ''}`;
+          } else if (timeMode === 'timer') {
+            const remaining = isRunning 
+                ? Math.max(0, (targetTime || now) - now) 
+                : (timeSrc.pausedTime !== undefined ? timeSrc.pausedTime : ((countdownSeconds || 0) * 1000));
+            const totalSecs = Math.floor(remaining / 1000);
+            const hrs = Math.floor(totalSecs / 3600);
+            const mins = Math.floor((totalSecs % 3600) / 60);
+            const secs = totalSecs % 60;
+            displayStr = `${hrs.toString().padStart(2, '0')}:${mins.toString().padStart(2, '0')}${showSeconds ? `:${secs.toString().padStart(2, '0')}` : ''}`;
+          }
+
+          if (fontStyle === 'digital') {
+            ctx.fillStyle = timeColor;
+            let fontSize = h * 0.8;
+            ctx.font = `bold ${fontSize}px monospace`;
+            
+            let textWidth = ctx.measureText(displayStr).width;
+            if (textWidth > w * 0.9) {
+              fontSize = fontSize * ((w * 0.9) / textWidth);
+              ctx.font = `bold ${fontSize}px monospace`;
+            }
+            
+            ctx.textBaseline = 'middle';
+            ctx.textAlign = 'center';
+            ctx.fillText(displayStr, x + w / 2, y + h / 2);
+          } else if (fontStyle === 'blocky') {
+            const chars = displayStr.split('');
+            const blockWidth = w / Math.max(1, chars.length);
+            const padding = blockWidth * 0.1;
+            const innerBlockWidth = blockWidth - padding * 2;
+            
+            ctx.textBaseline = 'middle';
+            ctx.textAlign = 'center';
+            const fontSize = h * 0.7;
+            ctx.font = `bold ${fontSize}px monospace`;
+            
+            chars.forEach((char, i) => {
+               const bx = x + i * blockWidth + padding;
+               if (char !== ':' && char !== ' ' && char !== '-' && char !== '/') {
+                 ctx.fillStyle = timeColor;
+                 ctx.beginPath();
+                 if (ctx.roundRect) {
+                   ctx.roundRect(bx, y, innerBlockWidth, h, h * 0.1);
+                 } else {
+                   ctx.rect(bx, y, innerBlockWidth, h);
+                 }
+                 ctx.fill();
+                 ctx.fillStyle = '#ffffff';
+               } else {
+                 ctx.fillStyle = timeColor;
+               }
+               ctx.fillText(char, bx + innerBlockWidth / 2, y + h / 2);
+            });
+          }
         }
 
         ctx.restore();
@@ -457,7 +937,10 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
       // Phase 2: Draw UI Overlays (Handles)
       if (selectedSourceId) {
         const selectedSource = activeScene.sources.find(s => s.id === selectedSourceId);
-        if (selectedSource && selectedSource.visible && !selectedSource.locked && selectedSource.type !== 'lower-third') {
+        if (selectedSource && selectedSource.visible && !selectedSource.locked && 
+            selectedSource.type !== 'lower-third' && 
+            selectedSource.type !== 'draw' && 
+            selectedSource.type !== 'blur') {
           ctx.save();
           
           const cx = selectedSource.transform.x + selectedSource.transform.width / 2;
@@ -466,8 +949,19 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
           ctx.rotate(selectedSource.transform.rotation * Math.PI / 180);
           ctx.translate(-cx, -cy);
 
-          ctx.strokeStyle = '#3b82f6';
-          ctx.lineWidth = 2 / scale;
+          const isTextOrTimeLayer = selectedSource.type === 'text' || selectedSource.type === 'time';
+
+          if (isTextOrTimeLayer) {
+            ctx.shadowColor = 'rgba(0, 0, 0, 0.4)';
+            ctx.shadowBlur = 3;
+            ctx.strokeStyle = '#cbd5e1';
+            ctx.lineWidth = 1.5 / scale;
+          } else {
+            ctx.shadowColor = 'transparent';
+            ctx.shadowBlur = 0;
+            ctx.strokeStyle = '#00B4FF';
+            ctx.lineWidth = 3 / scale;
+          }
           
           const x = selectedSource.transform.x;
           const y = selectedSource.transform.y;
@@ -476,8 +970,8 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
           
           ctx.strokeRect(x, y, w, h);
           
-          ctx.fillStyle = '#ffffff';
-          const handleSize = 8 / scale;
+          ctx.fillStyle = isTextOrTimeLayer ? '#f8fafc' : '#FFFFFF';
+          const handleSize = isTextOrTimeLayer ? (5 / scale) : (12 / scale);
           const half = handleSize / 2;
           const handles = [
             [x, y], [x + w/2, y], [x + w, y],
@@ -486,7 +980,9 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
           ];
           handles.forEach(([hx, hy]) => {
             ctx.fillRect(hx - half, hy - half, handleSize, handleSize);
-            ctx.strokeRect(hx - half, hy - half, handleSize, handleSize);
+            if (!isTextOrTimeLayer) {
+               ctx.strokeRect(hx - half, hy - half, handleSize, handleSize); // Add stroke to handles for non-text so white handles have a blue border
+            }
           });
           
           ctx.restore();
@@ -528,6 +1024,32 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
   const handleMouseDown = (e: React.MouseEvent) => {
     if (!activeScene) return;
     const { x, y } = getLogicalMousePos(e);
+    
+    // Check if we are in drawing mode for Draw or Blur
+    const drawingSources = activeScene.sources.filter(s => 
+      (s.type === 'draw' || s.type === 'blur') && 
+      s.visible && 
+      ((s as any).activeTool === 'pen' || (s as any).activeTool === 'eraser')
+    ).sort((a, b) => b.zIndex - a.zIndex);
+    
+    const activeDrawSrc = drawingSources[0] as any;
+
+    if (activeDrawSrc) {
+      const newPathId = uuidv4();
+      drawingRef.current = { isDrawing: true, currentPathId: newPathId, activeSourceId: activeDrawSrc.id, activePoints: [{ x, y }] };
+      const newPath = {
+        id: newPathId,
+        tool: activeDrawSrc.activeTool,
+        points: [{ x, y }],
+        color: activeDrawSrc.activeColor || (activeDrawSrc.type === 'draw' ? '#FF0000' : '#000000'),
+        size: activeDrawSrc.activeSize || (activeDrawSrc.type === 'draw' ? 5 : 30)
+      };
+      dispatch({ 
+        type: 'UPDATE_SOURCE', 
+        payload: { sceneId: activeScene.id, sourceId: activeDrawSrc.id, updates: { paths: [...(activeDrawSrc.paths || []), newPath] } } 
+      });
+      return;
+    }
 
     if (selectedSourceId) {
       const selectedSource = activeScene.sources.find(s => s.id === selectedSourceId);
@@ -564,7 +1086,7 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
 
     const sortedSources = [...activeScene.sources].sort((a, b) => b.type === 'lower-third' && a.type !== 'lower-third' ? 1 : (b.type !== 'lower-third' && a.type === 'lower-third' ? -1 : b.zIndex - a.zIndex));
     const clicked = sortedSources.find(s => 
-      s.visible && s.type !== 'lower-third' && 
+      s.visible && s.type !== 'lower-third' && s.type !== 'draw' && s.type !== 'blur' && 
       x >= s.transform.x && x <= s.transform.x + s.transform.width &&
       y >= s.transform.y && y <= s.transform.y + s.transform.height
     );
@@ -582,6 +1104,11 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
 
   const handleMouseMove = (e: React.MouseEvent) => {
     const { x, y } = getLogicalMousePos(e);
+
+    if (drawingRef.current.isDrawing && drawingRef.current.currentPathId) {
+      drawingRef.current.activePoints.push({ x, y });
+      return;
+    }
 
     // 1. Hover Logic (When not dragging)
     if (!interactionMode) {
@@ -622,7 +1149,35 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
           }
         }
       }
+
+      const drawingSources = activeScene?.sources.filter(s => 
+        (s.type === 'draw' || s.type === 'blur') && 
+        s.visible && 
+        ((s as any).activeTool === 'pen' || (s as any).activeTool === 'eraser')
+      ).sort((a, b) => b.zIndex - a.zIndex) || [];
       
+      const activeDrawSrc = drawingSources[0] as any;
+      if (activeDrawSrc) {
+        let currentScale = 1;
+        if (canvasRef.current) {
+          const rect = canvasRef.current.getBoundingClientRect();
+          currentScale = Math.min(rect.width / 1920, rect.height / 1080);
+        }
+        
+        const size = activeDrawSrc.activeSize || 5;
+        const radius = Math.max(2, (size / 2) * currentScale);
+        const diameter = radius * 2;
+        const isEraser = activeDrawSrc.activeTool === 'eraser';
+        
+        const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${diameter}" height="${diameter}" viewBox="0 0 ${diameter} ${diameter}">
+          <circle cx="${radius}" cy="${radius}" r="${Math.max(1, radius - 1)}" fill="none" stroke="${isEraser ? 'black' : 'white'}" stroke-width="1.5" />
+          <circle cx="${radius}" cy="${radius}" r="${Math.max(1, radius - 2)}" fill="none" stroke="${isEraser ? 'white' : 'black'}" stroke-width="1.5" />
+        </svg>`;
+        
+        const encoded = encodeURIComponent(svg.trim());
+        newCursor = `url("data:image/svg+xml;charset=utf-8,${encoded}") ${radius} ${radius}, crosshair`;
+      }
+
       if (cursorStyle !== newCursor) {
         setCursorStyle(newCursor);
       }
@@ -716,6 +1271,40 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
   };
 
   const handleMouseUp = () => {
+    if (drawingRef.current.isDrawing && drawingRef.current.activeSourceId && drawingRef.current.currentPathId) {
+      const sourceId = drawingRef.current.activeSourceId;
+      const pathId = drawingRef.current.currentPathId;
+      const points = [...drawingRef.current.activePoints];
+      
+      const activeSrc = activeScene?.sources.find(s => s.id === sourceId) as any;
+      if (activeSrc) {
+         const pathIndex = activeSrc.paths?.findIndex((p: any) => p.id === pathId);
+         if (pathIndex !== undefined && pathIndex > -1) {
+            const updatedPath = { ...activeSrc.paths[pathIndex] };
+            updatedPath.points = points;
+            const newPaths = [...activeSrc.paths];
+            newPaths[pathIndex] = updatedPath;
+            dispatch({ 
+              type: 'UPDATE_SOURCE', 
+              payload: { sceneId: activeScene!.id, sourceId, updates: { paths: newPaths } } 
+            });
+         } else {
+            const newPath = {
+              id: pathId,
+              tool: activeSrc.activeTool || 'pen',
+              points: points,
+              color: activeSrc.activeColor || (activeSrc.type === 'draw' ? '#FF0000' : '#000000'),
+              size: activeSrc.activeSize || (activeSrc.type === 'draw' ? 5 : 30)
+            };
+            dispatch({ 
+              type: 'UPDATE_SOURCE', 
+              payload: { sceneId: activeScene!.id, sourceId, updates: { paths: [...(activeSrc.paths || []), newPath] } } 
+            });
+         }
+      }
+      drawingRef.current = { isDrawing: false, currentPathId: null, activeSourceId: null, activePoints: [] };
+      return;
+    }
     setInteractionMode(null);
   };
 

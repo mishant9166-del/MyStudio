@@ -32,7 +32,7 @@ export interface Crop {
 // --------------------------------------------------------
 // SOURCES
 // --------------------------------------------------------
-export type SourceType = 'camera' | 'screen' | 'image' | 'text' | 'pdf' | 'powerpoint' | 'lower-third';
+export type SourceType = 'camera' | 'screen' | 'image' | 'text' | 'pdf' | 'powerpoint' | 'lower-third' | 'time' | 'draw' | 'blur';
 
 export interface BaseSource {
   id: string;
@@ -85,6 +85,36 @@ export interface TextSource extends BaseSource {
   fontFamily: string;
   color: string;
   fontWeight: string;
+  fontStyle?: string;
+  textAlign?: 'left' | 'center' | 'right';
+  textDecoration?: string;
+  backgroundColor?: string;
+  scrollDirection?: 'None' | 'Left to right' | 'Right to left';
+  scrollSpeed?: number;
+}
+
+export interface DrawPath {
+  id: string;
+  tool: 'pen' | 'eraser' | 'stamp' | 'circle' | 'square';
+  points: { x: number, y: number }[];
+  color: string;
+  size: number;
+}
+
+export interface DrawSource extends BaseSource {
+  type: 'draw';
+  paths: DrawPath[];
+  activeTool?: 'pointer' | 'pen' | 'eraser' | 'stamp' | 'circle' | 'square';
+  activeColor?: string;
+  activeSize?: number;
+}
+
+export interface BlurSource extends BaseSource {
+  type: 'blur';
+  blurAmount: number;
+  paths?: DrawPath[];
+  activeTool?: 'pointer' | 'pen' | 'eraser';
+  activeSize?: number;
 }
 
 export interface LowerThirdSource extends BaseSource {
@@ -145,7 +175,21 @@ export interface LowerThirdSource extends BaseSource {
   isShowing?: boolean;
 }
 
-export type SceneSource = CameraSource | ScreenSource | ImageSource | TextSource | PdfSource | PowerPointSource | LowerThirdSource;
+export interface TimeSource extends BaseSource {
+  type: 'time';
+  timeMode: 'clock' | 'stopwatch' | 'timer';
+  fontStyle: 'digital' | 'blocky';
+  timeColor: string;
+  dateFormat: string;
+  timeFormat: string;
+  showSeconds: boolean;
+  targetTime?: number; // Start timestamp for stopwatch or target timestamp for timer
+  pausedTime?: number; // Elapsed/remaining time in milliseconds when paused
+  countdownSeconds?: number; // Only for timer
+  isRunning?: boolean;
+}
+
+export type SceneSource = CameraSource | ScreenSource | ImageSource | TextSource | PdfSource | PowerPointSource | LowerThirdSource | TimeSource;
 
 // --------------------------------------------------------
 // SCENES
