@@ -56,10 +56,14 @@ export const Controls = ({ onOpenSettings }: { onOpenSettings: () => void }) => 
     if (canvas) {
       const dataUrl = canvas.toDataURL('image/png');
       let folderPath = localStorage.getItem('mystudio_snapshot_path');
+      const isMac = (window as any).electronAPI?.platform === 'darwin' || navigator.userAgent.includes('Mac');
+      if (isMac && folderPath && /^[a-zA-Z]:\\/.test(folderPath)) {
+        folderPath = null;
+      }
       if (!folderPath && (window as any).electronAPI?.getPicturesPath) {
         folderPath = await (window as any).electronAPI.getPicturesPath();
       }
-      folderPath = folderPath || 'C:\\Pictures\\MyStudio';
+      folderPath = folderPath || '';
 
       const copyPathsStr = localStorage.getItem('mystudio_copy_paths');
       const copyPaths = copyPathsStr ? JSON.parse(copyPathsStr) : [];

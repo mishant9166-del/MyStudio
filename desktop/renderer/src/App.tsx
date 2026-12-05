@@ -24,6 +24,7 @@ import { RecordingProvider } from './context/RecordingContext';
 import { StreamingProvider } from './context/StreamingContext';
 import { VirtualCameraProvider } from './context/VirtualCameraContext';
 import { FilterProvider } from './context/FilterContext';
+import { TimeProvider } from './context/TimeContext';
 import { useState, useEffect } from 'react';
 
 function App() {
@@ -91,7 +92,8 @@ function App() {
         <RecordingProvider>
           <AudioProvider>
             <SceneProvider>
-              <FilterProvider>
+              <TimeProvider>
+                <FilterProvider>
                 <MainLayout 
                   header={<Header 
                     selectedSourceId={selectedSourceId} 
@@ -134,8 +136,9 @@ function App() {
                   onClose={() => setAuthModalConfig({ ...authModalConfig, isOpen: false })} 
                 />}
               </FilterProvider>
-            </SceneProvider>
-          </AudioProvider>
+            </TimeProvider>
+          </SceneProvider>
+        </AudioProvider>
         </RecordingProvider>
       </StreamingProvider>
     </VirtualCameraProvider>

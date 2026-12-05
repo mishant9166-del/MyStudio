@@ -1,6 +1,8 @@
-import { app, BrowserWindow, ipcMain, screen } from 'electron';
+import { app, BrowserWindow, ipcMain, screen, dialog, desktopCapturer, safeStorage, session } from 'electron';
 import path from 'path';
 import { exec } from 'child_process';
+import fs from 'fs';
+import os from 'os';
 
 const isDev = process.env.NODE_ENV === 'development';
 const isMac = process.platform === 'darwin';
@@ -76,6 +78,18 @@ function createWindow() {
 }
 
 app.whenReady().then(() => {
+  // Automatically approve media permissions (camera, microphone, screen capture)
+  session.defaultSession.setPermissionCheckHandler((webContents, permission) => {
+    return ['media', 'camera', 'microphone', 'display-capture', 'notifications'].includes(permission);
+  });
+
+  session.defaultSession.setPermissionRequestHandler((webContents, permission, callback) => {
+    if (['media', 'camera', 'microphone', 'display-capture', 'notifications'].includes(permission)) {
+      return callback(true);
+    }
+    callback(false);
+  });
+
   createWindow();
 
   app.on('activate', () => {
@@ -144,6 +158,25 @@ ipcMain.handle('display:list', async () => {
     }));
   } catch {
     return [];
+  }
+});
+
+ipcMain.handle('screen:get-source-id', async (event, displayId: string) => {
+  try {
+    const sources = await desktopCapturer.getSources({ 
+      types: ['screen'],
+      thumbnailSize: { width: 0, height: 0 },
+      fetchWindowIcons: false
+    });
+    if (!sources || sources.length === 0) return null;
+    const matched = sources.find(s => s.display_id === displayId)
+                 || sources.find(s => s.id.includes(displayId))
+                 || sources[parseInt(displayId, 10)]
+                 || sources[0];
+    return matched ? matched.id : sources[0].id;
+  } catch (err) {
+    console.error('Error getting desktopCapturer source id:', err);
+    return null;
   }
 });
 
@@ -247,9 +280,6 @@ ipcMain.handle('display:stop', async (event, sourceId: string) => {
     }
   }
 });
-
-import { dialog, desktopCapturer } from 'electron';
-import fs from 'fs';
 
 ipcMain.handle('powerpoint:select', async () => {
   const result = await dialog.showOpenDialog({
@@ -396,6 +426,231 @@ ipcMain.handle('image:read', async (event, filePath: string) => {
   }
 });
 
+ipcMain.handle('audio:select-files', async () => {
+  const result = await dialog.showOpenDialog({
+    properties: ['openFile', 'multiSelections'],
+    filters: [
+      { name: 'Audio Files', extensions: ['mp3', 'wav', 'm4a', 'aac', 'ogg', 'flac'] }
+    ]
+  });
+  if (!result.canceled && result.filePaths.length > 0) {
+    return result.filePaths;
+  }
+  return [];
+});
+
+function getAudioFilesInDir(dirPath: string, maxDepth = 4, currentDepth = 0): string[] {
+  if (currentDepth > maxDepth) return [];
+  const audioExts = new Set([
+    '.mp3', '.wav', '.m4a', '.aac', '.ogg', '.oga', '.flac', '.opus', '.weba', '.webm', '.aiff', '.aif', '.wma', '.mp4'
+  ]);
+  let results: string[] = [];
+  try {
+    const entries = fs.readdirSync(dirPath, { withFileTypes: true });
+    for (const entry of entries) {
+      if (entry.name.startsWith('.')) continue; // ignore hidden files/folders
+      const fullPath = path.join(dirPath, entry.name);
+      if (entry.isDirectory()) {
+        results = results.concat(getAudioFilesInDir(fullPath, maxDepth, currentDepth + 1));
+      } else if (entry.isFile()) {
+        const ext = path.extname(entry.name).toLowerCase();
+        if (audioExts.has(ext)) {
+          results.push(fullPath);
+        }
+      }
+    }
+  } catch (e) {
+    console.warn(`[audio:select-folder] Failed to read ${dirPath}:`, e);
+  }
+  return results;
+}
+
+ipcMain.handle('audio:select-folder', async () => {
+  const win = BrowserWindow.getFocusedWindow() || BrowserWindow.getAllWindows()[0];
+  const result = await dialog.showOpenDialog(win, {
+    title: 'Select Folder with Audio Files',
+    properties: ['openDirectory', 'createDirectory']
+  });
+  if (!result.canceled && result.filePaths.length > 0) {
+    const dirPath = result.filePaths[0];
+    const audioFiles = getAudioFilesInDir(dirPath, 4);
+
+    const tracks: { name: string; filePath: string; url: string }[] = [];
+    for (const fp of audioFiles) {
+      try {
+        const buffer = fs.readFileSync(fp);
+        const ext = path.extname(fp).toLowerCase().substring(1);
+        let mime = 'audio/mpeg';
+        if (ext === 'wav') mime = 'audio/wav';
+        else if (ext === 'ogg' || ext === 'oga') mime = 'audio/ogg';
+        else if (ext === 'm4a' || ext === 'aac' || ext === 'mp4') mime = 'audio/mp4';
+        else if (ext === 'flac') mime = 'audio/flac';
+        else if (ext === 'opus' || ext === 'webm' || ext === 'weba') mime = 'audio/webm';
+        const dataUrl = `data:${mime};base64,${buffer.toString('base64')}`;
+        const name = path.basename(fp);
+        tracks.push({ name, filePath: fp, url: dataUrl });
+      } catch (err) {
+        console.warn('Failed to read audio track:', fp, err);
+      }
+    }
+
+    return { canceled: false, filePaths: audioFiles, tracks };
+  }
+  return { canceled: true, filePaths: [], tracks: [] };
+});
+
+ipcMain.handle('audio:read-file', async (event, filePath: string) => {
+  try {
+    const buffer = fs.readFileSync(filePath);
+    const ext = path.extname(filePath).toLowerCase().substring(1);
+    let mime = 'audio/mpeg';
+    if (ext === 'wav') mime = 'audio/wav';
+    else if (ext === 'ogg') mime = 'audio/ogg';
+    else if (ext === 'm4a' || ext === 'aac') mime = 'audio/mp4';
+    else if (ext === 'flac') mime = 'audio/flac';
+    return `data:${mime};base64,${buffer.toString('base64')}`;
+  } catch (e) {
+    console.error('Failed to read audio file:', e);
+    return null;
+  }
+});
+
+ipcMain.handle('audio:save-playlist', async (event, tracks: { name: string; filePath?: string; url?: string; duration?: number }[]) => {
+  const result = await dialog.showSaveDialog({
+    title: 'Save Playlist',
+    defaultPath: 'songs.m3u',
+    filters: [
+      { name: 'M3U Playlist (*.m3u)', extensions: ['m3u'] },
+      { name: 'Extended M3U Playlist (*.m3u8)', extensions: ['m3u8'] },
+      { name: 'All Files', extensions: ['*'] }
+    ]
+  });
+
+  if (result.canceled || !result.filePath) {
+    return { canceled: true };
+  }
+
+  try {
+    let m3uContent = '#EXTM3U\n';
+    for (const track of tracks) {
+      const title = (track.name || 'Audio Track').replace(/[\r\n]/g, '');
+      const duration = track.duration ? Math.round(track.duration) : -1;
+      m3uContent += `#EXTINF:${duration},${title}\n`;
+      m3uContent += `${track.filePath || track.url}\n`;
+    }
+    fs.writeFileSync(result.filePath, m3uContent, 'utf-8');
+    return { success: true, filePath: result.filePath };
+  } catch (err: any) {
+    console.error('Failed to save playlist:', err);
+    return { success: false, error: err.message };
+  }
+});
+
+ipcMain.handle('audio:load-playlist', async () => {
+  const result = await dialog.showOpenDialog({
+    title: 'Load Playlist',
+    properties: ['openFile'],
+    filters: [
+      { name: 'Playlist Files (*.m3u, *.m3u8)', extensions: ['m3u', 'm3u8'] },
+      { name: 'All Files', extensions: ['*'] }
+    ]
+  });
+
+  if (result.canceled || result.filePaths.length === 0) {
+    return { canceled: true, tracks: [] };
+  }
+
+  const m3uPath = result.filePaths[0];
+  const dir = path.dirname(m3uPath);
+
+  try {
+    const content = fs.readFileSync(m3uPath, 'utf-8');
+    const lines = content.split(/\r?\n/);
+    const parsedTracks: { name: string; filePath: string; duration?: number }[] = [];
+    let currentTitle: string | null = null;
+    let currentDuration: number = -1;
+
+    for (let rawLine of lines) {
+      const line = rawLine.trim();
+      if (!line) continue;
+      if (line.startsWith('#EXTM3U')) continue;
+      if (line.startsWith('#EXTINF:')) {
+        const info = line.substring(8);
+        const commaIdx = info.indexOf(',');
+        if (commaIdx !== -1) {
+          const durStr = info.substring(0, commaIdx).trim();
+          currentDuration = parseInt(durStr, 10) || -1;
+          currentTitle = info.substring(commaIdx + 1).trim();
+        } else {
+          currentTitle = info.trim();
+        }
+        continue;
+      }
+      if (line.startsWith('#')) {
+        continue;
+      }
+
+      let songPath = line;
+      if (!path.isAbsolute(songPath) && !songPath.includes('://')) {
+        songPath = path.resolve(dir, songPath);
+      }
+
+      if (!fs.existsSync(songPath) && !songPath.includes('://')) {
+        const baseName = path.basename(songPath.replace(/\\/g, '/'));
+        const localCandidate = path.join(dir, baseName);
+        if (fs.existsSync(localCandidate)) {
+          songPath = localCandidate;
+        }
+      }
+
+      const title = currentTitle || path.basename(songPath, path.extname(songPath));
+      parsedTracks.push({
+        name: title,
+        filePath: songPath,
+        duration: currentDuration > 0 ? currentDuration : undefined
+      });
+      currentTitle = null;
+      currentDuration = -1;
+    }
+
+    const loadedTracks: { name: string; filePath: string; url: string; duration?: number }[] = [];
+    for (const item of parsedTracks) {
+      try {
+        if (fs.existsSync(item.filePath)) {
+          const buffer = fs.readFileSync(item.filePath);
+          const ext = path.extname(item.filePath).toLowerCase().substring(1);
+          let mime = 'audio/mpeg';
+          if (ext === 'wav') mime = 'audio/wav';
+          else if (ext === 'ogg') mime = 'audio/ogg';
+          else if (ext === 'm4a' || ext === 'aac') mime = 'audio/mp4';
+          else if (ext === 'flac') mime = 'audio/flac';
+          const dataUrl = `data:${mime};base64,${buffer.toString('base64')}`;
+          loadedTracks.push({
+            name: item.name,
+            filePath: item.filePath,
+            url: dataUrl,
+            duration: item.duration
+          });
+        } else if (item.filePath.startsWith('http://') || item.filePath.startsWith('https://') || item.filePath.startsWith('data:')) {
+          loadedTracks.push({
+            name: item.name,
+            filePath: item.filePath,
+            url: item.filePath,
+            duration: item.duration
+          });
+        }
+      } catch (err) {
+        console.warn(`Could not read audio track ${item.filePath}:`, err);
+      }
+    }
+
+    return { success: true, tracks: loadedTracks, playlistPath: m3uPath };
+  } catch (err: any) {
+    console.error('Failed to load playlist:', err);
+    return { success: false, error: err.message, tracks: [] };
+  }
+});
+
 // --- Audio IPC Handlers ---
 
 ipcMain.handle('audio:list-inputs', async () => {
@@ -461,7 +716,24 @@ ipcMain.handle('app:get-pictures-path', () => {
     }
     return myStudioPath;
   } catch (e) {
-    return 'C:\\Pictures\\MyStudio';
+    const fallback = path.join(os.homedir(), 'Pictures', 'MyStudio');
+    if (!fs.existsSync(fallback)) fs.mkdirSync(fallback, { recursive: true });
+    return fallback;
+  }
+});
+
+ipcMain.handle('app:get-videos-path', () => {
+  try {
+    const videosPath = app.getPath('videos');
+    const myStudioPath = path.join(videosPath, 'MyStudio');
+    if (!fs.existsSync(myStudioPath)) {
+      fs.mkdirSync(myStudioPath, { recursive: true });
+    }
+    return myStudioPath;
+  } catch (e) {
+    const fallback = path.join(os.homedir(), process.platform === 'darwin' ? 'Movies' : 'Videos', 'MyStudio');
+    if (!fs.existsSync(fallback)) fs.mkdirSync(fallback, { recursive: true });
+    return fallback;
   }
 });
 
@@ -475,14 +747,40 @@ ipcMain.handle('recording:select-folder', async () => {
   return null;
 });
 
+ipcMain.handle('app:has-native-engine', () => !!nativeEngine);
+
+let fallbackRecordStream: fs.WriteStream | null = null;
+
 ipcMain.handle('recording:start', async (event, pathStr: string, settingsStr: string) => {
-  if (!nativeEngine || !nativeEngine.startRecording) return false;
-  return nativeEngine.startRecording(pathStr, settingsStr);
+  if (nativeEngine && nativeEngine.startRecording) {
+    return nativeEngine.startRecording(pathStr, settingsStr);
+  }
+  try {
+    const dir = path.dirname(pathStr);
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    fallbackRecordStream = fs.createWriteStream(pathStr);
+    return true;
+  } catch (err) {
+    console.error('Fallback recording start error:', err);
+    return false;
+  }
+});
+
+ipcMain.handle('recording:write-chunk', async (event, chunkBuffer: Uint8Array) => {
+  if (fallbackRecordStream) {
+    fallbackRecordStream.write(Buffer.from(chunkBuffer));
+    return true;
+  }
+  return false;
 });
 
 ipcMain.handle('recording:stop', async () => {
   if (nativeEngine && nativeEngine.stopRecording) {
     nativeEngine.stopRecording();
+  }
+  if (fallbackRecordStream) {
+    fallbackRecordStream.end();
+    fallbackRecordStream = null;
   }
 });
 
@@ -508,9 +806,6 @@ ipcMain.handle('recording:update-layout', async (event, layoutJson: string) => {
 // --------------------------------------------------------
 // STREAMING IPC HANDLERS
 // --------------------------------------------------------
-import { safeStorage } from 'electron';
-import os from 'os';
-
 const STREAMING_SETTINGS_PATH = path.join(os.homedir(), '.videostudio_streaming.json');
 
 ipcMain.handle('streaming:save-settings', async (event, settings: any) => {

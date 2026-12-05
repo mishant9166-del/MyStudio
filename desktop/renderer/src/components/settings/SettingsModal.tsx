@@ -48,14 +48,24 @@ export const SettingsModal = ({ onClose, onOpenAuth, initialTab = 'general', use
   const [isAddingPhone, setIsAddingPhone] = useState(false);
   const [newPhone, setNewPhone] = useState('');
   const [phoneError, setPhoneError] = useState('');
-  const [snapshotPath, setSnapshotPath] = useState('C:\\Users\\Default\\Pictures\\MyStudio');
+  const [snapshotPath, setSnapshotPath] = useState('');
+  const [recordingPath, setRecordingPath] = useState('');
 
   useEffect(() => {
-    const savedPath = localStorage.getItem('mystudio_snapshot_path');
-    if (savedPath) {
-      setSnapshotPath(savedPath);
+    const isMac = (window as any).electronAPI?.platform === 'darwin' || navigator.userAgent.includes('Mac');
+    
+    const savedSnapshot = localStorage.getItem('mystudio_snapshot_path');
+    if (savedSnapshot && !(isMac && /^[a-zA-Z]:\\/.test(savedSnapshot))) {
+      setSnapshotPath(savedSnapshot);
     } else if ((window as any).electronAPI?.getPicturesPath) {
       (window as any).electronAPI.getPicturesPath().then(setSnapshotPath).catch(() => {});
+    }
+
+    const savedRec = localStorage.getItem('mystudio_recording_path');
+    if (savedRec && !(isMac && /^[a-zA-Z]:\\/.test(savedRec))) {
+      setRecordingPath(savedRec);
+    } else if ((window as any).electronAPI?.getVideosPath) {
+      (window as any).electronAPI.getVideosPath().then(setRecordingPath).catch(() => {});
     }
   }, []);
 
@@ -65,6 +75,22 @@ export const SettingsModal = ({ onClose, onOpenAuth, initialTab = 'general', use
       if (folder) {
         setSnapshotPath(folder);
         localStorage.setItem('mystudio_snapshot_path', folder);
+      }
+    }
+  };
+
+  const handleSelectRecordingFolder = async () => {
+    if ((window as any).electronAPI?.selectOutputFolder) {
+      const folder = await (window as any).electronAPI.selectOutputFolder();
+      if (folder) {
+        setRecordingPath(folder);
+        localStorage.setItem('mystudio_recording_path', folder);
+        try {
+          const s = localStorage.getItem('videoStudio_recordingSettings');
+          const parsed = s ? JSON.parse(s) : {};
+          parsed.outputFolder = folder;
+          localStorage.setItem('videoStudio_recordingSettings', JSON.stringify(parsed));
+        } catch {}
       }
     }
   };
@@ -753,8 +779,19 @@ export const SettingsModal = ({ onClose, onOpenAuth, initialTab = 'general', use
               <div>
                 <label className="block text-xs font-semibold text-slate-500 mb-2">Save to</label>
                 <div className="flex space-x-2">
-                  <input type="text" defaultValue="C:\Users\tm32t\Videos\MyStudio" className="flex-1 bg-white border border-slate-300 rounded px-3 py-1.5 text-xs text-slate-700 outline-none focus:border-[#00a9eb]" />
-                  <button className="px-3 border border-slate-300 rounded text-slate-500 hover:bg-slate-50 transition-colors">...</button>
+                  <input 
+                    type="text" 
+                    value={recordingPath} 
+                    onChange={(e) => setRecordingPath(e.target.value)}
+                    placeholder="Select recordings folder..."
+                    className="flex-1 bg-white border border-slate-300 rounded px-3 py-1.5 text-xs text-slate-700 outline-none focus:border-[#00a9eb]" 
+                  />
+                  <button 
+                    onClick={handleSelectRecordingFolder}
+                    className="px-3 border border-slate-300 rounded text-slate-500 hover:bg-slate-50 transition-colors"
+                  >
+                    ...
+                  </button>
                 </div>
               </div>
 

@@ -21,19 +21,27 @@ export const PanelContainer = ({ children, title, onAdd }: { children: ReactNode
 
 export const PanelSection = ({ children, title, toggle, onToggle, headerRight }: { children?: ReactNode, title: string, toggle?: boolean, onToggle?: (val: boolean) => void, headerRight?: ReactNode }) => (
   <div className="border-b border-slate-100 last:border-b-0 relative">
-    {/* Dotted top border effect from screenshot */}
-    <div className="absolute top-0 left-1/2 -translate-x-1/2 w-8 border-t-[1.5px] border-dotted border-slate-200"></div>
-    
     <div className="flex items-center justify-between px-4 py-3">
-      <h3 className="font-semibold text-slate-700">{title}</h3>
+      <h3 
+        onClick={() => onToggle && onToggle(!toggle)}
+        className={`font-semibold text-slate-700 select-none ${onToggle ? 'cursor-pointer hover:text-slate-900' : ''}`}
+      >
+        {title}
+      </h3>
       <div className="flex items-center space-x-2">
         {headerRight}
         {onToggle !== undefined && (
           <button 
-            onClick={() => onToggle(!toggle)}
-            className={`w-8 h-4 rounded-full relative transition-colors ${toggle ? 'bg-[#00B4FF]' : 'bg-slate-300'}`}
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggle(!toggle);
+            }}
+            className={`w-8 h-4 rounded-full relative transition-colors duration-200 focus:outline-none cursor-pointer shrink-0 ${toggle ? 'bg-[#00B4FF]' : 'bg-slate-300'}`}
           >
-            <div className={`absolute top-0.5 w-3 h-3 rounded-full bg-white transition-transform ${toggle ? 'left-4.5' : 'left-0.5'}`} style={{ transform: toggle ? 'translateX(16px)' : 'translateX(0)' }}></div>
+            <span 
+              className={`absolute top-0.5 left-0.5 w-3 h-3 rounded-full bg-white shadow-sm transition-transform duration-200 ease-in-out ${toggle ? 'translate-x-4' : 'translate-x-0'}`} 
+            />
           </button>
         )}
       </div>

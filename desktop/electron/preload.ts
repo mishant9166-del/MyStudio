@@ -4,8 +4,35 @@ import type { AudioDevice, AudioMeter } from '../../shared/types';
 contextBridge.exposeInMainWorld('electronAPI', {
   platform: process.platform,
   // Device Enumeration
-  getCameras: () => ipcRenderer.invoke('camera:list'),
+  getCameras: async () => {
+    try {
+      const nativeList = await ipcRenderer.invoke('camera:list');
+      if (nativeList && nativeList.length > 0) return nativeList;
+    } catch {}
+    try {
+      if (navigator.mediaDevices && navigator.mediaDevices.enumerateDevices) {
+        let devices = await navigator.mediaDevices.enumerateDevices();
+        let videoDevices = devices.filter(d => d.kind === 'videoinput');
+        if (videoDevices.length > 0 && !videoDevices[0].label) {
+          try {
+            const stream = await navigator.mediaDevices.getUserMedia({ video: true });
+            stream.getTracks().forEach(track => track.stop());
+            devices = await navigator.mediaDevices.enumerateDevices();
+            videoDevices = devices.filter(d => d.kind === 'videoinput');
+          } catch {}
+        }
+        return videoDevices.map((d, index) => ({
+          id: d.deviceId,
+          name: d.label || `Camera ${index + 1}`
+        }));
+      }
+    } catch (e) {
+      console.error('Failed to enumerate cameras:', e);
+    }
+    return [];
+  },
   getDisplays: () => ipcRenderer.invoke('display:list'),
+  getScreenSourceId: (displayId: string) => ipcRenderer.invoke('screen:get-source-id', displayId),
   
   // Capture Control
   startCamera: (deviceId: string, sourceId: string) => ipcRenderer.invoke('camera:start', deviceId, sourceId),
@@ -36,8 +63,103 @@ contextBridge.exposeInMainWorld('electronAPI', {
   prevPowerPointSlide: (sourceId: string) => ipcRenderer.invoke('powerpoint:prev', sourceId),
 
   // --- Audio IPC ---
-  getAudioInputDevices: () => ipcRenderer.invoke('audio:list-inputs'),
-  getAudioOutputDevices: () => ipcRenderer.invoke('audio:list-outputs'),
+  getAudioInputDevices: async () => {
+    let rawList: Array<{ id: string; name: string; isDefault?: boolean }> = [];
+    try {
+      const nativeList = await ipcRenderer.invoke('audio:list-inputs');
+      if (nativeList && nativeList.length > 0) {
+        rawList = nativeList;
+      }
+    } catch {}
+
+    if (rawList.length === 0) {
+      try {
+        if (navigator.mediaDevices && navigator.mediaDevices.enumerateDevices) {
+          let devices = await navigator.mediaDevices.enumerateDevices();
+          let audioInputs = devices.filter(d => d.kind === 'audioinput');
+          if (audioInputs.length > 0 && !audioInputs[0].label) {
+            try {
+              const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+              stream.getTracks().forEach(track => track.stop());
+              devices = await navigator.mediaDevices.enumerateDevices();
+              audioInputs = devices.filter(d => d.kind === 'audioinput');
+            } catch {}
+          }
+          rawList = audioInputs.map((d, index) => ({
+            id: d.deviceId,
+            name: d.label || `Microphone ${index + 1}`
+          }));
+        }
+      } catch (e) {
+        console.error('Failed to enumerate audio inputs:', e);
+      }
+    }
+
+    // Filter out duplicate 'default' alias if real hardware devices exist
+    const hasSpecific = rawList.some(d => d.id !== 'default');
+    const listToUse = hasSpecific ? rawList.filter(d => d.id !== 'default') : rawList;
+
+    const seenNames = new Set<string>();
+    const result = [];
+    for (const d of listToUse) {
+      let cleanName = (d.name || '').replace(/^Default\s*-\s*/i, '');
+      cleanName = cleanName.replace(/\s*\((Bluetooth|Built-in|Hands-Free|Headset).*?\)/gi, '').trim() || 'Microphone';
+      const lower = cleanName.toLowerCase();
+      if (!seenNames.has(lower)) {
+        seenNames.add(lower);
+        result.push({
+          id: d.id,
+          name: cleanName,
+          isDefault: false
+        });
+      }
+    }
+    return result;
+  },
+  getAudioOutputDevices: async () => {
+    let rawList: Array<{ id: string; name: string; isDefault?: boolean }> = [];
+    try {
+      const nativeList = await ipcRenderer.invoke('audio:list-outputs');
+      if (nativeList && nativeList.length > 0) {
+        rawList = nativeList;
+      }
+    } catch {}
+
+    if (rawList.length === 0) {
+      try {
+        if (navigator.mediaDevices && navigator.mediaDevices.enumerateDevices) {
+          const devices = await navigator.mediaDevices.enumerateDevices();
+          const audioOutputs = devices.filter(d => d.kind === 'audiooutput');
+          rawList = audioOutputs.map((d, index) => ({
+            id: d.deviceId,
+            name: d.label || `Speaker ${index + 1}`
+          }));
+        }
+      } catch (e) {
+        console.error('Failed to enumerate audio outputs:', e);
+      }
+    }
+
+    const hasSpecific = rawList.some(d => d.id !== 'default');
+    const listToUse = hasSpecific ? rawList.filter(d => d.id !== 'default') : rawList;
+
+    const seenNames = new Set<string>();
+    const result = [];
+    for (const d of listToUse) {
+      let cleanName = (d.name || '').replace(/^Default\s*-\s*/i, '');
+      cleanName = cleanName.replace(/\s*\((Bluetooth|Built-in|Hands-Free|Headset).*?\)/gi, '').trim() || 'Speaker';
+      const lower = cleanName.toLowerCase();
+      if (!seenNames.has(lower)) {
+        seenNames.add(lower);
+        result.push({
+          id: d.id,
+          name: cleanName,
+          isDefault: false
+        });
+      }
+    }
+    return result;
+  },
   
   addAudioSource: (sourceId: string, deviceId: string, isDesktop: boolean) => 
     ipcRenderer.invoke('audio:add-source', sourceId, deviceId, isDesktop),
@@ -55,13 +177,21 @@ contextBridge.exposeInMainWorld('electronAPI', {
   removeAudioMetersListener: () => {
     ipcRenderer.removeAllListeners('audio:meters');
   },
+  selectAudioFiles: () => ipcRenderer.invoke('audio:select-files'),
+  selectAudioFolder: () => ipcRenderer.invoke('audio:select-folder'),
+  readAudioFile: (filePath: string) => ipcRenderer.invoke('audio:read-file', filePath),
+  savePlaylist: (tracks: any[]) => ipcRenderer.invoke('audio:save-playlist', tracks),
+  loadPlaylist: () => ipcRenderer.invoke('audio:load-playlist'),
 
   // ----------------------------------------------------
   // RECORDING
   // ----------------------------------------------------
+  hasNativeEngine: () => ipcRenderer.invoke('app:has-native-engine'),
   getPicturesPath: () => ipcRenderer.invoke('app:get-pictures-path'),
+  getVideosPath: () => ipcRenderer.invoke('app:get-videos-path'),
   selectOutputFolder: () => ipcRenderer.invoke('recording:select-folder'),
   startRecording: (path: string, settings: any) => ipcRenderer.invoke('recording:start', path, settings),
+  writeRecordingChunk: (chunk: Uint8Array) => ipcRenderer.invoke('recording:write-chunk', chunk),
   stopRecording: () => ipcRenderer.invoke('recording:stop'),
   updateRecordingLayout: (layoutJson: string) => ipcRenderer.invoke('recording:update-layout', layoutJson),
 

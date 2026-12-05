@@ -16,10 +16,14 @@ export const GalleryPanel = () => {
   useEffect(() => {
     const loadSnapshots = async () => {
       let folderPath = localStorage.getItem('mystudio_snapshot_path');
+      const isMac = (window as any).electronAPI?.platform === 'darwin' || navigator.userAgent.includes('Mac');
+      if (isMac && folderPath && /^[a-zA-Z]:\\/.test(folderPath)) {
+        folderPath = null;
+      }
       if (!folderPath && (window as any).electronAPI?.getPicturesPath) {
         folderPath = await (window as any).electronAPI.getPicturesPath();
       }
-      folderPath = folderPath || 'C:\\Pictures\\MyStudio';
+      folderPath = folderPath || '';
       const prefix = localStorage.getItem('mystudio_snapshot_prefix') || 'My Snapshot';
 
       if ((window as any).electronAPI?.listSnapshots) {

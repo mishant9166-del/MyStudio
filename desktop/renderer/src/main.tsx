@@ -25,6 +25,9 @@ if (!window.electronAPI) {
     setAudioMonitoring: async () => true,
     onAudioMeters: () => {},
     removeAudioMetersListener: () => {},
+    selectAudioFiles: async () => [],
+    selectAudioFolder: async () => [],
+    readAudioFile: async () => null,
 
     selectImageFile: async () => null,
     selectDocumentFile: async () => null,

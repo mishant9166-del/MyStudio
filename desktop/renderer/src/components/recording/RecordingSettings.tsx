@@ -5,7 +5,7 @@ interface Props {
 }
 
 export const RecordingSettings: React.FC<Props> = ({ onClose }) => {
-  const [outputFolder, setOutputFolder] = useState('D:\\Videos');
+  const [outputFolder, setOutputFolder] = useState('');
   const [format, setFormat] = useState('mp4');
   const [videoEncoder, setVideoEncoder] = useState('auto');
   const [resolution, setResolution] = useState('1920x1080');
@@ -15,10 +15,11 @@ export const RecordingSettings: React.FC<Props> = ({ onClose }) => {
   // Load saved settings on mount
   useEffect(() => {
     const saved = localStorage.getItem('videoStudio_recordingSettings');
+    let loadedFolder = '';
     if (saved) {
       try {
         const parsed = JSON.parse(saved);
-        if (parsed.outputFolder) setOutputFolder(parsed.outputFolder);
+        if (parsed.outputFolder) loadedFolder = parsed.outputFolder;
         if (parsed.format) setFormat(parsed.format);
         if (parsed.videoEncoder) setVideoEncoder(parsed.videoEncoder);
         if (parsed.resolution) setResolution(parsed.resolution);
@@ -27,6 +28,14 @@ export const RecordingSettings: React.FC<Props> = ({ onClose }) => {
       } catch (e) {
         console.error('Failed to parse recording settings', e);
       }
+    }
+    const isMac = (window as any).electronAPI?.platform === 'darwin' || navigator.userAgent.includes('Mac');
+    if (!loadedFolder || (isMac && /^[a-zA-Z]:\\/.test(loadedFolder))) {
+      if (window.electronAPI?.getVideosPath) {
+        window.electronAPI.getVideosPath().then(setOutputFolder).catch(() => {});
+      }
+    } else {
+      setOutputFolder(loadedFolder);
     }
   }, []);
 

@@ -169,8 +169,10 @@ export interface AppState {
 declare global {
   interface Window {
     electronAPI: {
+      platform?: string;
       getCameras: () => Promise<CameraDevice[]>;
       getDisplays: () => Promise<DisplayDevice[]>;
+      getScreenSourceId?: (displayId: string) => Promise<string | null>;
       
       // We pass the specific source ID so we can route frames to the correct visual element
       startCamera: (deviceId: string, sourceId: string) => Promise<boolean>;
@@ -206,10 +208,19 @@ declare global {
       setAudioMonitoring: (deviceId: string) => Promise<boolean>;
       onAudioMeters: (callback: (meters: AudioMeter[]) => void) => void;
       removeAudioMetersListener: () => void;
+      selectAudioFiles?: () => Promise<string[]>;
+      selectAudioFolder?: () => Promise<{ canceled?: boolean; filePaths?: string[]; tracks?: { name: string; filePath: string; url: string }[] } | string[]>;
+      readAudioFile?: (filePath: string) => Promise<string | null>;
+      savePlaylist?: (tracks: { name: string; filePath?: string; url?: string; duration?: number }[]) => Promise<{ success?: boolean; canceled?: boolean; filePath?: string; error?: string }>;
+      loadPlaylist?: () => Promise<{ success?: boolean; canceled?: boolean; tracks: { name: string; filePath: string; url: string; duration?: number }[]; error?: string }>;
       
       // Recording IPC
+      hasNativeEngine?: () => Promise<boolean>;
+      getPicturesPath?: () => Promise<string>;
+      getVideosPath?: () => Promise<string>;
       selectOutputFolder: () => Promise<string | null>;
       startRecording: (path: string, settings: RecordingSettings) => Promise<boolean>;
+      writeRecordingChunk?: (chunk: Uint8Array) => Promise<boolean>;
       stopRecording: () => Promise<void>;
       updateRecordingLayout: (layoutJson: string) => Promise<void>;
 
@@ -225,6 +236,11 @@ declare global {
 
       // Filters IPC
       updateSourceFilters: (sourceId: string, filters: any[]) => Promise<void>;
+
+      // Window State IPC
+      toggleFullscreen?: () => Promise<boolean>;
+      isFullScreen?: () => Promise<boolean>;
+      onFullscreenChange?: (callback: (isFullScreen: boolean) => void) => void;
     };
   }
 }
@@ -269,4 +285,16 @@ export interface AudioSource {
   volume: number; // Volume in dB (e.g. 0 is unity, -60 is silent)
   muted: boolean;
   solo: boolean;
+  syncOffset?: number; // In milliseconds (e.g. 0ms, -500 to 500)
+  voiceEffect?: string; // Voice Changer effect (e.g. 'None', 'Helium Soft', etc.)
+  noiseSuppression?: boolean; // Per-microphone noise suppression
+  noiseSuppressionLevel?: number; // Noise suppression intensity (1 to 100)
+}
+
+export interface PlaylistItem {
+  id: string;
+  name: string;
+  url: string;
+  filePath?: string;
+  duration?: number;
 }
