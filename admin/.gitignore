@@ -1,0 +1,4 @@
+node_modules/
+.env
+techris_admin.db
+.DS_Store
