@@ -3,6 +3,8 @@
 
 namespace vs_engine {
 
+#ifdef _WIN32
+
 #define BUF_SIZE 1920 * 1080 * 4
 TCHAR szName[] = TEXT("Local\\VideoStudioVirtualCam_Mem");
 TCHAR szEventName[] = TEXT("Local\\VideoStudioVirtualCam_Event");
@@ -86,5 +88,28 @@ void VirtualCameraEngine::pushFrame(const unsigned char* buffer, size_t length) 
         SetEvent(m_hEvent); // Notify filter that a new frame is ready
     }
 }
+
+#else
+
+VirtualCameraEngine::VirtualCameraEngine() : m_running(false) {}
+
+VirtualCameraEngine::~VirtualCameraEngine() {
+    stop();
+}
+
+bool VirtualCameraEngine::start() {
+    std::cerr << "Virtual Camera requires a signed CoreMediaIO Camera Extension on macOS.\n";
+    return false;
+}
+
+void VirtualCameraEngine::stop() {
+    m_running = false;
+}
+
+void VirtualCameraEngine::pushFrame(const unsigned char*, size_t) {
+    // Not supported on macOS without a CoreMediaIO extension
+}
+
+#endif
 
 } // namespace vs_engine

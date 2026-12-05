@@ -48,7 +48,9 @@ export const SettingsModal = ({ onClose, onOpenAuth, initialTab = 'general', use
   const [isAddingPhone, setIsAddingPhone] = useState(false);
   const [newPhone, setNewPhone] = useState('');
   const [phoneError, setPhoneError] = useState('');
-  const [snapshotPath, setSnapshotPath] = useState('C:\\Users\\Default\\Pictures\\MyStudio');
+  const [snapshotPath, setSnapshotPath] = useState(
+    (window as any).electronAPI?.platform === 'win32' ? 'C:\\Users\\Default\\Pictures\\MyStudio' : ''
+  );
 
   useEffect(() => {
     const savedPath = localStorage.getItem('mystudio_snapshot_path');
@@ -97,7 +99,9 @@ export const SettingsModal = ({ onClose, onOpenAuth, initialTab = 'general', use
   const [licenseInfo, setLicenseInfo] = useState<{status: string, plan: string} | null>(null);
 
   // Recording states
-  const [recordingPath, setRecordingPath] = useState('C:\\Users\\Default\\Videos\\MyStudio');
+  const [recordingPath, setRecordingPath] = useState(
+    (window as any).electronAPI?.platform === 'win32' ? 'C:\\Users\\Default\\Videos\\MyStudio' : ''
+  );
 
   useEffect(() => {
     const savedPath = localStorage.getItem('mystudio_recording_path');

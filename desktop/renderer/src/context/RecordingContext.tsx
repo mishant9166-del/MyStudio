@@ -58,7 +58,8 @@ export const RecordingProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     if (!folderPath && (window as any).electronAPI?.getVideosPath) {
       folderPath = await (window as any).electronAPI.getVideosPath();
     }
-    folderPath = folderPath || 'C:\\Videos\\MyStudio';
+    const defaultFolder = (window as any).electronAPI?.platform === 'win32' ? 'C:\\Videos\\MyStudio' : 'MyStudio';
+    folderPath = folderPath || defaultFolder;
     
     const prefix = localStorage.getItem('mystudio_recording_prefix') || 'My Recording';
     const format = (localStorage.getItem('mystudio_recording_format') || 'MP4').toLowerCase();
@@ -85,7 +86,8 @@ export const RecordingProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     }
     
     const filename = `${prefix} ${maxCount + 1}.${format}`;
-    const fullPath = `${folderPath}\\${filename}`;
+    const sep = folderPath.includes('\\') && !folderPath.includes('/') ? '\\' : '/';
+    const fullPath = `${folderPath}${sep}${filename}`;
 
     // Parse Resolution string (e.g., "1920x1080")
     const resStr = localStorage.getItem('mystudio_recording_resolution') || '1920x1080';

@@ -1,9 +1,15 @@
 #pragma once
 #include <string>
 #include <vector>
+#include <cstdint>
+#ifdef _WIN32
 #include <mfapi.h>
 #include <mfidl.h>
 #include <mfreadwrite.h>
+#else
+using LONGLONG = int64_t;
+using DWORD = uint32_t;
+#endif
 #include <mutex>
 
 namespace vs_engine {
@@ -31,9 +37,14 @@ public:
     void pushAudioBuffer(const float* buffer, size_t frames, LONGLONG timestamp);
 
 private:
+#ifdef _WIN32
     IMFSinkWriter* m_sinkWriter = nullptr;
     DWORD m_videoStreamIndex = 0;
     DWORD m_audioStreamIndex = 0;
+#else
+    struct Impl;
+    Impl* m_impl = nullptr;
+#endif
     bool m_isRecording = false;
     std::mutex m_mutex;
     

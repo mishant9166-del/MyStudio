@@ -61,7 +61,8 @@ export const Controls = ({ onOpenSettings }: { onOpenSettings: () => void }) => 
       if (!folderPath && (window as any).electronAPI?.getPicturesPath) {
         folderPath = await (window as any).electronAPI.getPicturesPath();
       }
-      folderPath = folderPath || 'C:\\Pictures\\MyStudio';
+      const defaultFolder = (window as any).electronAPI?.platform === 'win32' ? 'C:\\Pictures\\MyStudio' : 'MyStudio';
+      folderPath = folderPath || defaultFolder;
 
       const copyPathsStr = localStorage.getItem('mystudio_copy_paths');
       const copyPaths = copyPathsStr ? JSON.parse(copyPathsStr) : [];

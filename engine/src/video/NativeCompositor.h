@@ -6,7 +6,10 @@
 #include <memory>
 #include <thread>
 #include <atomic>
-#include "../recording/RecordingEngine.h"
+#include <cstdint>
+#ifndef _WIN32
+using LONGLONG = int64_t;
+#endif
 #include "../recording/RecordingEngine.h"
 #include "../streaming/StreamingEngine.h"
 #include "filters/IVideoFilter.h"

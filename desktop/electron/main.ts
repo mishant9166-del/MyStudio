@@ -102,7 +102,7 @@ try {
   
   // Add the directory of the .node file to the PATH so that Windows can find the FFmpeg DLLs sitting next to it
   const engineDir = path.dirname(enginePath);
-  process.env.PATH = `${engineDir};${process.env.PATH}`;
+  process.env.PATH = `${engineDir}${path.delimiter}${process.env.PATH}`;
   
   console.log('Main Process: Loading native C++ engine at', enginePath);
   nativeEngine = require(enginePath);
@@ -470,7 +470,7 @@ ipcMain.handle('app:get-pictures-path', () => {
     }
     return myStudioPath;
   } catch (e) {
-    return 'C:\\Pictures\\MyStudio';
+    return path.join(os.homedir(), 'Pictures', 'MyStudio');
   }
 });
 
@@ -483,7 +483,7 @@ ipcMain.handle('app:get-videos-path', () => {
     }
     return myStudioPath;
   } catch (e) {
-    return 'C:\\Videos\\MyStudio';
+    return path.join(os.homedir(), 'Videos', 'MyStudio');
   }
 });
 
@@ -530,14 +530,38 @@ ipcMain.handle('recording:resume', async () => {
   }
 });
 
+function getFfmpegPath(): string {
+  if (process.platform === 'win32') {
+    const winBundled = isDev
+      ? path.join(__dirname, '../../../engine/third_party/ffmpeg/bin/ffmpeg.exe')
+      : path.join(process.resourcesPath, 'ffmpeg', 'bin', 'ffmpeg.exe');
+    if (fs.existsSync(winBundled)) return winBundled;
+  }
+
+  try {
+    const installerPath = require('@ffmpeg-installer/ffmpeg').path;
+    if (installerPath && fs.existsSync(installerPath)) return installerPath;
+  } catch {}
+
+  if (process.platform !== 'win32') {
+    for (const candidate of ['/opt/homebrew/bin/ffmpeg', '/usr/local/bin/ffmpeg', '/usr/bin/ffmpeg']) {
+      if (fs.existsSync(candidate)) return candidate;
+    }
+  }
+
+  return 'ffmpeg';
+}
+
 ipcMain.handle('recording:save-frontend', async (event, fullPath: string, buffer: ArrayBuffer, settings?: any) => {
   try {
+    const outDir = path.dirname(fullPath);
+    if (!fs.existsSync(outDir)) {
+      fs.mkdirSync(outDir, { recursive: true });
+    }
     const tempPath = fullPath + '.temp.webm';
     fs.writeFileSync(tempPath, Buffer.from(buffer));
     
-    const ffmpegPath = isDev 
-      ? path.join(__dirname, '../../../engine/third_party/ffmpeg/bin/ffmpeg.exe')
-      : path.join(process.resourcesPath, 'ffmpeg', 'bin', 'ffmpeg.exe');
+    const ffmpegPath = getFfmpegPath();
 
     let ffmpegArgs = `-c copy`; // Default fast remux for mp4/mkv
     const ext = path.extname(fullPath).toLowerCase();
@@ -562,7 +586,7 @@ ipcMain.handle('recording:save-frontend', async (event, fullPath: string, buffer
 
     // Encoder Mapping
     let vCodec = 'libx264';
-    if (settings?.videoEncoder) {
+    if (process.platform === 'win32' && settings?.videoEncoder) {
       if (settings.videoEncoder.includes('NVidia')) vCodec = 'h264_nvenc';
       else if (settings.videoEncoder.includes('Intel')) vCodec = 'h264_qsv';
       else if (settings.videoEncoder.includes('AMD')) vCodec = 'h264_amf';
@@ -695,7 +719,7 @@ ipcMain.handle('streaming:start', async (event, currentKeyInput: string) => {
     const rtmpUrl = `${settings.serverUrl.replace(/\/$/, '')}/${streamKey}`;
 
     // Get FFmpeg path
-    const ffmpegPath = require('@ffmpeg-installer/ffmpeg').path;
+    const ffmpegPath = getFfmpegPath();
     
     // Pass to C++ engine
     return nativeEngine.startStreaming(ffmpegPath, rtmpUrl, JSON.stringify(settings));
@@ -936,9 +960,7 @@ ipcMain.handle('app:open-recording', async (event, filePath: string) => {
 ipcMain.handle('app:get-video-thumbnail', async (event, filePath: string) => {
   try {
     if (fs.existsSync(filePath)) {
-      const ffmpegPath = isDev 
-        ? path.join(__dirname, '../../../engine/third_party/ffmpeg/bin/ffmpeg.exe')
-        : path.join(process.resourcesPath, 'ffmpeg', 'bin', 'ffmpeg.exe');
+      const ffmpegPath = getFfmpegPath();
 
       return new Promise((resolve) => {
         exec(`"${ffmpegPath}" -i "${filePath}" -ss 00:00:00.000 -vframes 1 -vf scale=320:-1 -f image2pipe -vcodec png -`, { encoding: 'buffer', maxBuffer: 1024 * 1024 * 10 }, (error, stdout, stderr) => {

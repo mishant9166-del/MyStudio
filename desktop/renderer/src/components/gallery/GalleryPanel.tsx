@@ -26,7 +26,7 @@ export const GalleryPanel = () => {
       if (!folderPath && (window as any).electronAPI?.getPicturesPath) {
         folderPath = await (window as any).electronAPI.getPicturesPath();
       }
-      folderPath = folderPath || 'C:\\Pictures\\MyStudio';
+      folderPath = folderPath || ((window as any).electronAPI?.platform === 'win32' ? 'C:\\Pictures\\MyStudio' : 'MyStudio');
       const prefix = localStorage.getItem('mystudio_snapshot_prefix') || 'My Snapshot';
 
       if ((window as any).electronAPI?.listSnapshots) {
@@ -51,7 +51,7 @@ export const GalleryPanel = () => {
       if (!folderPath && (window as any).electronAPI?.getVideosPath) {
         folderPath = await (window as any).electronAPI.getVideosPath();
       }
-      folderPath = folderPath || 'C:\\Videos\\MyStudio';
+      folderPath = folderPath || ((window as any).electronAPI?.platform === 'win32' ? 'C:\\Videos\\MyStudio' : 'MyStudio');
       const prefix = localStorage.getItem('mystudio_recording_prefix') || 'My Recording';
 
       if ((window as any).electronAPI?.listRecordings) {
@@ -781,6 +781,10 @@ export const GalleryPanel = () => {
                  const isFlv = path.match(/\.(flv)$/i);
                  const isGif = path.match(/\.(gif)$/i);
                  
+                 const toFileUrl = (p: string) => {
+                   const normalized = p.replace(/\\/g, '/');
+                   return normalized.startsWith('/') ? `file://${encodeURI(normalized)}` : `file:///${encodeURI(normalized)}`;
+                 };
                  if (isFlv) {
                    return (
                      <div className="flex flex-col items-center justify-center text-white space-y-4">
@@ -794,7 +798,7 @@ export const GalleryPanel = () => {
                  } else if (isGif || (!item.duration && !isVideoFormat)) {
                    return (
                      <img 
-                        src={item.dataUrl || `file:///${encodeURI(path.replace(/\\/g, '/'))}`} 
+                        src={item.dataUrl || toFileUrl(path)} 
                         alt="Media"
                         className="max-w-full max-h-full object-contain drop-shadow-2xl"
                      />
@@ -802,7 +806,7 @@ export const GalleryPanel = () => {
                  } else {
                    return (
                      <video 
-                        src={`file:///${encodeURI(path.replace(/\\/g, '/'))}`} 
+                        src={toFileUrl(path)} 
                         controls
                         autoPlay
                         className="w-full h-full outline-none"
