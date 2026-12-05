@@ -1,6 +1,8 @@
 #include "BlurFilter.h"
 #include <algorithm>
+#ifdef _WIN32
 #include <execution>
+#endif
 #include <vector>
 
 namespace vs_engine {
@@ -19,7 +21,11 @@ void BlurFilter::apply(uint8_t* bgraBuffer, int width, int height) {
     for (int i = 0; i < height; ++i) rows[i] = i;
 
     // Horizontal pass
+#ifdef _WIN32
     std::for_each(std::execution::par, rows.begin(), rows.end(), [&](int y) {
+#else
+    std::for_each(rows.begin(), rows.end(), [&](int y) {
+#endif
         for (int x = 0; x < width; ++x) {
             int sumB = 0, sumG = 0, sumR = 0, sumA = 0;
             int count = 0;
@@ -46,7 +52,11 @@ void BlurFilter::apply(uint8_t* bgraBuffer, int width, int height) {
     std::vector<int> cols(width);
     for (int i = 0; i < width; ++i) cols[i] = i;
 
+#ifdef _WIN32
     std::for_each(std::execution::par, cols.begin(), cols.end(), [&](int x) {
+#else
+    std::for_each(cols.begin(), cols.end(), [&](int x) {
+#endif
         for (int y = 0; y < height; ++y) {
             int sumB = 0, sumG = 0, sumR = 0, sumA = 0;
             int count = 0;

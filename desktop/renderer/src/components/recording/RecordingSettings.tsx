@@ -5,7 +5,9 @@ interface Props {
 }
 
 export const RecordingSettings: React.FC<Props> = ({ onClose }) => {
-  const [outputFolder, setOutputFolder] = useState('');
+  const [outputFolder, setOutputFolder] = useState(
+    (window as any).electronAPI?.platform === 'win32' ? 'D:\\Videos' : ''
+  );
   const [format, setFormat] = useState('mp4');
   const [videoEncoder, setVideoEncoder] = useState('auto');
   const [resolution, setResolution] = useState('1920x1080');

@@ -13,11 +13,37 @@
     "build": "npm run build:renderer && npm run build:electron && electron-builder"
   },
   "build": {
+    "appId": "com.mystudio.desktop",
+    "productName": "My Studio",
     "files": [
       "dist/**/*",
       "node_modules/**/*",
       "package.json"
-    ]
+    ],
+    "extraResources": [
+      {
+        "from": "../engine/build/Release/VideoStudioEngine.node",
+        "to": "VideoStudioEngine.node"
+      }
+    ],
+    "mac": {
+      "category": "public.app-category.video",
+      "target": [
+        "dmg",
+        "zip"
+      ],
+      "extendInfo": {
+        "NSCameraUsageDescription": "My Studio needs camera access to capture and composite live video.",
+        "NSMicrophoneUsageDescription": "My Studio needs microphone access to capture and mix live audio.",
+        "NSScreenCaptureUsageDescription": "My Studio needs screen recording access to capture your display.",
+        "NSAppleEventsUsageDescription": "My Studio uses Apple Events to control PowerPoint slideshows."
+      }
+    },
+    "win": {
+      "target": [
+        "nsis"
+      ]
+    }
   },
   "dependencies": {
     "@ffmpeg-installer/ffmpeg": "^1.1.0",

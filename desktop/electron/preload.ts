@@ -184,6 +184,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
   loadPlaylist: () => ipcRenderer.invoke('audio:load-playlist'),
 
   // ----------------------------------------------------
+  // APP UTILS
+  // ----------------------------------------------------
+  openExternal: (url: string) => ipcRenderer.invoke('app:open-external', url),
+
+  // ----------------------------------------------------
   // RECORDING
   // ----------------------------------------------------
   hasNativeEngine: () => ipcRenderer.invoke('app:has-native-engine'),
@@ -193,7 +198,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
   startRecording: (path: string, settings: any) => ipcRenderer.invoke('recording:start', path, settings),
   writeRecordingChunk: (chunk: Uint8Array) => ipcRenderer.invoke('recording:write-chunk', chunk),
   stopRecording: () => ipcRenderer.invoke('recording:stop'),
+  pauseRecording: () => ipcRenderer.invoke('recording:pause'),
+  resumeRecording: () => ipcRenderer.invoke('recording:resume'),
   updateRecordingLayout: (layoutJson: string) => ipcRenderer.invoke('recording:update-layout', layoutJson),
+  saveFrontendRecording: (path: string, buffer: ArrayBuffer, settings?: any) => ipcRenderer.invoke('recording:save-frontend', path, buffer, settings),
 
   // ----------------------------------------------------
   // STREAMING
@@ -219,6 +227,25 @@ contextBridge.exposeInMainWorld('electronAPI', {
   listSnapshots: (folderPath: string, prefix: string) => ipcRenderer.invoke('app:list-snapshots', folderPath, prefix),
   deleteSnapshot: (filePath: string) => ipcRenderer.invoke('app:delete-snapshot', filePath),
   renameSnapshot: (oldPath: string, newName: string) => ipcRenderer.invoke('app:rename-snapshot', oldPath, newName),
+
+  // ----------------------------------------------------
+  // RECORDINGS MEDIA
+  // ----------------------------------------------------
+  listRecordings: (folderPath: string, prefix: string) => ipcRenderer.invoke('app:list-recordings', folderPath, prefix),
+  deleteRecording: (filePath: string) => ipcRenderer.invoke('app:delete-recording', filePath),
+  renameRecording: (oldPath: string, newName: string) => ipcRenderer.invoke('app:rename-recording', oldPath, newName),
+  openRecording: (filePath: string) => ipcRenderer.invoke('app:open-recording', filePath),
+  getVideoThumbnail: (filePath: string) => ipcRenderer.invoke('app:get-video-thumbnail', filePath),
+
+  // ----------------------------------------------------
+  // CUSTOM ALBUMS
+  // ----------------------------------------------------
+  createAlbum: (albumName: string) => ipcRenderer.invoke('app:create-album', albumName),
+  listAlbums: () => ipcRenderer.invoke('app:list-albums'),
+  renameAlbum: (oldName: string, newName: string) => ipcRenderer.invoke('app:rename-album', oldName, newName),
+  deleteAlbum: (albumName: string) => ipcRenderer.invoke('app:delete-album', albumName),
+  addMediaToAlbum: (albumName: string) => ipcRenderer.invoke('app:add-media-to-album', albumName),
+  listAlbumMedia: (albumName: string) => ipcRenderer.invoke('app:list-album-media', albumName),
 
   // ----------------------------------------------------
   // WINDOW STATE
