@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from 'react';
-import { Crop, ZoomIn, Sun, RotateCcw, RotateCw, FlipHorizontal, FlipVertical, RefreshCw, ChevronDown, Plus, Minus } from 'lucide-react';
+import { Crop, ZoomIn, Sun, Moon, RotateCcw, RotateCw, FlipHorizontal, FlipVertical, RefreshCw, ChevronDown, Plus, Minus } from 'lucide-react';
 import { useScenes } from '../../context/SceneContext';
 
 const SmoothSlider = ({ value, min, max, onChange, className, style }: any) => {
@@ -56,7 +56,7 @@ const isMac = typeof window !== 'undefined' && (
   navigator.userAgent?.includes('Mac')
 );
 
-export function Header({ selectedSourceId, onOpenAuth, user, onOpenSettings }: { selectedSourceId?: string | null, onOpenAuth?: (mode: 'login' | 'signup') => void, user?: { name: string } | null, onOpenSettings?: (tab?: string) => void }) {
+export function Header({ selectedSourceId, onOpenAuth, user, onOpenSettings, isDarkMode, onToggleTheme }: { selectedSourceId?: string | null, onOpenAuth?: (mode: 'login' | 'signup') => void, user?: { name: string } | null, onOpenSettings?: (tab?: string) => void, isDarkMode?: boolean, onToggleTheme?: () => void }) {
   const [activeDropdown, setActiveDropdown] = useState<string | null>(null);
   const timeoutRef = useRef<number | null>(null);
   const { state, dispatch } = useScenes();
@@ -168,9 +168,23 @@ export function Header({ selectedSourceId, onOpenAuth, user, onOpenSettings }: {
           </Dropdown>
         </div>
         
-        <div className="flex items-center pl-0.5 pr-4 select-none">
-          <span className="text-[15px] font-bold text-slate-700 tracking-tight flex items-center">
-             MYSTUDIO
+        <div className="flex items-center pl-1 pr-4 select-none gap-2">
+          <svg className="w-5 h-5 shrink-0" viewBox="0 0 24 24" fill="none">
+            <defs>
+              <linearGradient id="mystudio-logo-a" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stopColor="#60A5FA" />
+                <stop offset="100%" stopColor="#4F46E5" />
+              </linearGradient>
+              <linearGradient id="mystudio-logo-b" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stopColor="#4F46E5" />
+                <stop offset="100%" stopColor="#312E81" />
+              </linearGradient>
+            </defs>
+            <path d="M3 7.5C3 5.8 4.4 4.5 6.1 4.5H9.2C10.9 4.5 12.2 5.9 12.2 7.6V14.2C12.2 15.9 10.8 17.2 9.1 17.2H6C4.3 17.2 3 15.8 3 14.1V7.5Z" transform="skewX(-12) translate(2 1)" fill="url(#mystudio-logo-a)" opacity="0.92" />
+            <path d="M11.5 6.8C11.5 5.1 12.9 3.8 14.6 3.8H17.7C19.4 3.8 20.7 5.2 20.7 6.9V13.5C20.7 15.2 19.3 16.5 17.6 16.5H14.5C12.8 16.5 11.5 15.1 11.5 13.4V6.8Z" transform="skewX(-12) translate(2 1)" fill="url(#mystudio-logo-b)" />
+          </svg>
+          <span className="text-[15px] font-bold text-slate-800 dark:text-slate-100 tracking-[0.02em] flex items-center">
+            MYSTUDIO
           </span>
         </div>
       </div>
@@ -439,6 +453,22 @@ export function Header({ selectedSourceId, onOpenAuth, user, onOpenSettings }: {
               </div>
             </div>
           )}
+        </div>
+
+        {/* Theme Toggle Button */}
+        <div className="relative h-full flex items-center px-2 border-r border-slate-200 dark:border-[#2A2D34]">
+          <button
+            onClick={onToggleTheme}
+            style={{ WebkitAppRegion: 'no-drag' } as any}
+            className="w-7 h-7 rounded-md flex items-center justify-center text-slate-500 hover:text-slate-800 hover:bg-slate-100 dark:text-slate-400 dark:hover:text-[#00C4CC] dark:hover:bg-[#252830] transition-colors cursor-pointer"
+            title={isDarkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+          >
+            {isDarkMode ? (
+              <Sun className="w-4 h-4" strokeWidth={1.8} />
+            ) : (
+              <Moon className="w-4 h-4" strokeWidth={1.8} />
+            )}
+          </button>
         </div>
 
         {/* Profile */}

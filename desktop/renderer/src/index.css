@@ -1,7 +1,46 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
   --color-gray-850: #1f2937; /* Custom dark theme colors can go here */
+}
+
+/* CapCut-inspired dark mode overrides for shared panel surfaces */
+.dark aside .bg-white,
+.dark aside .bg-\[\#f8fafc\],
+.dark aside .bg-slate-50 {
+  background-color: #1B1D21;
+}
+.dark aside .bg-slate-100,
+.dark aside .bg-slate-200 {
+  background-color: #23262B;
+}
+.dark aside .border-slate-100,
+.dark aside .border-slate-200,
+.dark aside .border-slate-300 {
+  border-color: #2A2D34;
+}
+.dark aside .text-slate-800,
+.dark aside .text-slate-700 {
+  color: #E5E7EB;
+}
+.dark aside .text-slate-600,
+.dark aside .text-slate-500 {
+  color: #9CA3AF;
+}
+.dark aside .text-slate-400 {
+  color: #6B7280;
+}
+.dark aside input,
+.dark aside select,
+.dark aside textarea {
+  background-color: #23262B;
+  border-color: #2F333B;
+  color: #E5E7EB;
+}
+.dark aside .hover\:bg-slate-50:hover,
+.dark aside .hover\:bg-slate-100:hover {
+  background-color: #252830;
 }
 
 body {

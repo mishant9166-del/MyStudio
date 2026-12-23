@@ -27,9 +27,20 @@ import { FilterProvider } from './context/FilterContext';
 import { TimeProvider } from './context/TimeContext';
 import { useState, useEffect } from 'react';
 
+type SidebarTab = 'presets' | 'audio' | 'effects' | 'time' | 'background' | 'lowerthirds' | 'magic' | 'gallery' | 'arrangement' | 'sources' | 'settings' | 'streaming' | 'vcam' | null;
+
 function App() {
   const [selectedSourceId, setSelectedSourceId] = useState<string | null>(null);
-  const [activeSidebarTab, setActiveSidebarTab] = useState<'presets' | 'audio' | 'effects' | 'time' | 'background' | 'lowerthirds' | 'magic' | 'gallery' | 'arrangement' | 'sources' | 'settings' | 'streaming' | 'vcam' | null>('presets');
+  const [leftSidebarTab, setLeftSidebarTab] = useState<SidebarTab>('presets');
+  const [rightSidebarTab, setRightSidebarTab] = useState<SidebarTab>('presets');
+  const [isDarkMode, setIsDarkMode] = useState<boolean>(() => {
+    return localStorage.getItem('mystudio_theme') === 'dark';
+  });
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', isDarkMode);
+    localStorage.setItem('mystudio_theme', isDarkMode ? 'dark' : 'light');
+  }, [isDarkMode]);
 
 
 
@@ -55,7 +66,7 @@ function App() {
 
   useEffect(() => {
     const handleOpenMenu = () => {
-      setActiveSidebarTab('sources');
+      setRightSidebarTab('sources');
     };
     const handleSelectSource = (e: Event) => {
       const customEvent = e as CustomEvent;
@@ -69,9 +80,9 @@ function App() {
     };
   }, []);
 
-  const RightPanel = (
+  const renderSidebarPanel = (tab: SidebarTab, onClose: () => void) => (
     <>
-      <div className={`flex-col h-full bg-white ${activeSidebarTab === 'sources' ? 'flex' : 'hidden'}`}>
+      <div className={`flex-col h-full bg-white ${tab === 'sources' ? 'flex' : 'hidden'}`}>
         <div className="flex-1 overflow-hidden flex flex-col border-b border-slate-100">
           <SourcePanel selectedSourceId={selectedSourceId} onSelectSource={setSelectedSourceId} />
         </div>
@@ -79,18 +90,18 @@ function App() {
           <PropertiesPanel selectedSourceId={selectedSourceId} />
         </div>
       </div>
-      
-      {activeSidebarTab === 'settings' && <RecordingSettings onClose={() => setActiveSidebarTab(null)} />}
-      {activeSidebarTab === 'streaming' && <StreamingSettings onClose={() => setActiveSidebarTab(null)} />}
-      {activeSidebarTab === 'presets' && <PresetsPanel selectedSourceId={selectedSourceId} onSelectSource={setSelectedSourceId} />}
-      {activeSidebarTab === 'audio' && <AudioMixer />}
-      {activeSidebarTab === 'effects' && <EffectsPanel selectedSourceId={selectedSourceId} />}
-      {activeSidebarTab === 'time' && <TimePanel />}
-      {activeSidebarTab === 'background' && <BackgroundPanel />}
-      {activeSidebarTab === 'lowerthirds' && <LowerThirdsPanel />}
-      {activeSidebarTab === 'magic' && <MagicEffectsPanel />}
-      {activeSidebarTab === 'gallery' && <GalleryPanel />}
-      {activeSidebarTab === 'arrangement' && <ArrangementPanel />}
+
+      {tab === 'settings' && <RecordingSettings onClose={onClose} />}
+      {tab === 'streaming' && <StreamingSettings onClose={onClose} />}
+      {tab === 'presets' && <PresetsPanel selectedSourceId={selectedSourceId} onSelectSource={setSelectedSourceId} />}
+      {tab === 'audio' && <AudioMixer />}
+      {tab === 'effects' && <EffectsPanel selectedSourceId={selectedSourceId} />}
+      {tab === 'time' && <TimePanel />}
+      {tab === 'background' && <BackgroundPanel />}
+      {tab === 'lowerthirds' && <LowerThirdsPanel />}
+      {tab === 'magic' && <MagicEffectsPanel />}
+      {tab === 'gallery' && <GalleryPanel />}
+      {tab === 'arrangement' && <ArrangementPanel />}
     </>
   );
 
@@ -106,6 +117,8 @@ function App() {
                   header={<Header 
                     selectedSourceId={selectedSourceId} 
                     user={user}
+                    isDarkMode={isDarkMode}
+                    onToggleTheme={() => setIsDarkMode(prev => !prev)}
                     onOpenAuth={(mode) => {
                       setIsSettingsModalOpen(false);
                       setAuthModalConfig({ isOpen: true, mode });
@@ -121,9 +134,12 @@ function App() {
                     setIsSettingsModalOpen(true);
                   }} />}
                   scenes={<ScenePanel />}
-                  rightPanel={RightPanel}
-                  activeSidebarTab={activeSidebarTab}
-                  onTabChange={setActiveSidebarTab as any}
+                  leftPanel={renderSidebarPanel(leftSidebarTab, () => setLeftSidebarTab(null))}
+                  leftActiveTab={leftSidebarTab}
+                  onLeftTabChange={setLeftSidebarTab}
+                  rightPanel={renderSidebarPanel(rightSidebarTab, () => setRightSidebarTab(null))}
+                  rightActiveTab={rightSidebarTab}
+                  onRightTabChange={setRightSidebarTab}
                 />
                 {isSettingsModalOpen && <SettingsModal 
                   initialTab={settingsTab}
