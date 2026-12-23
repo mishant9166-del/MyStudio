@@ -1,7 +1,46 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
   --color-gray-850: #1f2937; /* Custom dark theme colors can go here */
+}
+
+/* CapCut-inspired dark mode overrides for shared panel surfaces */
+.dark aside .bg-white,
+.dark aside .bg-\[\#f8fafc\],
+.dark aside .bg-slate-50 {
+  background-color: #1B1D21;
+}
+.dark aside .bg-slate-100,
+.dark aside .bg-slate-200 {
+  background-color: #23262B;
+}
+.dark aside .border-slate-100,
+.dark aside .border-slate-200,
+.dark aside .border-slate-300 {
+  border-color: #2A2D34;
+}
+.dark aside .text-slate-800,
+.dark aside .text-slate-700 {
+  color: #E5E7EB;
+}
+.dark aside .text-slate-600,
+.dark aside .text-slate-500 {
+  color: #9CA3AF;
+}
+.dark aside .text-slate-400 {
+  color: #6B7280;
+}
+.dark aside input,
+.dark aside select,
+.dark aside textarea {
+  background-color: #23262B;
+  border-color: #2F333B;
+  color: #E5E7EB;
+}
+.dark aside .hover\:bg-slate-50:hover,
+.dark aside .hover\:bg-slate-100:hover {
+  background-color: #252830;
 }
 
 body {
@@ -31,4 +70,96 @@ body {
   100% {
     transform: translateX(-50%);
   }
+}
+
+@keyframes panel-fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes dropdown-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes modal-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes backdrop-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.animate-panel-in {
+  animation: panel-fade-in 180ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-dropdown-in {
+  animation: dropdown-in 140ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-modal-in {
+  animation: modal-in 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-backdrop-in {
+  animation: backdrop-in 160ms ease-out both;
+}
+
+/* Sleek thin scrollbars for sidebars and dropdowns */
+.scrollbar-thin {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(148, 163, 184, 0.4) transparent;
+}
+.scrollbar-thin::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+.scrollbar-thin::-webkit-scrollbar-track {
+  background: transparent;
+}
+.scrollbar-thin::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.4);
+  border-radius: 9999px;
+}
+.scrollbar-thin::-webkit-scrollbar-thumb:hover {
+  background: rgba(100, 116, 139, 0.6);
+}
+.dark .scrollbar-thin {
+  scrollbar-color: rgba(100, 116, 139, 0.45) transparent;
+}
+.dark .scrollbar-thin::-webkit-scrollbar-thumb {
+  background: rgba(100, 116, 139, 0.45);
+}
+
+.scrollbar-none {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.scrollbar-none::-webkit-scrollbar {
+  display: none;
 }

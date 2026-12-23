@@ -9,7 +9,8 @@ export interface ContextMenuItem {
   shortcut?: string;
   onClick?: () => void;
   items?: ContextMenuItem[]; // For submenus
-  type?: 'item' | 'separator' | 'header';
+  type?: 'item' | 'separator' | 'header' | 'category';
+  showChevron?: boolean;
 }
 
 interface ContextMenuProps {
@@ -76,20 +77,30 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({ x, y, items, onClose, 
   const menuContent = (
     <div
       ref={menuRef}
-      className={`fixed z-[9999] bg-white border border-slate-200 shadow-xl rounded py-1 min-w-[200px] text-[12px] text-slate-600 overflow-y-auto overflow-x-hidden ${className}`}
+      className={`fixed z-[9999] bg-white dark:bg-[#1B1D21] border border-slate-200/90 dark:border-[#2A2D34] shadow-2xl rounded-xl py-1.5 px-1.5 min-w-[228px] text-[12.5px] text-slate-700 dark:text-slate-200 overflow-y-auto overflow-x-hidden scrollbar-thin animate-dropdown-in ${className}`}
       style={{ left: position.x, top: position.y, maxHeight: 'calc(100vh - 10px)' }}
       onContextMenu={(e) => e.preventDefault()} // Prevent native context menu from opening on top
     >
       {items.map((item, index) => {
         if (item.type === 'separator') {
-          return <div key={`sep-${index}`} className="h-px bg-slate-100 my-1 mx-2" />;
+          return <div key={`sep-${index}`} className="h-px bg-slate-100 dark:bg-[#2A2D34] my-1.5 mx-1.5" />;
+        }
+
+        if (item.type === 'category') {
+          return (
+            <div
+              key={item.id}
+              className="px-2.5 pt-2 pb-1 text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500 select-none"
+            >
+              {item.label}
+            </div>
+          );
         }
         
         if (item.type === 'header') {
           return (
-            <div key={item.id} className="px-3 py-1.5 text-slate-400 text-center bg-slate-50/50 text-xs">
+            <div key={item.id} className="px-2.5 py-1.5 mb-1 text-slate-700 dark:text-slate-200 font-semibold text-center bg-[#EEF3FF] dark:bg-[#23262B] rounded-lg text-[12px]">
               {item.label}
-              <div className="h-px bg-slate-200 mt-1.5 -mx-3 mb-0.5" />
             </div>
           );
         }
@@ -121,19 +132,21 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({ x, y, items, onClose, 
                   onClose();
                 }
               }}
-              className="w-full flex items-center px-3 py-1 hover:bg-[#F2F7F9] hover:text-[#00B4FF] transition-colors"
+              className="w-full flex items-center px-2.5 py-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-[#252830] hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer"
             >
-              <div className="w-5 flex justify-center mr-2 opacity-80 [&>svg]:w-4 [&>svg]:h-4">
-                {item.icon}
-              </div>
-              <span className="flex-1 text-left">{item.label}</span>
+              {item.icon && (
+                <div className="w-5 flex justify-center mr-2.5 shrink-0 [&>svg]:w-4 [&>svg]:h-4">
+                  {item.icon}
+                </div>
+              )}
+              <span className="flex-1 text-left font-medium truncate">{item.label}</span>
               
               {item.shortcut && (
-                <span className="text-slate-400 text-[10px] ml-4">{item.shortcut}</span>
+                <span className="text-slate-400 text-[10px] ml-3">{item.shortcut}</span>
               )}
               
-              {hasSubmenu && (
-                <ChevronRight className="w-3.5 h-3.5 text-slate-400 ml-2" />
+              {(hasSubmenu || item.showChevron) && (
+                <ChevronRight className="w-3.5 h-3.5 text-slate-400 ml-2 shrink-0" />
               )}
             </button>
 

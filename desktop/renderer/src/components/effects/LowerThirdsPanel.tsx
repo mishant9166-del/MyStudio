@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { PanelContainer, PanelSection } from '../ui/PanelComponents';
-import { X, ChevronDown /*, Edit2 */ } from 'lucide-react';
+import { X, ChevronDown, GripVertical, Plus, Check /*, Edit2 */ } from 'lucide-react';
 import { useScenes } from '../../context/SceneContext';
 import type { LowerThirdSource } from '../../../../../shared/types';
 import { v4 as uuidv4 } from 'uuid';
@@ -87,8 +87,12 @@ export const LowerThirdsPanel = () => {
 
   return (
     <PanelContainer>
-      <PanelSection title="Lower Thirds">
-        <div className="flex flex-col space-y-3" ref={dropdownContainerRef}>
+      <div className="p-2.5 flex flex-col space-y-3" ref={dropdownContainerRef}>
+        <h2 className="text-[15.5px] font-bold text-slate-900 dark:text-white px-1 pt-0.5">
+          Lower Thirds
+        </h2>
+
+        <div className="flex flex-col space-y-3">
           {lowerThirds.map((lt, index) => {
             const isDropdownOpen = openDropdownId === lt.id;
             const titleAtLimit = (lt.title || '').length >= 42;
@@ -96,28 +100,26 @@ export const LowerThirdsPanel = () => {
             const displayLabel = `Lower Third ${index + 1}`;
 
             return (
-              <div key={lt.id} className="border border-slate-200 rounded-[6px] bg-white shadow-sm">
+              <div key={lt.id} className="border border-slate-200 dark:border-[#2A2D34] rounded-xl bg-white dark:bg-[#1B1D21] shadow-xs">
                 {/* Card Header */}
-                <div className="flex items-center justify-between px-3 py-2 border-b border-slate-100 bg-slate-50/70 rounded-t-[6px]">
-                  <span className="text-slate-600 text-[12.5px] font-semibold truncate max-w-[130px]">
-                    {displayLabel}
-                  </span>
+                <div className="flex items-center justify-between px-3 py-2.5 border-b border-slate-100 dark:border-[#2A2D34]">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <GripVertical className="w-3.5 h-3.5 text-slate-300 dark:text-slate-600 shrink-0" />
+                    <span className="text-slate-700 dark:text-slate-200 text-[12.5px] font-semibold truncate">
+                      {displayLabel}
+                    </span>
+                  </div>
                   <div className="flex items-center space-x-2">
-                    {/* Edit button commented out for now
-                    <button type="button" onClick={() => handleEdit(lt)} className="text-slate-400 hover:text-[#00B4FF] transition-colors" title="Edit">
-                      <Edit2 className="w-3 h-3" strokeWidth={2.5} />
-                    </button>
-                    */}
                     <button
                       type="button"
                       onClick={() => updateSource(lt.id, { visible: !lt.visible })}
-                      className={`w-8 h-4 rounded-full relative transition-colors duration-200 cursor-pointer shrink-0 ${
-                        lt.visible ? 'bg-[#00B4FF]' : 'bg-slate-300'
+                      className={`w-9 h-5 rounded-full relative transition-colors duration-200 cursor-pointer shrink-0 ${
+                        lt.visible ? 'bg-[#0088FF] dark:bg-[#00C4CC]' : 'bg-slate-300 dark:bg-slate-600'
                       }`}
                       title="Toggle Visibility"
                     >
                       <span
-                        className={`absolute top-0.5 left-0.5 w-3 h-3 rounded-full bg-white shadow-sm transition-transform duration-200 ${
+                        className={`absolute top-0.5 left-0.5 w-4 h-4 rounded-full bg-white shadow-sm transition-transform duration-200 ${
                           lt.visible ? 'translate-x-4' : 'translate-x-0'
                         }`}
                       />
@@ -125,10 +127,10 @@ export const LowerThirdsPanel = () => {
                     <button
                       type="button"
                       onClick={() => removeSource(lt.id)}
-                      className="w-4 h-4 rounded-full bg-[#ff6b6b] hover:bg-[#ef4444] text-white flex items-center justify-center transition-colors cursor-pointer shrink-0"
+                      className="w-5 h-5 rounded-full bg-[#ff5f5f] hover:bg-[#ef4444] text-white flex items-center justify-center transition-colors cursor-pointer shrink-0"
                       title="Delete"
                     >
-                      <X className="w-2.5 h-2.5" strokeWidth={3} />
+                      <X className="w-3 h-3" strokeWidth={2.75} />
                     </button>
                   </div>
                 </div>
@@ -138,7 +140,7 @@ export const LowerThirdsPanel = () => {
                   {/* Title Input */}
                   <div className="flex flex-col">
                     <div className="flex items-center justify-between mb-1">
-                      <label className="text-[11.5px] font-medium text-slate-600">Title</label>
+                      <label className="text-[12px] font-semibold text-slate-800 dark:text-slate-200">Title</label>
                       <span className={`text-[11px] font-medium tabular-nums ${titleAtLimit ? 'text-red-500' : 'text-slate-400'}`}>
                         {(lt.title || '').length}/42
                       </span>
@@ -147,7 +149,7 @@ export const LowerThirdsPanel = () => {
                       type="text"
                       maxLength={42}
                       placeholder="Enter title..."
-                      className="w-full border border-slate-200 rounded-[4px] px-2.5 py-1.5 text-[12.5px] text-slate-700 bg-white focus:outline-none focus:border-[#00B4FF] transition-colors"
+                      className="w-full border border-slate-200 dark:border-[#2F333B] rounded-lg px-2.5 py-1.5 text-[12.5px] text-slate-700 dark:text-slate-200 bg-white dark:bg-[#23262B] focus:outline-none focus:border-[#0088FF] dark:focus:border-[#00C4CC] transition-colors"
                       value={lt.title || ''}
                       onChange={e => updateSource(lt.id, { title: e.target.value })}
                     />
@@ -156,15 +158,16 @@ export const LowerThirdsPanel = () => {
                   {/* Subtitle Input */}
                   <div className="flex flex-col">
                     <div className="flex items-center justify-between mb-1">
-                      <label className="text-[11.5px] font-medium text-slate-600">Subtitle</label>
+                      <label className="text-[12px] font-semibold text-slate-800 dark:text-slate-200">Subtitle</label>
                       <span className={`text-[11px] font-medium tabular-nums ${subtitleAtLimit ? 'text-red-500' : 'text-slate-400'}`}>
                         {(lt.subtitle || '').length}/52
                       </span>
                     </div>
-                    <textarea
+                    <input
+                      type="text"
                       maxLength={52}
                       placeholder="Enter subtitle..."
-                      className="w-full border border-slate-200 rounded-[4px] px-2.5 py-1.5 text-[12.5px] leading-[1.35] text-slate-700 bg-white focus:outline-none focus:border-[#00B4FF] transition-colors h-[58px] resize-none"
+                      className="w-full border border-slate-200 dark:border-[#2F333B] rounded-lg px-2.5 py-1.5 text-[12.5px] text-slate-700 dark:text-slate-200 bg-white dark:bg-[#23262B] focus:outline-none focus:border-[#0088FF] dark:focus:border-[#00C4CC] transition-colors"
                       value={lt.subtitle || ''}
                       onChange={e => updateSource(lt.id, { subtitle: e.target.value })}
                     />
@@ -172,11 +175,12 @@ export const LowerThirdsPanel = () => {
 
                   {/* Theme Selector Dropdown */}
                   <div className="relative pt-0.5">
+                    <label className="block text-[12px] font-semibold text-slate-800 dark:text-slate-200 mb-1">Style</label>
                     <button
                       type="button"
                       onClick={() => setOpenDropdownId(isDropdownOpen ? null : lt.id)}
-                      className={`w-full bg-[#343d46] hover:bg-[#3d4752] border rounded-[5px] px-1.5 py-1 flex items-center justify-between cursor-pointer transition-colors ${
-                        isDropdownOpen ? 'border-[#00B4FF]' : 'border-slate-300'
+                      className={`w-full bg-[#2C3A47] hover:bg-[#354655] border rounded-lg px-2 py-1.5 flex items-center justify-between cursor-pointer transition-colors ${
+                        isDropdownOpen ? 'border-[#0088FF] dark:border-[#00C4CC]' : 'border-[#3B4A58]'
                       }`}
                       title="Select Lower Third Theme"
                     >
@@ -192,7 +196,7 @@ export const LowerThirdsPanel = () => {
                     </button>
 
                     {isDropdownOpen && (
-                      <div className="absolute left-0 right-0 top-full mt-1 bg-[#313a43] border border-[#46515c] rounded-[4px] shadow-xl py-1 z-50 space-y-0.5 max-h-72 overflow-y-auto">
+                      <div className="absolute left-0 right-0 top-full mt-1.5 bg-[#2A3642] border border-[#3E4C5A] rounded-xl shadow-2xl p-1.5 z-50 space-y-1 max-h-72 overflow-y-auto scrollbar-thin animate-dropdown-in">
                         {LOWER_THIRD_THEMES.map(theme => {
                           const isSelected = lt.theme === theme.id;
                           return (
@@ -203,14 +207,21 @@ export const LowerThirdsPanel = () => {
                                 updateSource(lt.id, { theme: theme.id });
                                 setOpenDropdownId(null);
                               }}
-                              className={`w-full px-2 py-1 flex items-center transition-colors cursor-pointer ${
+                              className={`w-full px-1.5 py-1 rounded-lg flex items-center gap-1.5 transition-colors cursor-pointer border ${
                                 isSelected
-                                  ? 'bg-[#535d67]'
-                                  : 'bg-transparent hover:bg-[#424c56]'
+                                  ? 'border-[#0088FF] dark:border-[#00C4CC] bg-[#334250]'
+                                  : 'border-transparent bg-transparent hover:bg-[#384756]'
                               }`}
                               title={theme.name}
                             >
-                              {renderThemePreview(theme.id)}
+                              <div className="flex-1 min-w-0">
+                                {renderThemePreview(theme.id)}
+                              </div>
+                              {isSelected && (
+                                <span className="w-4 h-4 rounded-full bg-[#0088FF] dark:bg-[#00C4CC] text-white dark:text-[#111315] flex items-center justify-center shrink-0">
+                                  <Check className="w-2.5 h-2.5" strokeWidth={3} />
+                                </span>
+                              )}
                             </button>
                           );
                         })}
@@ -223,7 +234,7 @@ export const LowerThirdsPanel = () => {
           })}
 
           {lowerThirds.length === 0 && (
-            <div className="text-center py-6 text-slate-400 text-[12.5px] border-2 border-dashed border-slate-200 rounded-[6px]">
+            <div className="text-center py-6 text-slate-400 text-[12.5px] border-2 border-dashed border-slate-200 dark:border-[#2A2D34] rounded-xl">
               No lower thirds added yet.
             </div>
           )}
@@ -232,11 +243,12 @@ export const LowerThirdsPanel = () => {
         <button
           type="button"
           onClick={handleAdd}
-          className="w-full mt-3 py-2 bg-[#00B4FF] hover:bg-[#009ce0] text-white text-[13px] font-medium rounded-[4px] shadow-sm transition-colors cursor-pointer"
+          className="w-full py-2.5 bg-[#0099FF] hover:bg-[#0084E0] dark:bg-[#00C4CC] dark:hover:bg-[#00AEB5] text-white dark:text-[#111315] text-[12.5px] font-semibold rounded-xl shadow-sm transition-all active:scale-[0.98] cursor-pointer flex items-center justify-center gap-1.5"
         >
-          Add a new Lower Third
+          <Plus className="w-4 h-4" strokeWidth={2.5} />
+          <span>Add a new Lower Third</span>
         </button>
-      </PanelSection>
+      </div>
 
       <div className="h-24" />
 

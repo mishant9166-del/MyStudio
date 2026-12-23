@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from 'react';
-import { Crop, ZoomIn, Sun, RotateCcw, RotateCw, FlipHorizontal, FlipVertical, RefreshCw, ChevronDown, Plus, Minus } from 'lucide-react';
+import { Crop, ZoomIn, Sun, Moon, RotateCcw, RotateCw, FlipHorizontal, FlipVertical, RefreshCw, ChevronDown, Plus, Minus } from 'lucide-react';
 import { useScenes } from '../../context/SceneContext';
 
 const SmoothSlider = ({ value, min, max, onChange, className, style }: any) => {
@@ -56,7 +56,7 @@ const isMac = typeof window !== 'undefined' && (
   navigator.userAgent?.includes('Mac')
 );
 
-export function Header({ selectedSourceId, onOpenAuth, user, onOpenSettings }: { selectedSourceId?: string | null, onOpenAuth?: (mode: 'login' | 'signup') => void, user?: { name: string } | null, onOpenSettings?: (tab?: string) => void }) {
+export function Header({ selectedSourceId, onOpenAuth, user, onOpenSettings, isDarkMode, onToggleTheme }: { selectedSourceId?: string | null, onOpenAuth?: (mode: 'login' | 'signup') => void, user?: { name: string } | null, onOpenSettings?: (tab?: string) => void, isDarkMode?: boolean, onToggleTheme?: () => void }) {
   const [activeDropdown, setActiveDropdown] = useState<string | null>(null);
   const timeoutRef = useRef<number | null>(null);
   const { state, dispatch } = useScenes();
@@ -149,7 +149,7 @@ export function Header({ selectedSourceId, onOpenAuth, user, onOpenSettings }: {
         >
           <button 
             style={{ WebkitAppRegion: 'no-drag' } as any}
-            className={`px-3.5 h-full flex items-center justify-center transition-colors ${activeDropdown === 'main-menu' ? 'bg-slate-50 text-slate-600' : 'text-slate-400 hover:bg-slate-50 hover:text-slate-600'}`}
+            className={`px-3.5 h-full flex items-center justify-center transition-colors ${activeDropdown === 'main-menu' ? 'bg-slate-50 dark:bg-[#252830] text-slate-600 dark:text-slate-200' : 'text-slate-400 hover:bg-slate-50 dark:hover:bg-[#252830] hover:text-slate-600 dark:hover:text-slate-200'}`}
           >
             <svg className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth={1.5} viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M4 6h16M4 12h16M4 18h16" /></svg>
           </button>
@@ -168,16 +168,30 @@ export function Header({ selectedSourceId, onOpenAuth, user, onOpenSettings }: {
           </Dropdown>
         </div>
         
-        <div className="flex items-center pl-0.5 pr-4 select-none">
-          <span className="text-[15px] font-bold text-slate-700 tracking-tight flex items-center">
-             MYSTUDIO
+        <div className="flex items-center pl-1 pr-4 select-none gap-2">
+          <svg className="w-5 h-5 shrink-0" viewBox="0 0 24 24" fill="none">
+            <defs>
+              <linearGradient id="mystudio-logo-a" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stopColor="#60A5FA" />
+                <stop offset="100%" stopColor="#4F46E5" />
+              </linearGradient>
+              <linearGradient id="mystudio-logo-b" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stopColor="#4F46E5" />
+                <stop offset="100%" stopColor="#312E81" />
+              </linearGradient>
+            </defs>
+            <path d="M3 7.5C3 5.8 4.4 4.5 6.1 4.5H9.2C10.9 4.5 12.2 5.9 12.2 7.6V14.2C12.2 15.9 10.8 17.2 9.1 17.2H6C4.3 17.2 3 15.8 3 14.1V7.5Z" transform="skewX(-12) translate(2 1)" fill="url(#mystudio-logo-a)" opacity="0.92" />
+            <path d="M11.5 6.8C11.5 5.1 12.9 3.8 14.6 3.8H17.7C19.4 3.8 20.7 5.2 20.7 6.9V13.5C20.7 15.2 19.3 16.5 17.6 16.5H14.5C12.8 16.5 11.5 15.1 11.5 13.4V6.8Z" transform="skewX(-12) translate(2 1)" fill="url(#mystudio-logo-b)" />
+          </svg>
+          <span className="text-[15px] font-bold text-slate-800 dark:text-slate-100 tracking-[0.02em] flex items-center">
+            MYSTUDIO
           </span>
         </div>
       </div>
 
-      <div className="flex items-center h-full text-[13px] text-slate-500 font-medium relative">
+      <div className="flex items-center h-full text-[13px] text-slate-500 dark:text-slate-400 font-medium relative">
         {/* Right side Icons */}
-        <div className="flex items-center space-x-2 px-3 border-r border-slate-200 h-full text-slate-400">
+        <div className="flex items-center space-x-2 px-3 border-r border-slate-200 dark:border-[#2A2D34] h-full text-slate-400">
           
           {/* Transform Icon */}
           <div 
@@ -185,7 +199,7 @@ export function Header({ selectedSourceId, onOpenAuth, user, onOpenSettings }: {
             onMouseEnter={() => handleMouseEnter('transform')}
             onMouseLeave={handleMouseLeave}
           >
-            <button style={{ WebkitAppRegion: 'no-drag' } as any} className={`hover:text-slate-600 transition-colors ${activeDropdown === 'transform' ? 'text-slate-600' : ''}`} title="Transform">
+            <button style={{ WebkitAppRegion: 'no-drag' } as any} className={`hover:text-slate-600 dark:hover:text-slate-200 transition-colors ${activeDropdown === 'transform' ? 'text-slate-600 dark:text-slate-200' : ''}`} title="Transform">
               <Crop className="w-[18px] h-[18px]" strokeWidth={1.5} />
             </button>
             <Dropdown id="transform" title="TRANSFORM" width="w-56"
@@ -299,7 +313,7 @@ export function Header({ selectedSourceId, onOpenAuth, user, onOpenSettings }: {
             onMouseEnter={() => handleMouseEnter('zoom')}
             onMouseLeave={handleMouseLeave}
           >
-            <button style={{ WebkitAppRegion: 'no-drag' } as any} className={`hover:text-slate-600 transition-colors ${activeDropdown === 'zoom' ? 'text-slate-600' : ''}`} title="Zoom">
+            <button style={{ WebkitAppRegion: 'no-drag' } as any} className={`hover:text-slate-600 dark:hover:text-slate-200 transition-colors ${activeDropdown === 'zoom' ? 'text-slate-600 dark:text-slate-200' : ''}`} title="Zoom">
               <ZoomIn className="w-[18px] h-[18px]" strokeWidth={1.5} />
             </button>
             <Dropdown 
@@ -353,7 +367,7 @@ export function Header({ selectedSourceId, onOpenAuth, user, onOpenSettings }: {
             onMouseEnter={() => handleMouseEnter('color')}
             onMouseLeave={handleMouseLeave}
           >
-            <button style={{ WebkitAppRegion: 'no-drag' } as any} className={`hover:text-slate-600 transition-colors ${activeDropdown === 'color' ? 'text-slate-600' : ''}`} title="Color Adjustment">
+            <button style={{ WebkitAppRegion: 'no-drag' } as any} className={`hover:text-slate-600 dark:hover:text-slate-200 transition-colors ${activeDropdown === 'color' ? 'text-slate-600 dark:text-slate-200' : ''}`} title="Color Adjustment">
               <Sun className="w-[18px] h-[18px]" strokeWidth={1.5} />
             </button>
             <Dropdown id="color" title="COLOR ADJUSTMENT" width="w-56">
@@ -385,15 +399,15 @@ export function Header({ selectedSourceId, onOpenAuth, user, onOpenSettings }: {
         
         {/* FPS Dropdown */}
         <div 
-          className="relative h-full flex items-center px-3 border-r border-slate-200"
+          className="relative h-full flex items-center px-3 border-r border-slate-200 dark:border-[#2A2D34]"
           onMouseEnter={() => handleMouseEnter('fps')}
           onMouseLeave={handleMouseLeave}
         >
-          <div style={{ WebkitAppRegion: 'no-drag' } as any} className="flex items-center cursor-pointer hover:bg-slate-50 h-full px-2">
-            <span className="font-bold text-slate-500 text-xs">{state.fps || 30} <span className="font-normal text-slate-400">fps</span></span>
+          <div style={{ WebkitAppRegion: 'no-drag' } as any} className="flex items-center cursor-pointer hover:bg-slate-50 dark:hover:bg-[#252830] h-full px-2 transition-colors">
+            <span className="font-bold text-slate-500 dark:text-slate-300 text-xs">{state.fps || 30} <span className="font-normal text-slate-400">fps</span></span>
           </div>
           {activeDropdown === 'fps' && (
-            <div className="absolute top-full left-1/2 -translate-x-1/2 w-16 z-50" style={{ WebkitAppRegion: 'no-drag' } as any}>
+            <div className="absolute top-full left-1/2 -translate-x-1/2 w-16 z-50 animate-dropdown-in" style={{ WebkitAppRegion: 'no-drag' } as any}>
               <div className="bg-[#2c3439] text-white rounded shadow-xl border border-slate-700 py-1 relative text-center text-xs">
                 <div className="absolute -top-1.5 left-1/2 -translate-x-1/2 w-3 h-3 bg-[#2c3439] border-t border-l border-slate-700 transform rotate-45"></div>
                 <div className="relative z-10">
@@ -412,15 +426,15 @@ export function Header({ selectedSourceId, onOpenAuth, user, onOpenSettings }: {
 
         {/* Resolution Dropdown */}
         <div 
-          className="relative h-full flex items-center px-3 border-r border-slate-200"
+          className="relative h-full flex items-center px-3 border-r border-slate-200 dark:border-[#2A2D34]"
           onMouseEnter={() => handleMouseEnter('res')}
           onMouseLeave={handleMouseLeave}
         >
-          <div style={{ WebkitAppRegion: 'no-drag' } as any} className="flex items-center cursor-pointer hover:bg-slate-50 h-full px-2">
-            <span className="font-bold text-slate-500 text-xs">{state.resolution ? state.resolution.replace('p', '') : '720'}<span className="font-normal text-slate-400">p</span></span>
+          <div style={{ WebkitAppRegion: 'no-drag' } as any} className="flex items-center cursor-pointer hover:bg-slate-50 dark:hover:bg-[#252830] h-full px-2 transition-colors">
+            <span className="font-bold text-slate-500 dark:text-slate-300 text-xs">{state.resolution ? state.resolution.replace('p', '') : '720'}<span className="font-normal text-slate-400">p</span></span>
           </div>
           {activeDropdown === 'res' && (
-            <div className="absolute top-full left-1/2 -translate-x-1/2 w-24 z-50" style={{ WebkitAppRegion: 'no-drag' } as any}>
+            <div className="absolute top-full left-1/2 -translate-x-1/2 w-24 z-50 animate-dropdown-in" style={{ WebkitAppRegion: 'no-drag' } as any}>
               <div className="bg-[#2c3439] text-white rounded shadow-xl border border-slate-700 py-1 relative text-center text-xs">
                 <div className="absolute -top-1.5 left-1/2 -translate-x-1/2 w-3 h-3 bg-[#2c3439] border-t border-l border-slate-700 transform rotate-45"></div>
                 <div className="relative z-10 max-h-48 overflow-y-auto custom-scrollbar">
@@ -441,13 +455,29 @@ export function Header({ selectedSourceId, onOpenAuth, user, onOpenSettings }: {
           )}
         </div>
 
+        {/* Theme Toggle Button */}
+        <div className="relative h-full flex items-center px-2 border-r border-slate-200 dark:border-[#2A2D34]">
+          <button
+            onClick={onToggleTheme}
+            style={{ WebkitAppRegion: 'no-drag' } as any}
+            className="w-7 h-7 rounded-md flex items-center justify-center text-slate-500 hover:text-slate-800 hover:bg-slate-100 dark:text-slate-400 dark:hover:text-[#00C4CC] dark:hover:bg-[#252830] transition-colors cursor-pointer"
+            title={isDarkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+          >
+            {isDarkMode ? (
+              <Sun className="w-4 h-4" strokeWidth={1.8} />
+            ) : (
+              <Moon className="w-4 h-4" strokeWidth={1.8} />
+            )}
+          </button>
+        </div>
+
         {/* Profile */}
         <button 
           onClick={() => {
             if (!user) onOpenAuth?.('login');
             else onOpenSettings?.('account');
           }}
-          className={`flex items-center px-4 h-full ${isMac ? 'mr-2' : 'mr-[140px]'} transition-colors hover:bg-slate-50 cursor-pointer`}
+          className={`flex items-center px-4 h-full ${isMac ? 'mr-2' : 'mr-[140px]'} transition-colors hover:bg-slate-50 dark:hover:bg-[#252830] cursor-pointer`}
           style={{ WebkitAppRegion: 'no-drag' } as any}
         >
           <div className="relative mr-2.5 flex items-center justify-center">
@@ -469,7 +499,7 @@ export function Header({ selectedSourceId, onOpenAuth, user, onOpenSettings }: {
             )}
             {user && <div className="absolute -top-0.5 -right-0.5 w-[9px] h-[9px] bg-[#10b981] border-[1.5px] border-white rounded-full z-10"></div>}
           </div>
-          <span className={`text-[11px] font-medium tracking-[0.02em] uppercase ${user ? 'text-slate-600' : 'text-slate-400'}`}>
+          <span className={`text-[11.5px] font-semibold tracking-[0.02em] uppercase ${user ? 'text-slate-700 dark:text-slate-100' : 'text-slate-600 dark:text-slate-300'}`}>
             {user ? user.name : 'Sign In'}
           </span>
         </button>

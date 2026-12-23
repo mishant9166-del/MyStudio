@@ -53,18 +53,18 @@ export const AuthModal: React.FC<Props> = ({ onClose, initialMode = 'signup', on
         <div className="absolute w-8 h-8 bg-[#00a9eb] rounded-full opacity-90"></div>
         <div className="absolute w-3 h-3 bg-white rounded-full"></div>
       </div>
-      <span className="text-2xl font-bold tracking-tight text-slate-800">mystudio</span>
+      <span className="text-2xl font-bold tracking-tight text-slate-800 dark:text-slate-100">mystudio</span>
     </div>
   );
 
   return (
-    <div className="fixed inset-0 bg-black/40 z-[9999] flex items-center justify-center p-4">
-      <div className="bg-white w-[320px] rounded-lg shadow-2xl relative flex flex-col p-6">
+    <div className="fixed inset-0 bg-black/45 backdrop-blur-[2px] z-[9999] flex items-center justify-center p-4 animate-backdrop-in">
+      <div className="bg-white dark:bg-[#1B1D21] border border-transparent dark:border-[#2A2D34] w-[320px] rounded-xl shadow-2xl relative flex flex-col p-6 animate-modal-in">
         
         {/* Close Button */}
         <button 
           onClick={onClose}
-          className="absolute top-4 right-4 text-slate-400 hover:text-slate-600 transition-colors"
+          className="absolute top-4 right-4 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 transition-colors cursor-pointer"
         >
           <X className="w-5 h-5" />
         </button>

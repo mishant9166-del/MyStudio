@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { PanelContainer, PanelSection } from '../ui/PanelComponents';
-import { VolumeX, Volume2, X, SkipBack, Play, Pause, SkipForward, Repeat, Shuffle, ListPlus, Trash2, Mic, Plus, Music, ChevronDown, ChevronUp, CircleMinus, CirclePlus, AudioLines, Lock, Check, Save } from 'lucide-react';
+import { VolumeX, Volume2, X, SkipBack, Play, Pause, SkipForward, Repeat, Shuffle, ListPlus, Trash2, Mic, Plus, Music, ChevronDown, ChevronUp, CircleMinus, CirclePlus, AudioLines, Lock, Check, Save, Headphones, Layers } from 'lucide-react';
 import { useAudio } from '../../context/AudioContext';
 import { audioEngine } from '../../services/audioEngine';
 import { v4 as uuidv4 } from 'uuid';
@@ -623,343 +623,258 @@ export const AudioMixer = () => {
         className="hidden" 
       />
 
-      {/* 1. Global Sound */}
-      <PanelSection 
-        title="Global Sound" 
-        toggle={state.globalSound} 
-        onToggle={(val) => dispatch({ type: 'SET_GLOBAL_SOUND', payload: val })} 
-        
-      />
+      <div className="p-2.5 space-y-2.5">
+        {/* Top Audio Header */}
+        <div className="px-1 pt-0.5 pb-1">
+          <div className="flex items-center gap-2">
+            <AudioLines className="w-5 h-5 text-[#4F46E5] dark:text-[#00C4CC] shrink-0" strokeWidth={2} />
+            <h2 className="text-[15.5px] font-bold text-slate-900 dark:text-white">Audio</h2>
+          </div>
+          <p className="text-[11.5px] text-slate-600 dark:text-slate-400 mt-0.5 leading-snug">
+            Manage audio devices, monitoring and playlists.
+          </p>
+        </div>
 
-      {/* 2. Preset Audio */}
-      <PanelSection 
-        title="Preset Audio" 
-        toggle={state.presetAudio} 
-        onToggle={(val) => dispatch({ type: 'SET_PRESET_AUDIO', payload: val })} 
-        
-      />
+        {/* 1 & 2. Global Sound + Preset Audio Card */}
+        <div className="rounded-xl border border-slate-200 dark:border-[#2A2D34] bg-white dark:bg-[#1B1D21] divide-y divide-slate-100 dark:divide-[#2A2D34] shadow-xs">
+          <div className="flex items-center justify-between px-3 py-2.5">
+            <div className="flex items-center gap-2 min-w-0">
+              <Volume2 className="w-4 h-4 text-slate-600 dark:text-slate-300 shrink-0" strokeWidth={1.8} />
+              <span className="text-[12.5px] font-semibold text-slate-700 dark:text-slate-200 truncate">Global Sound</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => dispatch({ type: 'SET_GLOBAL_SOUND', payload: !state.globalSound })}
+              className={`w-9 h-5 rounded-full relative transition-colors duration-200 cursor-pointer shrink-0 ${
+                state.globalSound ? 'bg-[#0088FF] dark:bg-[#00C4CC]' : 'bg-slate-300 dark:bg-slate-600'
+              }`}
+            >
+              <span className={`absolute top-0.5 left-0.5 w-4 h-4 rounded-full bg-white shadow-sm transition-transform duration-200 ${state.globalSound ? 'translate-x-4' : 'translate-x-0'}`} />
+            </button>
+          </div>
 
-      {/* 3. Audio Inputs (placed immediately after Preset Audio) */}
-      <PanelSection 
-        title="Audio Inputs"
-        
-      >
-        {micSources.length > 0 && (
-          <div className="space-y-2 mb-2.5">
-            {micSources.map(source => {
-              const isExpanded = !!expandedSources[source.id];
-              const isVoiceMenuOpen = openVoiceMenuSourceId === source.id;
+          <div className="flex items-center justify-between px-3 py-2.5">
+            <div className="flex items-center gap-2 min-w-0">
+              <Headphones className="w-4 h-4 text-slate-600 dark:text-slate-300 shrink-0" strokeWidth={1.8} />
+              <span className="text-[12.5px] font-semibold text-slate-700 dark:text-slate-200 truncate">Preset Audio</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => dispatch({ type: 'SET_PRESET_AUDIO', payload: !state.presetAudio })}
+              className={`w-9 h-5 rounded-full relative transition-colors duration-200 cursor-pointer shrink-0 ${
+                state.presetAudio ? 'bg-[#0088FF] dark:bg-[#00C4CC]' : 'bg-slate-300 dark:bg-slate-600'
+              }`}
+            >
+              <span className={`absolute top-0.5 left-0.5 w-4 h-4 rounded-full bg-white shadow-sm transition-transform duration-200 ${state.presetAudio ? 'translate-x-4' : 'translate-x-0'}`} />
+            </button>
+          </div>
+        </div>
 
-              return (
-                <div 
-                  key={source.id} 
-                  className="border border-[#bde3f8] rounded-md bg-white overflow-hidden shadow-xs"
-                >
-                  {/* Row 1: Microphone Name & Red Remove (X) Button */}
-                  <div className="flex items-center justify-between px-2.5 py-1.5">
-                    <span 
-                      className="truncate text-slate-700 font-normal text-[12px]" 
-                      
-                    >
-                      {formatAudioDeviceName(source.name)}
-                    </span>
-                    <button 
-                      type="button"
-                      onClick={() => dispatch({ type: 'REMOVE_SOURCE', payload: { sourceId: source.id } })}
-                      className="w-4 h-4 bg-[#ff4d4f] hover:bg-[#ff7875] rounded-full flex items-center justify-center text-white shrink-0 cursor-pointer transition-colors shadow-xs"
-                      title="Remove microphone"
-                    >
-                      <X className="w-2.5 h-2.5 stroke-[3]" />
-                    </button>
-                  </div>
+        {/* 3. Audio Inputs Card */}
+        <div className="rounded-xl border border-slate-200 dark:border-[#2A2D34] bg-white dark:bg-[#1B1D21] p-3 shadow-xs space-y-2.5">
+          <div>
+            <div className="flex items-center gap-2">
+              <Mic className="w-4 h-4 text-slate-600 dark:text-slate-300 shrink-0" strokeWidth={1.8} />
+              <h3 className="text-[13px] font-semibold text-slate-800 dark:text-slate-100">Audio Inputs</h3>
+            </div>
+            <p className="text-[11.5px] text-slate-600 dark:text-slate-400 mt-0.5 leading-snug">
+              Add and manage your microphone devices.
+            </p>
+          </div>
 
-                  {/* Row 2: Live VU Meter Line (Upcoming Audio Activity) */}
-                  <MicAudioMeter sourceId={source.id} />
+          {micSources.length > 0 && (
+            <div className="space-y-2">
+              {micSources.map(source => {
+                const isExpanded = !!expandedSources[source.id];
 
-                  {/* Row 3: Speaker / Volume Slider / Chevron Toggle */}
-                  <div className="flex items-center px-2.5 py-1 space-x-2 bg-white">
-                    <button 
-                      type="button"
-                      onClick={() => dispatch({ type: 'SET_MUTE', payload: { sourceId: source.id, muted: !source.muted } })}
-                      className="text-slate-400 hover:text-slate-600 shrink-0 cursor-pointer"
-                      title={source.muted ? "Unmute" : "Mute"}
-                    >
-                      {source.muted ? (
-                        <VolumeX className="w-3.5 h-3.5 text-red-500" />
-                      ) : (
-                        <Volume2 className="w-3.5 h-3.5 text-slate-400" />
-                      )}
-                    </button>
-                    <input 
-                      type="range" 
-                      className="flex-1 h-1 bg-slate-200 rounded-full appearance-none accent-[#00B4FF] cursor-pointer" 
-                      min="-60" 
-                      max="12" 
-                      value={source.volume} 
-                      onChange={(e) => dispatch({ type: 'SET_VOLUME', payload: { sourceId: source.id, volumeDb: Number(e.target.value) } })} 
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setExpandedSources(prev => ({ ...prev, [source.id]: !prev[source.id] }))}
-                      className="text-slate-400 hover:text-slate-600 shrink-0 cursor-pointer p-0.5"
-                      title={isExpanded ? "Collapse settings" : "Expand settings"}
-                    >
-                      {isExpanded ? (
-                        <ChevronUp className="w-3.5 h-3.5" />
-                      ) : (
-                        <ChevronDown className="w-3.5 h-3.5" />
-                      )}
-                    </button>
-                  </div>
+                return (
+                  <div 
+                    key={source.id} 
+                    className="border border-[#bde3f8] dark:border-[#2F333B] rounded-lg bg-white dark:bg-[#23262B] overflow-hidden shadow-xs"
+                  >
+                    <div className="flex items-center justify-between px-2.5 py-1.5">
+                      <span className="truncate text-slate-700 dark:text-slate-200 font-normal text-[12px]">
+                        {formatAudioDeviceName(source.name)}
+                      </span>
+                      <button 
+                        type="button"
+                        onClick={() => dispatch({ type: 'REMOVE_SOURCE', payload: { sourceId: source.id } })}
+                        className="w-4 h-4 bg-[#ff4d4f] hover:bg-[#ff7875] rounded-full flex items-center justify-center text-white shrink-0 cursor-pointer transition-colors shadow-xs"
+                        title="Remove microphone"
+                      >
+                        <X className="w-2.5 h-2.5 stroke-[3]" />
+                      </button>
+                    </div>
 
-                  {/* Expandable Section: Sync Offset & Voice Effects (Images 1, 4, 5) */}
-                  {isExpanded && (
-                    <div className="border-t border-slate-100 bg-white">
-                      {/* Row 4: Sync Offset (0 to 10000ms matching ManyCam) */}
-                      <div className="px-2.5 py-2 space-y-1.5 border-b border-slate-100">
-                        <div className="flex items-center justify-between text-[11px] text-slate-600">
-                          <span className="font-normal">Sync Offset</span>
-                          <div className="flex items-center space-x-0.5">
+                    <MicAudioMeter sourceId={source.id} />
+
+                    <div className="flex items-center px-2.5 py-1 space-x-2 bg-white dark:bg-[#23262B]">
+                      <button 
+                        type="button"
+                        onClick={() => dispatch({ type: 'SET_MUTE', payload: { sourceId: source.id, muted: !source.muted } })}
+                        className="text-slate-400 hover:text-slate-600 shrink-0 cursor-pointer"
+                        title={source.muted ? "Unmute" : "Mute"}
+                      >
+                        {source.muted ? (
+                          <VolumeX className="w-3.5 h-3.5 text-red-500" />
+                        ) : (
+                          <Volume2 className="w-3.5 h-3.5 text-slate-400" />
+                        )}
+                      </button>
+                      <input 
+                        type="range" 
+                        className="flex-1 h-1 bg-slate-200 dark:bg-slate-600 rounded-full appearance-none accent-[#0088FF] dark:accent-[#00C4CC] cursor-pointer" 
+                        min="-60" 
+                        max="12" 
+                        value={source.volume} 
+                        onChange={(e) => dispatch({ type: 'SET_VOLUME', payload: { sourceId: source.id, volumeDb: Number(e.target.value) } })} 
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setExpandedSources(prev => ({ ...prev, [source.id]: !prev[source.id] }))}
+                        className="text-slate-400 hover:text-slate-600 shrink-0 cursor-pointer p-0.5"
+                        title={isExpanded ? "Collapse settings" : "Expand settings"}
+                      >
+                        {isExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                      </button>
+                    </div>
+
+                    {isExpanded && (
+                      <div className="border-t border-slate-100 dark:border-[#2A2D34] bg-white dark:bg-[#23262B]">
+                        <div className="px-2.5 py-2 space-y-1.5">
+                          <div className="flex items-center justify-between text-[11px] text-slate-600 dark:text-slate-300">
+                            <span className="font-normal">Sync Offset</span>
+                            <div className="flex items-center space-x-0.5">
+                              <input 
+                                type="number" 
+                                min="0" 
+                                max="10000" 
+                                step="10" 
+                                value={Math.max(0, source.syncOffset || 0)} 
+                                onChange={(e) => {
+                                  const val = Math.max(0, Math.min(10000, Number(e.target.value) || 0));
+                                  dispatch({ type: 'SET_SOURCE_SYNC_OFFSET', payload: { sourceId: source.id, syncOffset: val } });
+                                }}
+                                className="w-14 text-right font-medium text-slate-700 dark:text-slate-200 bg-transparent border-b border-transparent hover:border-slate-300 focus:border-[#0088FF] focus:outline-none text-[11px] py-0 px-0.5" 
+                              />
+                              <span className="font-medium text-slate-700 dark:text-slate-200 text-[11px]">ms</span>
+                            </div>
+                          </div>
+                          <div className="flex items-center space-x-2">
+                            <button
+                              type="button"
+                              onClick={() => dispatch({ type: 'SET_SOURCE_SYNC_OFFSET', payload: { sourceId: source.id, syncOffset: Math.max(0, (source.syncOffset || 0) - 50) } })}
+                              className="text-slate-400 hover:text-slate-600 shrink-0 cursor-pointer"
+                              title="-50ms"
+                            >
+                              <CircleMinus className="w-4 h-4" />
+                            </button>
                             <input 
-                              type="number" 
+                              type="range" 
                               min="0" 
                               max="10000" 
                               step="10" 
                               value={Math.max(0, source.syncOffset || 0)} 
-                              onChange={(e) => {
-                                const val = Math.max(0, Math.min(10000, Number(e.target.value) || 0));
-                                dispatch({
-                                  type: 'SET_SOURCE_SYNC_OFFSET',
-                                  payload: {
-                                    sourceId: source.id,
-                                    syncOffset: val
-                                  }
-                                });
-                              }}
-                              className="w-14 text-right font-medium text-slate-700 bg-transparent border-b border-transparent hover:border-slate-300 focus:border-[#00B4FF] focus:outline-none text-[11px] py-0 px-0.5" 
+                              onChange={(e) => dispatch({ type: 'SET_SOURCE_SYNC_OFFSET', payload: { sourceId: source.id, syncOffset: Math.max(0, Number(e.target.value)) } })}
+                              className="flex-1 h-1 bg-slate-200 dark:bg-slate-600 rounded-full appearance-none accent-[#0088FF] dark:accent-[#00C4CC] cursor-pointer" 
                             />
-                            <span className="font-medium text-slate-700 text-[11px]">ms</span>
+                            <button
+                              type="button"
+                              onClick={() => dispatch({ type: 'SET_SOURCE_SYNC_OFFSET', payload: { sourceId: source.id, syncOffset: Math.min(10000, (source.syncOffset || 0) + 50) } })}
+                              className="text-slate-400 hover:text-slate-600 shrink-0 cursor-pointer"
+                              title="+50ms"
+                            >
+                              <CirclePlus className="w-4 h-4" />
+                            </button>
                           </div>
-                        </div>
-                        <div className="flex items-center space-x-2">
-                          <button
-                            type="button"
-                            onClick={() => dispatch({
-                              type: 'SET_SOURCE_SYNC_OFFSET',
-                              payload: {
-                                sourceId: source.id,
-                                syncOffset: Math.max(0, (source.syncOffset || 0) - 50)
-                              }
-                            })}
-                            className="text-slate-400 hover:text-slate-600 shrink-0 cursor-pointer"
-                            title="-50ms"
-                          >
-                            <CircleMinus className="w-4 h-4" />
-                          </button>
-                          <input 
-                            type="range" 
-                            min="0" 
-                            max="10000" 
-                            step="10" 
-                            value={Math.max(0, source.syncOffset || 0)} 
-                            onChange={(e) => dispatch({
-                              type: 'SET_SOURCE_SYNC_OFFSET',
-                              payload: {
-                                sourceId: source.id,
-                                syncOffset: Math.max(0, Number(e.target.value))
-                              }
-                            })}
-                            className="flex-1 h-1 bg-slate-200 rounded-full appearance-none accent-[#00B4FF] cursor-pointer" 
-                          />
-                          <button
-                            type="button"
-                            onClick={() => dispatch({
-                              type: 'SET_SOURCE_SYNC_OFFSET',
-                              payload: {
-                                sourceId: source.id,
-                                syncOffset: Math.min(10000, (source.syncOffset || 0) + 50)
-                              }
-                            })}
-                            className="text-slate-400 hover:text-slate-600 shrink-0 cursor-pointer"
-                            title="+50ms"
-                          >
-                            <CirclePlus className="w-4 h-4" />
-                          </button>
                         </div>
                       </div>
-
-                      {/* Row 5: Voice Effects Dropdown */}
-                      {/* <div className="px-2.5 py-2 relative">
-                        <div 
-                          onClick={() => setOpenVoiceMenuSourceId(isVoiceMenuOpen ? null : source.id)}
-                          className="flex items-center space-x-2 cursor-pointer text-slate-600 hover:text-slate-800"
-                        >
-                          <AudioLines className="w-4 h-4 text-slate-400 shrink-0" />
-                          <span className="text-[12px] flex-1 select-none font-normal">
-                            {source.voiceEffect || 'None'}
-                          </span>
-                        </div>
-
-                        {isVoiceMenuOpen && (
-                          <div 
-                            ref={voiceMenuRef}
-                            className="absolute left-0 right-0 top-full mt-1 bg-white border border-slate-200 rounded-md shadow-xl py-1 z-50 max-h-56 overflow-y-auto scrollbar-thin"
-                          >
-                            {VOICE_EFFECTS.map(effect => (
-                              <button
-                                key={effect.name}
-                                type="button"
-                                onClick={() => {
-                                  dispatch({
-                                    type: 'SET_SOURCE_VOICE_EFFECT',
-                                    payload: { sourceId: source.id, voiceEffect: effect.name }
-                                  });
-                                  setOpenVoiceMenuSourceId(null);
-                                }}
-                                className={`w-full flex items-center justify-between px-3 py-1.5 text-left text-xs transition-colors cursor-pointer ${
-                                  (source.voiceEffect || 'None') === effect.name 
-                                    ? 'bg-sky-50 text-[#00B4FF] font-medium' 
-                                    : 'text-slate-700 hover:bg-slate-50'
-                                }`}
-                              >
-                                <span className="truncate">{effect.name}</span>
-                                {effect.pro && (
-                                  <Lock className="w-3.5 h-3.5 text-amber-500 fill-amber-500 shrink-0 ml-1.5" />
-                                )}
-                              </button>
-                            ))}
-                          </div>
-                        )}
-                      </div> */}
-
-                      {/* Row 6: Noise Suppression */}
-                      {/* <div className="px-2.5 py-2 border-t border-slate-100 space-y-1.5">
-                        <div className="flex items-center justify-between text-[11px] text-slate-600">
-                          <span className="font-normal">Noise Suppression</span>
-                          <button 
-                            type="button"
-                            onClick={() => dispatch({
-                              type: 'SET_SOURCE_NOISE_SUPPRESSION',
-                              payload: {
-                                sourceId: source.id,
-                                enabled: !source.noiseSuppression
-                              }
-                            })}
-                            className={`w-7 h-3.5 rounded-full relative transition-colors duration-200 focus:outline-none cursor-pointer shrink-0 ${source.noiseSuppression ? 'bg-[#00B4FF]' : 'bg-slate-300'}`}
-                          >
-                            <span 
-                              className={`absolute top-0.5 left-0.5 w-2.5 h-2.5 rounded-full bg-white shadow-xs transition-transform duration-200 ease-in-out ${source.noiseSuppression ? 'translate-x-3.5' : 'translate-x-0'}`} 
-                            />
-                          </button>
-                        </div>
-                        {source.noiseSuppression && (
-                          <div className="flex items-center space-x-2 pt-0.5">
-                            <span className="text-[10px] text-slate-400 font-medium select-none">0 dB</span>
-                            <input 
-                              type="range" 
-                              min="1" 
-                              max="100" 
-                              value={source.noiseSuppressionLevel ?? 50} 
-                              onChange={(e) => dispatch({
-                                type: 'SET_SOURCE_NOISE_SUPPRESSION_LEVEL',
-                                payload: {
-                                  sourceId: source.id,
-                                  level: Number(e.target.value)
-                                }
-                              })}
-                              className="flex-1 h-1 bg-slate-200 rounded-full appearance-none accent-[#00B4FF] cursor-pointer" 
-                            />
-                            <span className="text-[10px] text-slate-400 font-medium select-none">-50 dB</span>
-                          </div>
-                        )}
-                      </div> */}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        )}
-        
-        
-        <div className="relative" ref={addMicMenuRef}>
-          <button 
-            type="button"
-            onClick={handleToggleAddMicMenu}
-            className="w-full py-1.5 bg-[#00B4FF] hover:bg-[#009ce0] text-white rounded font-medium transition-colors text-xs flex items-center justify-center shadow-xs cursor-pointer"
-          >
-            <span>Add Audio Device (mic)</span>
-          </button>
-
-          {showAddMicMenu && (
-            <div className="absolute left-0 right-0 top-full mt-1.5 w-full bg-[#363638] border border-[#4a4a4c] rounded-xl shadow-2xl p-1 z-50 max-h-[260px] overflow-y-auto scrollbar-thin">
-              {allInputDevices.length === 0 ? (
-                <div className="px-3 py-2 text-[12px] text-zinc-400 text-center whitespace-nowrap select-none">
-                  No microphones found
-                </div>
-              ) : (
-                allInputDevices.map(d => {
-                  const cleanName = formatAudioDeviceName(d.name);
-                  const isAdded = micSources.some(
-                    s => s.deviceId === d.id || formatAudioDeviceName(s.name).toLowerCase() === cleanName.toLowerCase()
-                  );
-
-                  if (isAdded) {
-                    return (
-                      <div
-                        key={d.id}
-                        title="Already added"
-                        className="w-full flex items-center px-2.5 py-1.5 rounded-lg text-left text-[13px] text-zinc-500 cursor-not-allowed select-none bg-transparent opacity-60"
-                      >
-                        <Check className="w-3.5 h-3.5 text-zinc-500 stroke-[2] shrink-0 mr-1.5" />
-                        <span className="whitespace-nowrap truncate">{cleanName}</span>
-                      </div>
-                    );
-                  }
-
-                  return (
-                    <button
-                      key={d.id}
-                      type="button"
-                      onClick={() => {
-                        handleAddMic(d.id, d.name);
-                        setShowAddMicMenu(false);
-                      }}
-                      className="w-full flex items-center px-2.5 py-1.5 rounded-lg text-left text-[13px] text-white hover:bg-[#3875f6] hover:text-white transition-colors cursor-pointer select-none"
-                    >
-                      <span className="whitespace-nowrap truncate">{cleanName}</span>
-                    </button>
-                  );
-                })
-              )}
+                    )}
+                  </div>
+                );
+              })}
             </div>
           )}
+
+          <div className="relative" ref={addMicMenuRef}>
+            <button 
+              type="button"
+              onClick={handleToggleAddMicMenu}
+              className="w-full py-2 bg-[#E3F2FD] hover:bg-[#D0E8FC] text-[#0077E6] dark:bg-[#00C4CC]/15 dark:hover:bg-[#00C4CC]/25 dark:text-[#00C4CC] rounded-lg font-medium transition-colors text-[12px] flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" strokeWidth={2.5} />
+              <span>Add Audio Device (Mic)</span>
+            </button>
+
+            {showAddMicMenu && (
+              <div className="absolute left-0 right-0 top-full mt-1.5 w-full bg-[#363638] border border-[#4a4a4c] rounded-xl shadow-2xl p-1 z-50 max-h-[260px] overflow-y-auto scrollbar-thin animate-dropdown-in">
+                {allInputDevices.length === 0 ? (
+                  <div className="px-3 py-2 text-[12px] text-zinc-400 text-center whitespace-nowrap select-none">
+                    No microphones found
+                  </div>
+                ) : (
+                  allInputDevices.map(d => {
+                    const cleanName = formatAudioDeviceName(d.name);
+                    const isAdded = micSources.some(
+                      s => s.deviceId === d.id || formatAudioDeviceName(s.name).toLowerCase() === cleanName.toLowerCase()
+                    );
+
+                    if (isAdded) {
+                      return (
+                        <div
+                          key={d.id}
+                          title="Already added"
+                          className="w-full flex items-center px-2.5 py-1.5 rounded-lg text-left text-[13px] text-zinc-500 cursor-not-allowed select-none bg-transparent opacity-60"
+                        >
+                          <Check className="w-3.5 h-3.5 text-zinc-500 stroke-[2] shrink-0 mr-1.5" />
+                          <span className="whitespace-nowrap truncate">{cleanName}</span>
+                        </div>
+                      );
+                    }
+
+                    return (
+                      <button
+                        key={d.id}
+                        type="button"
+                        onClick={() => {
+                          handleAddMic(d.id, d.name);
+                          setShowAddMicMenu(false);
+                        }}
+                        className="w-full flex items-center px-2.5 py-1.5 rounded-lg text-left text-[13px] text-white hover:bg-[#3875f6] hover:text-white transition-colors cursor-pointer select-none"
+                      >
+                        <span className="whitespace-nowrap truncate">{cleanName}</span>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            )}
+          </div>
         </div>
-      </PanelSection>
-      
-      {/* 4. Audio Playback Device & Audio Monitoring (Combined in same section matching Image 1) */}
-      <PanelSection 
-        title="Audio Playback Device"
-      >
-        <div className="space-y-3.5">
-          {/* Custom Playback Device Dropdown Selector */}
+
+        {/* 4. Audio Playback Device Card */}
+        <div className="rounded-xl border border-slate-200 dark:border-[#2A2D34] bg-white dark:bg-[#1B1D21] p-3 shadow-xs space-y-2">
+          <div className="flex items-center gap-2">
+            <Volume2 className="w-4 h-4 text-slate-600 dark:text-slate-300 shrink-0" strokeWidth={1.8} />
+            <h3 className="text-[12.5px] font-semibold text-slate-700 dark:text-slate-200">Audio Playback Device</h3>
+          </div>
+
           <div className="relative" ref={playbackMenuRef}>
             <button
               type="button"
               onClick={() => setShowPlaybackMenu(prev => !prev)}
-              className={`w-full flex items-center justify-between px-3 py-1.5 bg-white border rounded text-xs transition-colors cursor-pointer select-none ${
+              className={`w-full flex items-center justify-between px-3 py-2 bg-white dark:bg-[#23262B] border rounded-lg text-[12px] transition-colors cursor-pointer select-none ${
                 showPlaybackMenu 
-                  ? 'border-[#00B4FF] ring-1 ring-[#00B4FF]/30 text-slate-800' 
-                  : 'border-slate-200 hover:border-slate-300 text-slate-700'
+                  ? 'border-[#0088FF] dark:border-[#00C4CC] ring-1 ring-[#0088FF]/20 text-slate-800 dark:text-slate-100' 
+                  : 'border-slate-200 dark:border-[#2F333B] hover:border-slate-300 text-slate-700 dark:text-slate-200'
               }`}
             >
               <span className="truncate font-normal">{currentPlaybackDeviceName}</span>
-              <ChevronDown className={`w-4 h-4 text-slate-400 shrink-0 ml-1.5 transition-transform duration-150 ${showPlaybackMenu ? 'rotate-180 text-[#00B4FF]' : ''}`} />
+              <ChevronDown className={`w-4 h-4 text-slate-400 shrink-0 ml-1.5 transition-transform duration-150 ${showPlaybackMenu ? 'rotate-180 text-[#0088FF]' : ''}`} />
             </button>
 
-            {/* Dark Popover Menu (matching Add Mic design) */}
             {showPlaybackMenu && (
-              <div className="absolute left-0 right-0 top-full mt-1.5 w-full bg-[#363638] border border-[#4a4a4c] rounded-xl shadow-2xl p-1 z-50 max-h-[220px] overflow-y-auto scrollbar-thin">
+              <div className="absolute left-0 right-0 top-full mt-1.5 w-full bg-[#363638] border border-[#4a4a4c] rounded-xl shadow-2xl p-1 z-50 max-h-[220px] overflow-y-auto scrollbar-thin animate-dropdown-in">
                 {allPlaybackOptions.map(d => {
                   const cleanName = d.id === 'default' ? 'Default playback device' : formatAudioDeviceName(d.name);
                   const isSelected = activeOutputDevice.id === d.id;
@@ -975,9 +890,7 @@ export const AudioMixer = () => {
                           : 'text-white hover:bg-[#3875f6] hover:text-white font-normal'
                       }`}
                     >
-                      {isSelected && (
-                        <Check className="w-3.5 h-3.5 stroke-[2.5] text-white shrink-0 mr-1.5" />
-                      )}
+                      {isSelected && <Check className="w-3.5 h-3.5 stroke-[2.5] text-white shrink-0 mr-1.5" />}
                       <span className="whitespace-nowrap truncate">{cleanName}</span>
                     </button>
                   );
@@ -985,307 +898,336 @@ export const AudioMixer = () => {
               </div>
             )}
           </div>
+        </div>
 
-          {/* Audio Monitoring Toggle Row */}
-          <div>
-            <div className="flex items-center justify-between">
-              <span className="font-semibold text-slate-700 select-none text-[13px]">
+        {/* 5. Audio Monitoring Card */}
+        <div className="rounded-xl border border-slate-200 dark:border-[#2A2D34] bg-white dark:bg-[#1B1D21] p-3 shadow-xs">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2 min-w-0">
+              <Headphones className="w-4 h-4 text-slate-600 dark:text-slate-300 shrink-0" strokeWidth={1.8} />
+              <span className="font-semibold text-slate-700 dark:text-slate-200 select-none text-[12.5px] truncate">
                 Audio Monitoring
               </span>
-              <button 
-                type="button"
-                onClick={() => dispatch({ type: 'SET_AUDIO_MONITORING', payload: !state.audioMonitoring })}
-                className={`w-8 h-4 rounded-full relative transition-colors duration-200 focus:outline-none cursor-pointer shrink-0 ${state.audioMonitoring ? 'bg-[#00B4FF]' : 'bg-slate-300'}`}
-              >
-                <span 
-                  className={`absolute top-0.5 left-0.5 w-3 h-3 rounded-full bg-white shadow-sm transition-transform duration-200 ease-in-out ${state.audioMonitoring ? 'translate-x-4' : 'translate-x-0'}`} 
-                />
-              </button>
             </div>
-            <p className="text-[11px] text-slate-500 mt-1 leading-normal">
-              Listen to the sounds from your microphones
-            </p>
+            <button 
+              type="button"
+              onClick={() => dispatch({ type: 'SET_AUDIO_MONITORING', payload: !state.audioMonitoring })}
+              className={`w-9 h-5 rounded-full relative transition-colors duration-200 focus:outline-none cursor-pointer shrink-0 ${
+                state.audioMonitoring ? 'bg-[#0088FF] dark:bg-[#00C4CC]' : 'bg-slate-300 dark:bg-slate-600'
+              }`}
+            >
+              <span 
+                className={`absolute top-0.5 left-0.5 w-4 h-4 rounded-full bg-white shadow-sm transition-transform duration-200 ease-in-out ${state.audioMonitoring ? 'translate-x-4' : 'translate-x-0'}`} 
+              />
+            </button>
           </div>
+          <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1.5 leading-snug">
+            Listen to the sounds from your microphones in real-time.
+          </p>
         </div>
-      </PanelSection>
 
-      {/* 5. Audio Playlist */}
-      <PanelSection 
-        title="Audio Playlist" 
-        headerRight={
-          <div className="flex items-center space-x-1 text-slate-400">
-            <AudioLines className="w-3.5 h-3.5 text-slate-400" />
+        {/* 6. Audio Playlist Card */}
+        <div className="rounded-xl border border-slate-200 dark:border-[#2A2D34] bg-white dark:bg-[#1B1D21] p-3 shadow-xs space-y-2.5">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <ListPlus className="w-4 h-4 text-slate-600 dark:text-slate-300 shrink-0" strokeWidth={1.8} />
+              <h3 className="text-[12.5px] font-semibold text-slate-700 dark:text-slate-200">Audio Playlist</h3>
+            </div>
+            <AudioLines className="w-4 h-4 text-[#4F46E5] dark:text-[#00C4CC]" strokeWidth={2} />
           </div>
-        }
-      >
-        {/* Timing Line / Progress Bar (Slide and Seek) */}
-        <div className="mb-2">
-          <div 
-            ref={timingBarRef}
-            onPointerDown={handlePointerDownTiming}
-            onPointerMove={handlePointerMoveTiming}
-            onPointerUp={handlePointerUpTiming}
-            onPointerCancel={handlePointerUpTiming}
-            className={`w-full py-1.5 touch-none select-none group ${hasTrack ? 'cursor-pointer' : 'cursor-default pointer-events-none'}`}
-            title={hasTrack && trackDuration > 0 ? "Slide or tap to change time" : undefined}
-          >
-            <div className="w-full h-1 bg-[#d8e7f3] rounded-full overflow-hidden relative pointer-events-none">
-              <div 
-                className="h-full bg-[#00B4FF] rounded-full"
-                style={{ width: `${progressPercent}%` }}
+
+          {/* Current Track Pill */}
+          <div className="flex items-center justify-between gap-2 bg-slate-50 dark:bg-[#23262B] border border-slate-100 dark:border-[#2A2D34] rounded-lg px-2 py-1.5">
+            <div className="flex items-center gap-2 flex-1 min-w-0">
+              <div className="w-6 h-6 rounded-md bg-[#0088FF] dark:bg-[#00C4CC] flex items-center justify-center text-white dark:text-[#111315] shrink-0">
+                <Play className="w-3 h-3 fill-current" />
+              </div>
+              <MarqueeText 
+                text={cleanTrackName(currentTrack ? currentTrack.name : 'No audio playing')}
+                className="text-[12px] font-medium text-slate-700 dark:text-slate-200 flex-1 min-w-0"
+                mode="always"
               />
             </div>
-          </div>
-          <div className="flex justify-end -mt-1.5">
-            <span className="text-[11px] font-normal text-slate-600 select-none">
+            <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 tabular-nums shrink-0">
               {displayTime}
             </span>
           </div>
-        </div>
 
-        {/* Compact Volume Slider Box (Image 2 Sizing, No Percentage) */}
-        <div className="border border-slate-200 rounded-md px-2.5 py-1.5 flex items-center space-x-2 bg-white">
-          <Volume2 className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-          <input 
-            type="range" 
-            className="flex-1 h-1 bg-slate-200 rounded-full appearance-none accent-[#00B4FF] cursor-pointer" 
-            min="0"
-            max="100"
-            value={state.playlistVolume} 
-            onChange={(e) => dispatch({ type: 'SET_PLAYLIST_VOLUME', payload: Number(e.target.value) })} 
-          />
-        </div>
+          {/* Timing Line / Progress Bar */}
+          <div>
+            <div 
+              ref={timingBarRef}
+              onPointerDown={handlePointerDownTiming}
+              onPointerMove={handlePointerMoveTiming}
+              onPointerUp={handlePointerUpTiming}
+              onPointerCancel={handlePointerUpTiming}
+              className={`w-full py-1.5 touch-none select-none group ${hasTrack ? 'cursor-pointer' : 'cursor-default pointer-events-none'}`}
+              title={hasTrack && trackDuration > 0 ? "Slide or tap to change time" : undefined}
+            >
+              <div className="w-full h-1.5 bg-slate-200 dark:bg-slate-700 rounded-full relative pointer-events-none">
+                <div 
+                  className="h-full bg-[#0088FF] dark:bg-[#00C4CC] rounded-full relative"
+                  style={{ width: `${progressPercent}%` }}
+                >
+                  <span className="absolute right-0 top-1/2 -translate-y-1/2 w-2.5 h-2.5 rounded-full bg-[#0088FF] dark:bg-[#00C4CC] shadow-xs" />
+                </div>
+              </div>
+            </div>
+            <div className="flex justify-between text-[10.5px] text-slate-500 dark:text-slate-400 tabular-nums">
+              <span>{formatTrackTime(trackCurrentTime)}</span>
+              <span>{displayTime}</span>
+            </div>
+          </div>
 
-        {/* Playback Controls */}
-        <div className="flex items-center justify-between mt-3 space-x-1">
-          <button 
-            onClick={() => dispatch({ type: 'PREV_TRACK' })}
-            disabled={state.playlist.length === 0}
-            className="flex-1 py-1.5 border border-slate-200 rounded flex items-center justify-center text-slate-500 hover:bg-slate-50 disabled:opacity-40 transition-colors"
-            title="Previous Track"
-          >
-            <SkipBack className="w-4 h-4" />
-          </button>
-          
-          <button 
-            onClick={() => {
-              if (state.playlist.length === 0) return;
-              if (state.isPlaying) {
-                dispatch({ type: 'PAUSE_TRACK' });
-              } else {
-                dispatch({ type: 'PLAY_TRACK' });
-              }
-            }}
-            disabled={state.playlist.length === 0}
-            className="flex-1 py-1.5 border border-slate-200 rounded flex items-center justify-center text-slate-600 hover:bg-slate-50 disabled:opacity-40 transition-colors"
-            title={state.isPlaying ? "Pause" : "Play"}
-          >
-            {state.isPlaying ? <Pause className="w-4 h-4 fill-current text-[#00B4FF]" /> : <Play className="w-4 h-4 fill-current" />}
-          </button>
-
-          <button 
-            onClick={() => dispatch({ type: 'NEXT_TRACK' })}
-            disabled={state.playlist.length === 0}
-            className="flex-1 py-1.5 border border-slate-200 rounded flex items-center justify-center text-slate-500 hover:bg-slate-50 disabled:opacity-40 transition-colors"
-            title="Next Track"
-          >
-            <SkipForward className="w-4 h-4" />
-          </button>
-
-          <button 
-            onClick={() => dispatch({ type: 'TOGGLE_REPEAT' })}
-            className={`flex-1 py-1.5 border rounded flex items-center justify-center transition-colors ${state.isRepeat ? 'border-[#00B4FF] text-[#00B4FF] bg-sky-50' : 'border-slate-200 text-slate-500 hover:bg-slate-50'}`}
-            title={state.isRepeat ? "Repeat: On" : "Repeat: Off"}
-          >
-            <Repeat className="w-4 h-4" />
-          </button>
-
-          <button 
-            onClick={() => dispatch({ type: 'TOGGLE_SHUFFLE' })}
-            className={`flex-1 py-1.5 border rounded flex items-center justify-center transition-colors ${state.isShuffle ? 'border-[#00B4FF] text-[#00B4FF] bg-sky-50' : 'border-slate-200 text-slate-500 hover:bg-slate-50'}`}
-            title={state.isShuffle ? "Shuffle: On" : "Shuffle: Off"}
-          >
-            <Shuffle className="w-4 h-4" />
-          </button>
-        </div>
-
-        {/* Track Title / Status Header (Rotating Text) */}
-        <div className="flex items-center justify-between mt-4 mb-2">
-          <div className="flex items-center space-x-1.5 flex-1 min-w-0 mr-2 overflow-hidden">
-            {state.isPlaying && (
-              <span className="w-2 h-2 rounded-full bg-[#00B4FF] animate-pulse shrink-0"></span>
-            )}
-            <MarqueeText 
-              text={cleanTrackName(currentTrack ? currentTrack.name : 'No audio playing')}
-              className="text-[12px] font-semibold text-slate-600 flex-1 min-w-0"
-              mode="always"
+          {/* Playlist Volume Slider */}
+          <div className="flex items-center space-x-2 pt-0.5">
+            <Volume2 className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+            <input 
+              type="range" 
+              className="flex-1 h-1 bg-slate-200 dark:bg-slate-600 rounded-full appearance-none accent-[#0088FF] dark:accent-[#00C4CC] cursor-pointer" 
+              min="0"
+              max="100"
+              value={state.playlistVolume} 
+              onChange={(e) => dispatch({ type: 'SET_PLAYLIST_VOLUME', payload: Number(e.target.value) })} 
             />
           </div>
-          {/* Action Buttons: Add, Save/Load, Delete */}
-          <div className="flex items-center space-x-1.5 text-slate-400">
-            {/* 1. Add Button (File / Folder) */}
-            <div className="relative" ref={addMenuRef}>
-              <button 
-                type="button"
-                onClick={() => {
-                  setShowAddMenu(prev => !prev);
-                  setShowSaveMenu(false);
-                  setShowDeleteMenu(false);
-                }}
-                className={`p-1 rounded transition-colors cursor-pointer select-none ${
-                  showAddMenu ? 'text-[#00B4FF] bg-sky-50' : 'hover:text-slate-600 hover:bg-slate-50'
-                }`}
-                title="Add Audio"
-              >
-                <ListPlus className="w-4 h-4" />
-              </button>
 
-              {/* Add Popover Menu */}
-              {showAddMenu && (
-                <div className="absolute right-0 top-full mt-1 bg-white border border-slate-200/90 rounded-lg shadow-xl p-1 z-50 min-w-[130px] py-1 text-left">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowAddMenu(false);
-                      handleAddAudioFiles();
-                    }}
-                    className="w-full text-left px-3 py-1.5 text-[13px] text-slate-700 hover:bg-slate-50 hover:text-[#00B4FF] rounded-md transition-colors cursor-pointer select-none font-normal"
-                  >
-                    File
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowAddMenu(false);
-                      handleAddAudioFolder();
-                    }}
-                    className="w-full text-left px-3 py-1.5 text-[13px] text-slate-700 hover:bg-slate-50 hover:text-[#00B4FF] rounded-md transition-colors cursor-pointer select-none font-normal"
-                  >
-                    Folder
-                  </button>
-                </div>
-              )}
-            </div>
+          {/* Playback Controls */}
+          <div className="flex items-center justify-between pt-1 gap-1.5">
+            <button 
+              onClick={() => dispatch({ type: 'PREV_TRACK' })}
+              disabled={state.playlist.length === 0}
+              className="w-8 h-8 border border-slate-200 dark:border-[#2F333B] rounded-lg flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-[#252830] disabled:opacity-40 transition-colors cursor-pointer"
+              title="Previous Track"
+            >
+              <SkipBack className="w-3.5 h-3.5" />
+            </button>
+            
+            <button 
+              onClick={() => {
+                if (state.playlist.length === 0) return;
+                if (state.isPlaying) dispatch({ type: 'PAUSE_TRACK' });
+                else dispatch({ type: 'PLAY_TRACK' });
+              }}
+              disabled={state.playlist.length === 0}
+              className="w-9 h-9 rounded-full bg-[#0088FF] hover:bg-[#0077E6] dark:bg-[#00C4CC] dark:hover:bg-[#00AEB5] text-white dark:text-[#111315] flex items-center justify-center shadow-sm disabled:opacity-40 transition-all active:scale-95 cursor-pointer shrink-0"
+              title={state.isPlaying ? "Pause" : "Play"}
+            >
+              {state.isPlaying ? <Pause className="w-4 h-4 fill-current" /> : <Play className="w-4 h-4 fill-current ml-0.5" />}
+            </button>
 
-            {/* 2. Playlist Options: Load & Save (Matching Image 1) */}
-            <div className="relative" ref={saveMenuRef}>
-              <button 
-                type="button"
-                onClick={() => {
-                  setShowSaveMenu(prev => !prev);
-                  setShowAddMenu(false);
-                  setShowDeleteMenu(false);
-                }}
-                className={`p-1 rounded transition-colors cursor-pointer select-none ${
-                  showSaveMenu ? 'text-[#00B4FF] bg-sky-50' : 'hover:text-slate-600 hover:bg-slate-50'
-                }`}
-                title="Playlist Options"
-              >
-                <Save className="w-4 h-4" />
-              </button>
+            <button 
+              onClick={() => dispatch({ type: 'NEXT_TRACK' })}
+              disabled={state.playlist.length === 0}
+              className="w-8 h-8 border border-slate-200 dark:border-[#2F333B] rounded-lg flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-[#252830] disabled:opacity-40 transition-colors cursor-pointer"
+              title="Next Track"
+            >
+              <SkipForward className="w-3.5 h-3.5" />
+            </button>
 
-              {/* Save / Load Popover Menu (Matching Image 1) */}
-              {showSaveMenu && (
-                <div className="absolute right-0 top-full mt-1 bg-white border border-slate-200/90 rounded-lg shadow-xl p-1 z-50 min-w-[155px] py-1 text-left">
-                  <button
-                    type="button"
-                    onClick={handleLoadPlaylist}
-                    className="w-full text-left px-3 py-1.5 text-[13px] text-slate-700 hover:bg-slate-50 hover:text-[#00B4FF] rounded-md transition-colors cursor-pointer select-none font-normal"
-                  >
-                    Load Playlist...
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleSavePlaylist}
-                    disabled={state.playlist.length === 0}
-                    className="w-full text-left px-3 py-1.5 text-[13px] text-slate-700 hover:bg-slate-50 hover:text-[#00B4FF] rounded-md transition-colors cursor-pointer select-none font-normal disabled:opacity-40 disabled:cursor-not-allowed"
-                  >
-                    Save Playlist...
-                  </button>
-                </div>
-              )}
-            </div>
+            <button 
+              onClick={() => dispatch({ type: 'TOGGLE_REPEAT' })}
+              className={`w-8 h-8 border rounded-lg flex items-center justify-center transition-colors cursor-pointer ${
+                state.isRepeat
+                  ? 'border-[#0088FF] text-[#0088FF] bg-sky-50 dark:border-[#00C4CC] dark:text-[#00C4CC] dark:bg-cyan-500/10'
+                  : 'border-slate-200 dark:border-[#2F333B] text-slate-500 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-[#252830]'
+              }`}
+              title={state.isRepeat ? "Repeat: On" : "Repeat: Off"}
+            >
+              <Repeat className="w-3.5 h-3.5" />
+            </button>
 
-            {/* 3. Delete Button (Remove all / Remove selected matching Image 2) */}
-            <div className="relative" ref={deleteMenuRef}>
-              <button 
-                type="button"
-                onClick={() => {
-                  setShowDeleteMenu(prev => !prev);
-                  setShowAddMenu(false);
-                  setShowSaveMenu(false);
-                }}
-                className={`p-1 rounded transition-colors cursor-pointer select-none ${
-                  showDeleteMenu ? 'text-slate-700 bg-slate-100' : 'hover:text-slate-600 hover:bg-slate-50'
-                }`}
-                title="Delete Options"
-              >
-                <Trash2 className="w-4 h-4" />
-              </button>
-
-              {/* Delete Popover Menu (Matching Image 2) */}
-              {showDeleteMenu && (
-                <div className="absolute right-0 top-full mt-1 bg-white border border-slate-200/90 rounded-lg shadow-xl p-1 z-50 min-w-[155px] py-1 text-left">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowDeleteMenu(false);
-                      dispatch({ type: 'CLEAR_PLAYLIST' });
-                    }}
-                    className="w-full text-left px-3 py-1.5 text-[13px] text-slate-700 hover:bg-slate-50 hover:text-[#00B4FF] rounded-md transition-colors cursor-pointer select-none font-normal"
-                  >
-                    Remove all
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowDeleteMenu(false);
-                      if (state.playlist.length > 0) {
-                        const cur = state.playlist[state.currentTrackIndex];
-                        if (cur) {
-                          dispatch({ type: 'REMOVE_PLAYLIST_ITEM', payload: { id: cur.id } });
-                        }
-                      }
-                    }}
-                    disabled={state.playlist.length === 0}
-                    className="w-full text-left px-3 py-1.5 text-[13px] text-slate-700 hover:bg-slate-50 hover:text-[#00B4FF] rounded-md transition-colors cursor-pointer select-none font-normal disabled:opacity-40 disabled:cursor-not-allowed"
-                  >
-                    Remove selected
-                  </button>
-                </div>
-              )}
-            </div>
+            <button 
+              onClick={() => dispatch({ type: 'TOGGLE_SHUFFLE' })}
+              className={`w-8 h-8 border rounded-lg flex items-center justify-center transition-colors cursor-pointer ${
+                state.isShuffle
+                  ? 'border-[#0088FF] text-[#0088FF] bg-sky-50 dark:border-[#00C4CC] dark:text-[#00C4CC] dark:bg-cyan-500/10'
+                  : 'border-slate-200 dark:border-[#2F333B] text-slate-500 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-[#252830]'
+              }`}
+              title={state.isShuffle ? "Shuffle: On" : "Shuffle: Off"}
+            >
+              <Shuffle className="w-3.5 h-3.5" />
+            </button>
           </div>
         </div>
 
-        {/* Playlist Items or Empty State (Matching Image 1: Non-clickable) */}
-        {state.playlist.length === 0 ? (
-          <div className="bg-[#eef7fb] rounded-lg py-7 flex flex-col items-center justify-center select-none">
-            <div className="w-12 h-12 bg-[#dbeef8] rounded-full flex items-center justify-center mb-2">
-              <ListPlus className="w-6 h-6 text-[#7baec7]" />
+        {/* 7. Playlist Files Card */}
+        <div className="rounded-xl border border-slate-200 dark:border-[#2A2D34] bg-white dark:bg-[#1B1D21] p-3 shadow-xs space-y-2.5">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <Layers className="w-4 h-4 text-slate-600 dark:text-slate-300 shrink-0" strokeWidth={1.8} />
+              <h3 className="text-[12.5px] font-semibold text-slate-700 dark:text-slate-200">Playlist Files</h3>
             </div>
-            <p className="text-[13px] font-medium text-slate-600">This playlist is empty.</p>
+
+            <div className="flex items-center space-x-1 text-slate-500 dark:text-slate-400">
+              {/* Add */}
+              <div className="relative" ref={addMenuRef}>
+                <button 
+                  type="button"
+                  onClick={() => {
+                    setShowAddMenu(prev => !prev);
+                    setShowSaveMenu(false);
+                    setShowDeleteMenu(false);
+                  }}
+                  className={`p-1 rounded-md transition-colors cursor-pointer select-none ${
+                    showAddMenu ? 'text-[#0088FF] bg-sky-50 dark:text-[#00C4CC] dark:bg-cyan-500/10' : 'hover:text-slate-700 hover:bg-slate-100 dark:hover:bg-[#252830]'
+                  }`}
+                  title="Add Audio"
+                >
+                  <ListPlus className="w-4 h-4" />
+                </button>
+
+                {showAddMenu && (
+                  <div className="absolute right-0 top-full mt-1 bg-white dark:bg-[#23262B] border border-slate-200/90 dark:border-[#2F333B] rounded-lg shadow-xl p-1 z-50 min-w-[130px] py-1 text-left animate-dropdown-in">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowAddMenu(false);
+                        handleAddAudioFiles();
+                      }}
+                      className="w-full text-left px-3 py-1.5 text-[13px] text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-[#2A2D34] hover:text-[#0088FF] rounded-md transition-colors cursor-pointer select-none"
+                    >
+                      File
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowAddMenu(false);
+                        handleAddAudioFolder();
+                      }}
+                      className="w-full text-left px-3 py-1.5 text-[13px] text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-[#2A2D34] hover:text-[#0088FF] rounded-md transition-colors cursor-pointer select-none"
+                    >
+                      Folder
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {/* Save / Load */}
+              <div className="relative" ref={saveMenuRef}>
+                <button 
+                  type="button"
+                  onClick={() => {
+                    setShowSaveMenu(prev => !prev);
+                    setShowAddMenu(false);
+                    setShowDeleteMenu(false);
+                  }}
+                  className={`p-1 rounded-md transition-colors cursor-pointer select-none ${
+                    showSaveMenu ? 'text-[#0088FF] bg-sky-50 dark:text-[#00C4CC] dark:bg-cyan-500/10' : 'hover:text-slate-700 hover:bg-slate-100 dark:hover:bg-[#252830]'
+                  }`}
+                  title="Playlist Options"
+                >
+                  <Save className="w-4 h-4" />
+                </button>
+
+                {showSaveMenu && (
+                  <div className="absolute right-0 top-full mt-1 bg-white dark:bg-[#23262B] border border-slate-200/90 dark:border-[#2F333B] rounded-lg shadow-xl p-1 z-50 min-w-[155px] py-1 text-left animate-dropdown-in">
+                    <button
+                      type="button"
+                      onClick={handleLoadPlaylist}
+                      className="w-full text-left px-3 py-1.5 text-[13px] text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-[#2A2D34] hover:text-[#0088FF] rounded-md transition-colors cursor-pointer select-none"
+                    >
+                      Load Playlist...
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleSavePlaylist}
+                      disabled={state.playlist.length === 0}
+                      className="w-full text-left px-3 py-1.5 text-[13px] text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-[#2A2D34] hover:text-[#0088FF] rounded-md transition-colors cursor-pointer select-none disabled:opacity-40 disabled:cursor-not-allowed"
+                    >
+                      Save Playlist...
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {/* Delete */}
+              <div className="relative" ref={deleteMenuRef}>
+                <button 
+                  type="button"
+                  onClick={() => {
+                    setShowDeleteMenu(prev => !prev);
+                    setShowAddMenu(false);
+                    setShowSaveMenu(false);
+                  }}
+                  className={`p-1 rounded-md transition-colors cursor-pointer select-none ${
+                    showDeleteMenu ? 'text-slate-700 bg-slate-100 dark:bg-[#252830]' : 'hover:text-slate-700 hover:bg-slate-100 dark:hover:bg-[#252830]'
+                  }`}
+                  title="Delete Options"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+
+                {showDeleteMenu && (
+                  <div className="absolute right-0 top-full mt-1 bg-white dark:bg-[#23262B] border border-slate-200/90 dark:border-[#2F333B] rounded-lg shadow-xl p-1 z-50 min-w-[155px] py-1 text-left animate-dropdown-in">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowDeleteMenu(false);
+                        dispatch({ type: 'CLEAR_PLAYLIST' });
+                      }}
+                      className="w-full text-left px-3 py-1.5 text-[13px] text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-[#2A2D34] hover:text-[#0088FF] rounded-md transition-colors cursor-pointer select-none"
+                    >
+                      Remove all
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowDeleteMenu(false);
+                        if (state.playlist.length > 0) {
+                          const cur = state.playlist[state.currentTrackIndex];
+                          if (cur) dispatch({ type: 'REMOVE_PLAYLIST_ITEM', payload: { id: cur.id } });
+                        }
+                      }}
+                      disabled={state.playlist.length === 0}
+                      className="w-full text-left px-3 py-1.5 text-[13px] text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-[#2A2D34] hover:text-[#0088FF] rounded-md transition-colors cursor-pointer select-none disabled:opacity-40 disabled:cursor-not-allowed"
+                    >
+                      Remove selected
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
           </div>
-        ) : (
-          <div className="max-h-48 overflow-y-auto space-y-1 pr-0.5">
-            {state.playlist.map((track, idx) => (
-              <PlaylistItemRow
-                key={track.id}
-                track={track}
-                index={idx}
-                isSelected={idx === state.currentTrackIndex}
-                onPlay={() => dispatch({ type: 'PLAY_TRACK', payload: { index: idx } })}
-                onRemove={(e) => {
-                  e.stopPropagation();
-                  dispatch({ type: 'REMOVE_PLAYLIST_ITEM', payload: { id: track.id } });
-                }}
-              />
-            ))}
-          </div>
-        )}
-      </PanelSection>
-      
-      <div className="h-8"></div>
+
+          {/* Playlist Items or Empty State */}
+          {state.playlist.length === 0 ? (
+            <div className="bg-[#F0F7FF] dark:bg-[#23262B] rounded-xl py-5 px-3 flex flex-col items-center justify-center text-center select-none">
+              <div className="w-11 h-11 bg-[#DCEEFF] dark:bg-[#00C4CC]/15 rounded-full flex items-center justify-center mb-2">
+                <Music className="w-5 h-5 text-[#0088FF] dark:text-[#00C4CC]" />
+              </div>
+              <p className="text-[12.5px] font-semibold text-slate-700 dark:text-slate-200">This playlist is empty.</p>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 mb-3">Add audio files to get started.</p>
+              <button
+                type="button"
+                onClick={handleAddAudioFiles}
+                className="px-3.5 py-1.5 rounded-lg border border-[#0088FF] dark:border-[#00C4CC] text-[#0088FF] dark:text-[#00C4CC] hover:bg-[#0088FF]/10 text-[12px] font-medium flex items-center gap-1.5 transition-colors cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" strokeWidth={2.5} />
+                <span>Add Audio Files</span>
+              </button>
+            </div>
+          ) : (
+            <div className="max-h-48 overflow-y-auto space-y-1 pr-0.5">
+              {state.playlist.map((track, idx) => (
+                <PlaylistItemRow
+                  key={track.id}
+                  track={track}
+                  index={idx}
+                  isSelected={idx === state.currentTrackIndex}
+                  onPlay={() => dispatch({ type: 'PLAY_TRACK', payload: { index: idx } })}
+                  onRemove={(e) => {
+                    e.stopPropagation();
+                    dispatch({ type: 'REMOVE_PLAYLIST_ITEM', payload: { id: track.id } });
+                  }}
+                />
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div className="h-6"></div>
     </PanelContainer>
   );
 };

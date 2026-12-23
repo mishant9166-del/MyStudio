@@ -192,7 +192,7 @@ export const ScenePanel = () => {
   };
 
   return (
-    <div className="w-full h-[104px] bg-[#eef3f7] flex items-center relative border-t border-slate-200">
+    <div className="w-full h-[104px] bg-[#eef3f7] dark:bg-[#1B1D21] flex items-center relative border-t border-slate-200 dark:border-[#2A2D34] transition-colors">
       
       {/* Left Scroll Arrow */}
       {canScrollLeft && (
