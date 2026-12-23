@@ -26,12 +26,12 @@ export const LOWER_THIRD_THEMES = [
     name: 'Broadcast Orange'
   },
   {
-    id: 'theme-green',
-    name: 'News Green'
+    id: 'theme-pill',
+    name: 'White Pill'
   },
   {
-    id: 'theme-red',
-    name: 'Breaking Red'
+    id: 'theme-green',
+    name: 'Clean Green'
   }
 ];
 
@@ -167,10 +167,10 @@ const ThemeThumbnail: React.FC<{
     <div
       className="
         w-full
-        h-10
+        h-9
         overflow-hidden
-        rounded-sm
-        bg-[#1e293b]
+        rounded-[3px]
+        bg-transparent
         flex
         items-center
         justify-center

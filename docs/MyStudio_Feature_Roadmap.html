@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>My Studio — Product & Feature Expansion Roadmap</title>
+  <style>
+    @page {
+      size: A4;
+      margin: 16mm 15mm 16mm 15mm;
+    }
+    * { box-sizing: border-box; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      color: #0f172a;
+      line-height: 1.5;
+      margin: 0;
+      padding: 28px;
+      background: #f8fafc;
+      font-size: 13px;
+    }
+    .page {
+      max-width: 820px;
+      margin: 0 auto;
+      background: #ffffff;
+      padding: 36px 42px;
+      border-radius: 12px;
+      box-shadow: 0 4px 24px rgba(15, 23, 42, 0.08);
+    }
+    @media print {
+      body { background: #ffffff; padding: 0; font-size: 11.5px; }
+      .page { box-shadow: none; padding: 0; max-width: 100%; border-radius: 0; }
+      .no-print { display: none !important; }
+      section { break-inside: avoid; }
+    }
+    .toolbar {
+      max-width: 820px;
+      margin: 0 auto 14px auto;
+      display: flex;
+      justify-content: flex-end;
+      gap: 10px;
+    }
+    .btn {
+      background: #0284c7;
+      color: #ffffff;
+      border: none;
+      padding: 9px 16px;
+      border-radius: 8px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn:hover { background: #0369a1; }
+    header {
+      border-bottom: 3px solid #0ea5e9;
+      padding-bottom: 14px;
+      margin-bottom: 22px;
+    }
+    .badge {
+      display: inline-block;
+      background: #e0f2fe;
+      color: #0369a1;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      padding: 3px 9px;
+      border-radius: 999px;
+      margin-bottom: 8px;
+    }
+    h1 {
+      margin: 0 0 6px 0;
+      font-size: 24px;
+      color: #0f172a;
+    }
+    .subtitle {
+      margin: 0;
+      color: #475569;
+      font-size: 13.5px;
+    }
+    section {
+      margin-bottom: 18px;
+      padding: 13px 16px;
+      border: 1px solid #e2e8f0;
+      border-left: 4px solid #0ea5e9;
+      border-radius: 8px;
+      background: #fcfdff;
+    }
+    h2 {
+      margin: 0 0 8px 0;
+      font-size: 15px;
+      color: #0369a1;
+    }
+    ul {
+      margin: 0;
+      padding-left: 18px;
+    }
+    li {
+      margin-bottom: 4px;
+    }
+    li:last-child { margin-bottom: 0; }
+    strong { color: #0f172a; }
+    code {
+      background: #f1f5f9;
+      padding: 1px 5px;
+      border-radius: 4px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.92em;
+      color: #0f172a;
+    }
+    footer {
+      margin-top: 20px;
+      padding-top: 10px;
+      border-top: 1px solid #e2e8f0;
+      font-size: 11px;
+      color: #64748b;
+      display: flex;
+      justify-content: space-between;
+    }
+  </style>
+</head>
+<body>
+  <div class="toolbar no-print">
+    <button class="btn" onclick="window.print()">Print / Save as PDF</button>
+  </div>
+  <div class="page">
+    <header>
+      <div class="badge">Product &amp; Engineering Blueprint</div>
+      <h1>My Studio — Feature Expansion Roadmap</h1>
+      <p class="subtitle">Cross-platform (Windows &amp; macOS) roadmap for Capture, Live Streaming, Video/Image Editing, AI Chatbot Asset Generation, and SaaS Distribution.</p>
+    </header>
+
+    <section>
+      <h2>1. Built-in Video Editor (Post-Production)</h2>
+      <ul>
+        <li><strong>Multi-Track Timeline:</strong> Trim, split/cut dead air, reorder clips, merge recordings, and layer background music, voiceovers, text, and lower thirds.</li>
+        <li><strong>Offline AI Auto-Captions &amp; Silence Removal:</strong> Speech-to-text (<code>whisper.cpp</code>) generating animated word-by-word captions and one-click removal of silent pauses.</li>
+        <li><strong>ScreenStudio-Style Auto-Zoom &amp; Cursor Effects:</strong> Smooth pan-and-zoom keyframes on mouse clicks during screen recordings, plus cursor spotlight and click ripples.</li>
+        <li><strong>Speed Ramping &amp; Transitions:</strong> 0.5x–4x speed control with Fade, Slide, and Zoom transitions.</li>
+        <li><strong>Multi-Aspect Export Presets:</strong> One-click FFmpeg export for <code>16:9</code> (YouTube), <code>9:16</code> (Shorts/Reels/TikTok), <code>1:1</code>, and <code>GIF</code>.</li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>2. Built-in Image &amp; Thumbnail Editor</h2>
+      <ul>
+        <li><strong>Crop, Rotate, Flip &amp; Resize:</strong> Social and YouTube thumbnail aspect presets (<code>1280x720</code>, <code>1080x1080</code>, <code>1080x1920</code>, freeform).</li>
+        <li><strong>Screenshot Annotation Tools:</strong> Arrows, numbered step badges (<code>1, 2, 3</code>), callout boxes, highlighter, and freehand pen.</li>
+        <li><strong>Privacy Blur / Pixelate Brush:</strong> Hide sensitive emails, passwords, or API keys directly on snapshots.</li>
+        <li><strong>Beautify / Backdrop Mode (CleanShot-Style):</strong> Rounded corners, drop shadow, padding, and gradient/custom backgrounds.</li>
+        <li><strong>Color Adjustments &amp; AI Thumbnail Cutout:</strong> Brightness, contrast, saturation, vignette, and one-click person cutout with stylized text and outline/shadow.</li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>3. Completing Existing Studio Panels &amp; macOS Parity</h2>
+      <ul>
+        <li><strong>AI Virtual Background &amp; Live Chroma Key:</strong> Connect <code>BackgroundPanel.tsx</code> to real-time person segmentation (blur/replace without green screen) and wire <code>ChromaKeyFilter.cpp</code> to live preview and output.</li>
+        <li><strong>Per-Source Color Grading UI:</strong> Expose <code>ColorFilter.cpp</code> and <code>BlurFilter.cpp</code> sliders (brightness, contrast, saturation, temperature, sharpness, LUT presets).</li>
+        <li><strong>Working Magic Effects &amp; AR Stickers:</strong> Turn <code>MagicEffectsPanel.tsx</code> folders into draggable animated overlays, borders, and face-tracked stickers/masks.</li>
+        <li><strong>Full macOS Hardware Parity:</strong> CoreMediaIO Camera Extension for Virtual Camera on macOS plus ScreenCaptureKit system/per-app audio loopback.</li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>4. Pro Live Streaming, Audio &amp; Control</h2>
+      <ul>
+        <li><strong>Studio Mode (Preview vs. Program) &amp; Transitions:</strong> Stage the next scene privately before pushing it live with Fade, Slide, or Stinger video transitions.</li>
+        <li><strong>Multi-Stream (Simulcast) &amp; Unified Chat Overlay:</strong> Stream simultaneously to YouTube, Twitch, Facebook, and custom RTMP with combined chat and alerts.</li>
+        <li><strong>Instant Replay Buffer:</strong> Rolling 30–60s buffer to save highlights with one hotkey.</li>
+        <li><strong>Browser Source &amp; Global Hotkeys:</strong> Live WebView/URL widget sources plus system-wide shortcuts for scene switching, muting, snapshots, and recording.</li>
+        <li><strong>AI Noise Suppression &amp; Soundboard with Auto-Ducking:</strong> Real-time noise removal (<code>RNNoise</code>) and SFX/music pads that auto-lower volume while speaking.</li>
+        <li><strong>Pro Audio Rack &amp; Per-App Capture:</strong> Capture specific app audio without OS notifications; 10-band EQ, De-esser, Limiter, Voice Presets (<em>Podcast Warm</em>, <em>Broadcast Radio</em>, <em>Crisp Tutorial</em>), and royalty-free music/SFX pack.</li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>5. AI &amp; Smart Creator Tools</h2>
+      <ul>
+        <li><strong>Voice-Synced Teleprompter:</strong> Floating transparent script near the webcam that auto-scrolls at speaking pace (with mirror mode).</li>
+        <li><strong>AI Auto-Framing (Center Stage):</strong> Smooth digital pan/zoom to keep the speaker centered automatically.</li>
+        <li><strong>AI Eye-Contact &amp; Virtual Relighting:</strong> Subtle gaze correction and virtual key-light enhancement for low-light rooms.</li>
+        <li><strong>AI Highlight / Shorts Extractor:</strong> Detect high-energy moments in long recordings and auto-crop to <code>9:16</code> clips.</li>
+        <li><strong>Auto Chapters &amp; Summary Notes:</strong> Generate YouTube timestamp chapters and Markdown/PDF lecture or meeting notes.</li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>6. Presentations, Teaching &amp; Developer Mode</h2>
+      <ul>
+        <li><strong>Presenter View (Private Notes):</strong> Speaker-only window with slide notes, next-slide preview, and elapsed timer while viewers see clean slides.</li>
+        <li><strong>Laser Pointer &amp; Ephemeral Ink:</strong> Annotation strokes that fade out after 2–3 seconds during live demos.</li>
+        <li><strong>One-Click Smart Layouts:</strong> Instant animated switcher (<em>Full Cam</em>, <em>Speaker + Slides</em>, <em>Circle Cam PiP</em>, <em>Side-by-Side</em>, <em>3-Up Grid</em>).</li>
+        <li><strong>Live QR Code &amp; Countdown Generator:</strong> Drop scannable QR codes (links, forms, payments) onto the live canvas.</li>
+        <li><strong>Code &amp; Markdown Overlay Block:</strong> Syntax-highlighted code snippets and callout cards for developer tutorials.</li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>7. Multi-Cam, Mobile &amp; Remote Guests</h2>
+      <ul>
+        <li><strong>Phone as Wireless 4K Webcam &amp; Mic:</strong> Scan a QR code over local Wi-Fi (WebRTC) to use an iOS/Android phone as a secondary camera angle.</li>
+        <li><strong>Mobile Remote Control Deck:</strong> Switch scenes, mute mics, trigger lower thirds, and control recording from a phone or tablet.</li>
+        <li><strong>Remote Guest Co-Host Rooms (StreamYard-Style):</strong> Invite 1–6 guests via browser link as movable scene sources with independent audio tracks.</li>
+        <li><strong>ISO (Isolated) Multi-Track Recording:</strong> Record raw camera, raw screen, and separate mic/guest audio files in parallel alongside the main mix.</li>
+        <li><strong>NDI / SRT / RTSP Network Sources:</strong> Pull feeds from IP cameras, drones, or another PC over LAN.</li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>8. Built-in AI Studio Chatbot &amp; Asset Generator</h2>
+      <ul>
+        <li><strong>Conversational Studio Copilot (Text &amp; Voice):</strong> Execute studio commands via tool-calling (switch scenes, start timers, add lower thirds, toggle blur, mute audio).</li>
+        <li><strong>Image &amp; Thumbnail Generator:</strong> Generate backgrounds, stickers, overlays, and YouTube thumbnails directly into Albums and the active scene.</li>
+        <li><strong>Short Video / B-Roll / Intro Generator:</strong> Create motion intros and B-roll clips straight into the media library.</li>
+        <li><strong>PowerPoint (<code>.pptx</code>) &amp; PDF Deck Generator:</strong> Generate structured slides and notes from a prompt, compile <code>.pptx</code> (<code>pptxgenjs</code>) or <code>.pdf</code> (<code>jspdf</code>/<code>pdfkit</code>), and insert directly as a live source.</li>
+        <li><strong>Script &amp; Metadata Generator:</strong> Draft teleprompter scripts, YouTube titles, descriptions, and tags.</li>
+        <li><strong>Secure Backend Proxy &amp; Plan Gating:</strong> Route AI requests through <code>backend/</code> (<code>/v1/ai/*</code>) or encrypted BYOK (<code>safeStorage</code>), tied to <code>admin/</code> plans and licenses.</li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>9. Cloud, Sharing &amp; Team SaaS (<code>backend/</code>, <code>admin/</code>, <code>website/</code>)</h2>
+      <ul>
+        <li><strong>Loom-Style Instant Share Links:</strong> Upload recordings/snapshots for shareable links with viewer analytics, timestamped comments, and reactions.</li>
+        <li><strong>Cloud Brand Kits &amp; Preset Sync:</strong> Sync logos, colors, fonts, lower thirds, and presets across Windows and Mac laptops.</li>
+        <li><strong>Team Workspaces (<code>BusinessClient</code>):</strong> Shared approved brand templates, overlays, and device seats managed from <code>admin/</code>.</li>
+        <li><strong>Crash-Safe Fragmented Recording:</strong> Record in resilient <code>fMP4</code> / <code>TS</code> segments so crashes or power loss never corrupt footage.</li>
+        <li><strong>Real-Time Performance HUD &amp; Auto-Setup Wizard:</strong> Monitor CPU/GPU load, dropped frames, upload kbps, and remaining disk space.</li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>10. Distribution, Polish &amp; Reliability</h2>
+      <ul>
+        <li><strong>Auto-Updater &amp; Signed Installers:</strong> <code>electron-updater</code> plus Apple Developer ID notarized <code>.dmg</code> and Windows Authenticode <code>.exe</code> installers.</li>
+        <li><strong>First-Run Onboarding &amp; Starter Templates:</strong> Guided permissions setup plus starter packs (<em>Podcast</em>, <em>Coding Tutorial</em>, <em>Online Class</em>, <em>Webinar</em>, <em>Gaming</em>).</li>
+        <li><strong>Portable <code>.mystudio</code> Backup Export/Import:</strong> Package scenes, presets, fonts, and media into one portable archive.</li>
+        <li><strong>Pro Dark Studio Theme, Light Theme &amp; i18n:</strong> Workspace themes and multi-language UI support.</li>
+        <li><strong>Local Control API &amp; Webhooks:</strong> WebSocket/REST endpoints for Stream Deck and external automation.</li>
+        <li><strong>Automated E2E / Engine Tests &amp; Diagnostics:</strong> Playwright Electron E2E tests, expanded C++ <code>engine/tests/</code>, and one-click diagnostic log export.</li>
+      </ul>
+    </section>
+
+    <footer>
+      <span>My Studio — Cross-Platform Feature Roadmap</span>
+      <span>Generated 2026-12-06</span>
+    </footer>
+  </div>
+</body>
+</html>

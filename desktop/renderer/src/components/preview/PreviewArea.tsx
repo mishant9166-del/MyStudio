@@ -24,6 +24,7 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
   const [draggingTimeOverlay, setDraggingTimeOverlay] = useState<'clock' | 'stopwatch' | 'timer' | null>(null);
   const dragStartTimeOverlay = useRef({ x: 0, y: 0, sourceX: 0, sourceY: 0 });
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const lowerThirdAnimRef = useRef<Record<string, { progress: number; displayTheme: string; targetTheme: string }>>({});
   const lastTimeRef = useRef<number>(performance.now());
   const scrollOffsetsRef = useRef<Record<string, number>>({});
   
@@ -488,9 +489,47 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
       ctx.clip();
 
       const sortedSources = [...activeScene.sources].sort((a, b) => a.type === 'lower-third' && b.type !== 'lower-third' ? 1 : (a.type !== 'lower-third' && b.type === 'lower-third' ? -1 : a.zIndex - b.zIndex));
+      const clampedDt = Math.min(Math.max(dt, 0.001), 0.05);
+      const LT_ANIM_DURATION = 0.9; // seconds for smooth ON/OFF animation
 
       sortedSources.forEach(source => {
-        if (!source.visible) return;
+        let ltAnimProgress = 1;
+        let ltRenderTheme: string | undefined;
+        if (source.type === 'lower-third') {
+          let animState = lowerThirdAnimRef.current[source.id];
+          if (!animState) {
+            animState = {
+              progress: 0,
+              displayTheme: source.theme,
+              targetTheme: source.theme
+            };
+            lowerThirdAnimRef.current[source.id] = animState;
+          }
+
+          if (source.theme !== animState.targetTheme) {
+            animState.targetTheme = source.theme;
+          }
+
+          const isSwitchingTheme = animState.displayTheme !== animState.targetTheme;
+          const target = isSwitchingTheme ? 0 : (source.visible ? 1 : 0);
+
+          if (animState.progress < target) {
+            animState.progress = Math.min(1, animState.progress + clampedDt / LT_ANIM_DURATION);
+          } else if (animState.progress > target) {
+            animState.progress = Math.max(0, animState.progress - clampedDt / LT_ANIM_DURATION);
+          }
+
+          if (isSwitchingTheme && animState.progress <= 0.001) {
+            animState.displayTheme = animState.targetTheme;
+            animState.progress = 0;
+          }
+
+          if (animState.progress <= 0.001) return;
+          ltAnimProgress = animState.progress;
+          ltRenderTheme = animState.displayTheme;
+        } else if (!source.visible) {
+          return;
+        }
 
         ctx.save();
         
@@ -922,7 +961,8 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
           ctx.restore();
         }
         else if (source.type === 'lower-third') {
-          drawLowerThird(ctx, source as any, x, y, w, h);
+          const ltSource = ltRenderTheme ? { ...source, theme: ltRenderTheme } : source;
+          drawLowerThird(ctx, ltSource as any, x, y, w, h, false, ltAnimProgress);
         }
         else if (source.type === 'time') {
           const timeSrc = source as any;
