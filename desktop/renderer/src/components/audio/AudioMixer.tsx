@@ -628,9 +628,9 @@ export const AudioMixer = () => {
         <div className="px-1 pt-0.5 pb-1">
           <div className="flex items-center gap-2">
             <AudioLines className="w-5 h-5 text-[#4F46E5] dark:text-[#00C4CC] shrink-0" strokeWidth={2} />
-            <h2 className="text-[15px] font-bold text-slate-800 dark:text-slate-100">Audio</h2>
+            <h2 className="text-[15.5px] font-bold text-slate-900 dark:text-white">Audio</h2>
           </div>
-          <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 leading-snug">
+          <p className="text-[11.5px] text-slate-600 dark:text-slate-400 mt-0.5 leading-snug">
             Manage audio devices, monitoring and playlists.
           </p>
         </div>
@@ -675,9 +675,9 @@ export const AudioMixer = () => {
           <div>
             <div className="flex items-center gap-2">
               <Mic className="w-4 h-4 text-slate-600 dark:text-slate-300 shrink-0" strokeWidth={1.8} />
-              <h3 className="text-[12.5px] font-semibold text-slate-700 dark:text-slate-200">Audio Inputs</h3>
+              <h3 className="text-[13px] font-semibold text-slate-800 dark:text-slate-100">Audio Inputs</h3>
             </div>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 leading-snug">
+            <p className="text-[11.5px] text-slate-600 dark:text-slate-400 mt-0.5 leading-snug">
               Add and manage your microphone devices.
             </p>
           </div>
@@ -807,7 +807,7 @@ export const AudioMixer = () => {
             </button>
 
             {showAddMicMenu && (
-              <div className="absolute left-0 right-0 top-full mt-1.5 w-full bg-[#363638] border border-[#4a4a4c] rounded-xl shadow-2xl p-1 z-50 max-h-[260px] overflow-y-auto scrollbar-thin">
+              <div className="absolute left-0 right-0 top-full mt-1.5 w-full bg-[#363638] border border-[#4a4a4c] rounded-xl shadow-2xl p-1 z-50 max-h-[260px] overflow-y-auto scrollbar-thin animate-dropdown-in">
                 {allInputDevices.length === 0 ? (
                   <div className="px-3 py-2 text-[12px] text-zinc-400 text-center whitespace-nowrap select-none">
                     No microphones found
@@ -874,7 +874,7 @@ export const AudioMixer = () => {
             </button>
 
             {showPlaybackMenu && (
-              <div className="absolute left-0 right-0 top-full mt-1.5 w-full bg-[#363638] border border-[#4a4a4c] rounded-xl shadow-2xl p-1 z-50 max-h-[220px] overflow-y-auto scrollbar-thin">
+              <div className="absolute left-0 right-0 top-full mt-1.5 w-full bg-[#363638] border border-[#4a4a4c] rounded-xl shadow-2xl p-1 z-50 max-h-[220px] overflow-y-auto scrollbar-thin animate-dropdown-in">
                 {allPlaybackOptions.map(d => {
                   const cleanName = d.id === 'default' ? 'Default playback device' : formatAudioDeviceName(d.name);
                   const isSelected = activeOutputDevice.id === d.id;
@@ -1010,7 +1010,7 @@ export const AudioMixer = () => {
                 else dispatch({ type: 'PLAY_TRACK' });
               }}
               disabled={state.playlist.length === 0}
-              className="w-9 h-9 rounded-full bg-[#0088FF] hover:bg-[#0077E6] dark:bg-[#00C4CC] dark:hover:bg-[#00AEB5] text-white dark:text-[#111315] flex items-center justify-center shadow-sm disabled:opacity-40 transition-colors cursor-pointer shrink-0"
+              className="w-9 h-9 rounded-full bg-[#0088FF] hover:bg-[#0077E6] dark:bg-[#00C4CC] dark:hover:bg-[#00AEB5] text-white dark:text-[#111315] flex items-center justify-center shadow-sm disabled:opacity-40 transition-all active:scale-95 cursor-pointer shrink-0"
               title={state.isPlaying ? "Pause" : "Play"}
             >
               {state.isPlaying ? <Pause className="w-4 h-4 fill-current" /> : <Play className="w-4 h-4 fill-current ml-0.5" />}
@@ -1078,7 +1078,7 @@ export const AudioMixer = () => {
                 </button>
 
                 {showAddMenu && (
-                  <div className="absolute right-0 top-full mt-1 bg-white dark:bg-[#23262B] border border-slate-200/90 dark:border-[#2F333B] rounded-lg shadow-xl p-1 z-50 min-w-[130px] py-1 text-left">
+                  <div className="absolute right-0 top-full mt-1 bg-white dark:bg-[#23262B] border border-slate-200/90 dark:border-[#2F333B] rounded-lg shadow-xl p-1 z-50 min-w-[130px] py-1 text-left animate-dropdown-in">
                     <button
                       type="button"
                       onClick={() => {
@@ -1121,7 +1121,7 @@ export const AudioMixer = () => {
                 </button>
 
                 {showSaveMenu && (
-                  <div className="absolute right-0 top-full mt-1 bg-white dark:bg-[#23262B] border border-slate-200/90 dark:border-[#2F333B] rounded-lg shadow-xl p-1 z-50 min-w-[155px] py-1 text-left">
+                  <div className="absolute right-0 top-full mt-1 bg-white dark:bg-[#23262B] border border-slate-200/90 dark:border-[#2F333B] rounded-lg shadow-xl p-1 z-50 min-w-[155px] py-1 text-left animate-dropdown-in">
                     <button
                       type="button"
                       onClick={handleLoadPlaylist}
@@ -1159,7 +1159,7 @@ export const AudioMixer = () => {
                 </button>
 
                 {showDeleteMenu && (
-                  <div className="absolute right-0 top-full mt-1 bg-white dark:bg-[#23262B] border border-slate-200/90 dark:border-[#2F333B] rounded-lg shadow-xl p-1 z-50 min-w-[155px] py-1 text-left">
+                  <div className="absolute right-0 top-full mt-1 bg-white dark:bg-[#23262B] border border-slate-200/90 dark:border-[#2F333B] rounded-lg shadow-xl p-1 z-50 min-w-[155px] py-1 text-left animate-dropdown-in">
                     <button
                       type="button"
                       onClick={() => {

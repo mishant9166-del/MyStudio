@@ -6,6 +6,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { ContextMenu } from '../ui/ContextMenu';
 import type { ContextMenuItem } from '../ui/ContextMenu';
 import { 
+  ArrowLeft,
   Image as ImageIcon, 
   Presentation, 
   FileText, 
@@ -27,9 +28,10 @@ import {
 interface Props {
   selectedSourceId: string | null;
   onSelectSource: (id: string | null) => void;
+  onBack?: () => void;
 }
 
-export const SourcePanel = ({ selectedSourceId, onSelectSource }: Props) => {
+export const SourcePanel = ({ selectedSourceId, onSelectSource, onBack }: Props) => {
   const { dispatch, activeScene } = useScenes();
   const [menuPos, setMenuPos] = useState<{ x: number; y: number } | null>(null);
   const [cameras, setCameras] = useState<CameraDevice[]>([]);
@@ -175,49 +177,59 @@ export const SourcePanel = ({ selectedSourceId, onSelectSource }: Props) => {
 
   const menuItems: ContextMenuItem[] = [
     {
-      id: 'header',
-      label: activeScene.name,
-      type: 'header'
+      id: 'cat-media',
+      label: 'MEDIA',
+      type: 'category'
     },
     {
       id: 'images',
       label: 'Images & Videos',
-      icon: <ImageIcon className="text-green-500" />,
+      icon: <ImageIcon className="text-emerald-500" />,
+      showChevron: true,
       onClick: handleAddImage
     },
     {
       id: 'powerpoint',
       label: 'PowerPoint',
       icon: <Presentation className="text-orange-500" />,
+      showChevron: true,
       onClick: handleAddPowerPoint
     },
     {
       id: 'pdf',
       label: 'PDF',
       icon: <FileText className="text-red-500" />,
+      showChevron: true,
       onClick: handleAddPdf
+    },
+    { id: 'sep-media', label: '-', type: 'separator' },
+    {
+      id: 'cat-live',
+      label: 'LIVE INPUTS',
+      type: 'category'
     },
     {
       id: 'ndi',
       label: 'NDI® Input',
-      icon: <Network className="text-slate-800" />,
+      icon: <Network className="text-slate-700 dark:text-slate-300" />,
       items: [{ id: 'ndi-empty', label: 'No NDI Sources Found' }]
     },
     {
       id: 'mobile',
       label: 'Mobile Device',
-      icon: <Smartphone className="text-blue-500" />
+      icon: <Smartphone className="text-[#0066FF]" />,
+      showChevron: true
     },
     {
       id: 'ip-cameras',
       label: 'IP Cameras',
-      icon: <Video className="text-blue-500" />,
+      icon: <Video className="text-[#0066FF]" />,
       items: [{ id: 'ip-empty', label: 'No IP Cameras' }]
     },
     {
       id: 'cameras',
       label: 'Cameras',
-      icon: <Video className="text-blue-400" />,
+      icon: <Video className="text-[#0088FF]" />,
       items: cameras.length ? cameras.map(c => ({
         id: c.id,
         label: c.name,
@@ -227,58 +239,67 @@ export const SourcePanel = ({ selectedSourceId, onSelectSource }: Props) => {
     {
       id: 'desktop',
       label: 'Desktop',
-      icon: <Monitor className="text-blue-400" />,
+      icon: <Monitor className="text-[#0088FF]" />,
       items: displays.length ? displays.map(d => ({
         id: d.id,
         label: d.name,
         onClick: () => handleAddDisplay(d)
       })) : [{ id: 'no-disp', label: 'No displays found' }]
     },
+    { id: 'sep-live', label: '-', type: 'separator' },
+    {
+      id: 'cat-streaming',
+      label: 'STREAMING',
+      type: 'category'
+    },
     {
       id: 'youtube',
       label: 'YouTube URL',
-      icon: <PlaySquare className="text-red-600" />
-    },
-    {
-      id: 'color',
-      label: 'Color Source',
-      icon: <Palette className="text-purple-400" />,
-      items: [{ id: 'solid-color', label: 'Solid Color' }]
+      icon: <PlaySquare className="text-red-600" />,
+      showChevron: true
     },
     {
       id: 'web',
-      label: 'Web source URL',
-      icon: <Link2 className="text-blue-500" />
+      label: 'Web Source URL',
+      icon: <Link2 className="text-[#0066FF]" />,
+      showChevron: true
     },
     {
       id: 'rtmp',
-      label: 'RTMP servers',
+      label: 'RTMP Servers',
       icon: <Radio className="text-orange-500" />,
       items: [{ id: 'rtmp-start', label: 'Start RTMP Server' }]
     },
     {
       id: 'game',
       label: 'Game',
-      icon: <Gamepad2 className="text-yellow-500" />,
+      icon: <Gamepad2 className="text-amber-500" />,
       items: [{ id: 'game-empty', label: 'No games running' }]
     },
-    { id: 'sep1', label: '-', type: 'separator' },
+    { id: 'sep-streaming', label: '-', type: 'separator' },
     {
-      id: 'add-layer',
-      label: 'Add new layer',
-      icon: <PlusSquare className="text-slate-400" />,
-      shortcut: 'Ctrl+N'
+      id: 'cat-other',
+      label: 'OTHER',
+      type: 'category'
     },
     {
+      id: 'color',
+      label: 'Color Source',
+      icon: <Palette className="text-indigo-500" />,
+      items: [{ id: 'solid-color', label: 'Solid Color' }]
+    },
+    { id: 'sep-other', label: '-', type: 'separator' },
+    {
       id: 'manage',
-      label: 'Manage layers',
-      icon: <Layers className="text-slate-400" />,
+      label: 'Manage Layers',
+      icon: <Layers className="text-slate-600 dark:text-slate-300" />,
       items: [{ id: 'clear', label: 'Clear all layers' }]
     },
     {
       id: 'props',
       label: 'Properties',
-      icon: <Settings className="text-slate-400" />
+      icon: <Settings className="text-slate-600 dark:text-slate-300" />,
+      showChevron: true
     }
   ];
 
@@ -288,7 +309,19 @@ export const SourcePanel = ({ selectedSourceId, onSelectSource }: Props) => {
       onContextMenu={handleContextMenu}
     >
       <div className="flex justify-between items-center mb-4">
-        <h2 className="text-slate-700 font-bold tracking-wide text-sm">SOURCES & LAYERS</h2>
+        <div className="flex items-center gap-1.5">
+          {onBack && (
+            <button
+              type="button"
+              onClick={onBack}
+              className="p-1 -ml-1 rounded-md text-slate-500 hover:text-slate-800 hover:bg-slate-100 dark:text-slate-400 dark:hover:text-slate-100 dark:hover:bg-[#252830] transition-colors cursor-pointer"
+              title="Back to Presets"
+            >
+              <ArrowLeft className="w-4 h-4" />
+            </button>
+          )}
+          <h2 className="text-slate-700 dark:text-slate-200 font-bold tracking-wide text-sm">SOURCES &amp; LAYERS</h2>
+        </div>
         <button 
           onClick={(e) => {
             const rect = e.currentTarget.getBoundingClientRect();

@@ -110,14 +110,14 @@ export const PresetsPanel = ({ selectedSourceId, onSelectSource }: Props) => {
   return (
     <PanelContainer>
       {/* PRESETS SECTION HEADER */}
-      <div className="flex items-center justify-between px-4 py-3 border-b border-slate-100">
-        <h2 className="text-[11px] font-bold text-slate-800 uppercase tracking-[0.08em]">PRESETS</h2>
-        <button onClick={handleAddPreset} className="text-slate-600 hover:text-slate-900 transition-colors p-0.5 rounded-md hover:bg-slate-100" title="Add Preset">
+      <div className="flex items-center justify-between px-4 py-3 border-b border-slate-100 dark:border-[#2A2D34]">
+        <h2 className="text-[12px] font-bold text-slate-800 dark:text-slate-100 uppercase tracking-[0.08em]">PRESETS</h2>
+        <button onClick={handleAddPreset} className="text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white transition-colors p-0.5 rounded-md hover:bg-slate-100 dark:hover:bg-[#252830] cursor-pointer" title="Add Preset">
           <Plus className="w-4 h-4" strokeWidth={2} />
         </button>
       </div>
       
-      <div className="flex flex-col text-[13px] text-slate-700 py-1">
+      <div className="flex flex-col text-[13px] text-slate-700 dark:text-slate-200 py-1">
         {state.scenes.map(scene => {
           const isActive = activeScene?.id === scene.id;
           const isEditing = editingSceneId === scene.id;
@@ -147,7 +147,7 @@ export const PresetsPanel = ({ selectedSourceId, onSelectSource }: Props) => {
                     onClick={e => e.stopPropagation()}
                   />
                 ) : (
-                  <span className={`flex-1 truncate ${isActive ? 'text-slate-800 font-medium' : 'text-slate-700'}`}>
+                  <span className={`flex-1 truncate text-[13px] ${isActive ? 'text-slate-900 dark:text-white font-semibold' : 'text-slate-700 dark:text-slate-200 font-medium'}`}>
                     {scene.name}
                   </span>
                 )}
@@ -186,7 +186,7 @@ export const PresetsPanel = ({ selectedSourceId, onSelectSource }: Props) => {
                             setMenuSceneId(null);
                             startEditing(e, scene.id, scene.name);
                           }}
-                          className="w-full text-left px-3 py-1.5 hover:bg-slate-50 text-slate-700"
+                          className="w-full text-left px-3 py-1.5 hover:bg-slate-50 dark:hover:bg-[#2A2D34] text-slate-700 dark:text-slate-200 cursor-pointer"
                         >
                           Rename
                         </button>
@@ -195,7 +195,7 @@ export const PresetsPanel = ({ selectedSourceId, onSelectSource }: Props) => {
                             setMenuSceneId(null);
                             deletePreset(e, scene.id);
                           }}
-                          className="w-full text-left px-3 py-1.5 hover:bg-red-50 text-red-600"
+                          className="w-full text-left px-3 py-1.5 hover:bg-red-50 dark:hover:bg-red-950/40 text-red-600 cursor-pointer"
                         >
                           Delete
                         </button>

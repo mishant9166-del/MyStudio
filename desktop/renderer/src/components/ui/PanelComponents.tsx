@@ -2,10 +2,10 @@ import React, { useState, useRef, useEffect, type ReactNode } from 'react';
 import { ChevronDown, Plus, Check } from 'lucide-react';
 
 export const PanelContainer = ({ children, title, onAdd }: { children: ReactNode, title?: string, onAdd?: () => void }) => (
-  <div className="flex flex-col h-full bg-white font-sans text-[13px] text-slate-600">
+  <div className="flex flex-col h-full bg-white dark:bg-[#1B1D21] font-sans text-[13px] text-slate-700 dark:text-slate-200">
     {title && (
-      <div className="flex items-center justify-between px-4 py-3 border-b border-slate-100 bg-[#f8fafc]">
-        <h2 className="text-xs font-semibold text-slate-500 uppercase tracking-wider">{title}</h2>
+      <div className="flex items-center justify-between px-4 py-3 border-b border-slate-100 dark:border-[#2A2D34] bg-[#f8fafc] dark:bg-[#181A1E]">
+        <h2 className="text-[12px] font-bold text-slate-700 dark:text-slate-200 uppercase tracking-wider">{title}</h2>
         {onAdd && (
           <button onClick={onAdd} className="text-slate-400 hover:text-slate-600 transition-colors">
             <Plus className="w-4 h-4" />
@@ -13,7 +13,7 @@ export const PanelContainer = ({ children, title, onAdd }: { children: ReactNode
         )}
       </div>
     )}
-    <div className="flex-1 overflow-y-auto scrollbar-thin">
+    <div className="flex-1 overflow-y-auto scrollbar-thin animate-panel-in">
       {children}
     </div>
   </div>
@@ -24,7 +24,7 @@ export const PanelSection = ({ children, title, toggle, onToggle, headerRight }:
     <div className="flex items-center justify-between px-4 py-3">
       <h3 
         onClick={() => onToggle && onToggle(!toggle)}
-        className={`font-semibold text-slate-700 select-none ${onToggle ? 'cursor-pointer hover:text-slate-900' : ''}`}
+        className={`font-semibold text-[13px] text-slate-800 dark:text-slate-100 select-none ${onToggle ? 'cursor-pointer hover:text-slate-950 dark:hover:text-white' : ''}`}
       >
         {title}
       </h3>

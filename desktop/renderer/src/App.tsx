@@ -32,7 +32,6 @@ type SidebarTab = 'presets' | 'audio' | 'effects' | 'time' | 'background' | 'low
 function App() {
   const [selectedSourceId, setSelectedSourceId] = useState<string | null>(null);
   const [leftSidebarTab, setLeftSidebarTab] = useState<SidebarTab>('presets');
-  const [rightSidebarTab, setRightSidebarTab] = useState<SidebarTab>('presets');
   const [isDarkMode, setIsDarkMode] = useState<boolean>(() => {
     return localStorage.getItem('mystudio_theme') === 'dark';
   });
@@ -65,8 +64,14 @@ function App() {
   };
 
   useEffect(() => {
+    if (leftSidebarTab === 'sources') {
+      setLeftSidebarTab('presets');
+    }
+  }, [leftSidebarTab]);
+
+  useEffect(() => {
     const handleOpenMenu = () => {
-      setRightSidebarTab('sources');
+      setLeftSidebarTab(prev => (prev === null || prev === 'sources') ? 'presets' : prev);
     };
     const handleSelectSource = (e: Event) => {
       const customEvent = e as CustomEvent;
@@ -82,13 +87,9 @@ function App() {
 
   const renderSidebarPanel = (tab: SidebarTab, onClose: () => void) => (
     <>
-      <div className={`flex-col h-full bg-white ${tab === 'sources' ? 'flex' : 'hidden'}`}>
-        <div className="flex-1 overflow-hidden flex flex-col border-b border-slate-100">
-          <SourcePanel selectedSourceId={selectedSourceId} onSelectSource={setSelectedSourceId} />
-        </div>
-        <div className="flex-1 overflow-hidden flex flex-col bg-slate-50">
-          <PropertiesPanel selectedSourceId={selectedSourceId} />
-        </div>
+      <div className="hidden">
+        <SourcePanel selectedSourceId={selectedSourceId} onSelectSource={setSelectedSourceId} onBack={() => setLeftSidebarTab('presets')} />
+        <PropertiesPanel selectedSourceId={selectedSourceId} />
       </div>
 
       {tab === 'settings' && <RecordingSettings onClose={onClose} />}
@@ -137,9 +138,6 @@ function App() {
                   leftPanel={renderSidebarPanel(leftSidebarTab, () => setLeftSidebarTab(null))}
                   leftActiveTab={leftSidebarTab}
                   onLeftTabChange={setLeftSidebarTab}
-                  rightPanel={renderSidebarPanel(rightSidebarTab, () => setRightSidebarTab(null))}
-                  rightActiveTab={rightSidebarTab}
-                  onRightTabChange={setRightSidebarTab}
                 />
                 {isSettingsModalOpen && <SettingsModal 
                   initialTab={settingsTab}

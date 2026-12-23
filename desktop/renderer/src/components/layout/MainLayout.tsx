@@ -13,7 +13,7 @@ const SidebarIconStrip: React.FC<{
   const isLeft = side === 'left';
 
   const iconBtnClass = (isActive: boolean) =>
-    `w-9 h-9 rounded-xl flex items-center justify-center transition-all duration-150 ${
+    `w-9 h-9 rounded-xl flex items-center justify-center transition-all duration-150 active:scale-95 cursor-pointer ${
       isActive
         ? 'bg-gradient-to-br from-[#4F46E5] to-[#3B82F6] text-white shadow-md shadow-indigo-500/25 dark:from-[#00C4CC] dark:to-[#0891B2] dark:text-[#111315] dark:shadow-cyan-500/20'
         : 'text-slate-600 hover:bg-slate-200/60 hover:text-slate-900 dark:text-[#8E95A2] dark:hover:bg-[#252830] dark:hover:text-slate-100'
@@ -131,9 +131,6 @@ export const MainLayout: React.FC<{
   leftPanel: React.ReactNode;
   leftActiveTab: SidebarTab;
   onLeftTabChange: (tab: SidebarTab) => void;
-  rightPanel: React.ReactNode;
-  rightActiveTab: SidebarTab;
-  onRightTabChange: (tab: SidebarTab) => void;
 }> = ({
   header,
   preview,
@@ -142,9 +139,6 @@ export const MainLayout: React.FC<{
   leftPanel,
   leftActiveTab,
   onLeftTabChange,
-  rightPanel,
-  rightActiveTab,
-  onRightTabChange,
 }) => {
   const { state: audioState } = useAudio();
   const [isScenesVisible, setIsScenesVisible] = useState(false);
@@ -187,7 +181,7 @@ export const MainLayout: React.FC<{
         {header}
       </header>
 
-      {/* Left, Center & Right Section */}
+      {/* Left & Center Section */}
       <div className="flex flex-1 overflow-hidden">
 
         {/* Leftmost Thin Icon Strip */}
@@ -199,7 +193,7 @@ export const MainLayout: React.FC<{
         />
 
         {/* Left Sidebar Flyout */}
-        <aside className={`${leftActiveTab !== null ? 'w-[220px] border-r' : 'w-0 border-none overflow-hidden'} bg-white dark:bg-[#1B1D21] border-slate-200 dark:border-[#2A2D34] shadow-xl z-20 flex flex-col shrink-0 transition-all duration-300`}>
+        <aside className={`${leftActiveTab !== null ? 'w-[220px] border-r' : 'w-0 border-none'} overflow-hidden bg-white dark:bg-[#1B1D21] border-slate-200 dark:border-[#2A2D34] shadow-xl z-20 flex flex-col shrink-0 transition-[width] duration-300 ease-out`}>
           {leftPanel}
         </aside>
 
@@ -218,9 +212,18 @@ export const MainLayout: React.FC<{
 
           {/* Reserved Blank Space for Bottom Scenes Carousel (auto-hide like Windows taskbar) */}
           <div className="shrink-0 h-[104px] w-full relative overflow-hidden bg-[#F8FAFC] dark:bg-[#141518] transition-colors">
+            {/* Subtle bottom hover hint pill */}
+            <div
+              className={`absolute bottom-2 left-1/2 -translate-x-1/2 flex items-center gap-1.5 px-3 py-1 rounded-full bg-slate-200/80 dark:bg-[#23262B]/90 border border-slate-300/60 dark:border-[#2F333B] text-[10.5px] font-medium text-slate-500 dark:text-slate-400 pointer-events-none transition-all duration-200 ${
+                isScenesVisible ? 'opacity-0 translate-y-2' : 'opacity-75 translate-y-0'
+              }`}
+            >
+              <span className="w-5 h-0.5 rounded-full bg-slate-400 dark:bg-slate-500" />
+            </div>
+
             {/* Bottom Hover Trigger Zone */}
             <div
-              className="absolute bottom-0 left-0 right-0 h-3 z-30"
+              className="absolute bottom-0 left-0 right-0 h-4 z-30"
               onMouseEnter={showScenes}
               onMouseLeave={scheduleHideScenes}
             />
@@ -240,19 +243,6 @@ export const MainLayout: React.FC<{
           </div>
 
         </div>
-
-        {/* Right Sidebar Flyout */}
-        <aside className={`${rightActiveTab !== null ? 'w-[220px] border-l' : 'w-0 border-none overflow-hidden'} bg-white dark:bg-[#1B1D21] border-slate-200 dark:border-[#2A2D34] shadow-xl z-20 flex flex-col shrink-0 transition-all duration-300`}>
-          {rightPanel}
-        </aside>
-
-        {/* Rightmost Thin Icon Strip */}
-        <SidebarIconStrip
-          side="right"
-          activeTab={rightActiveTab}
-          onTabChange={onRightTabChange}
-          globalSound={audioState.globalSound}
-        />
 
       </div>
     </div>
