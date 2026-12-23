@@ -12,6 +12,139 @@ interface Props {
   onSelectSource: (id: string | null) => void;
 }
 
+// Cached animated TV static frames so pure black elements remain visible on empty canvas
+const STATIC_FRAME_COUNT = 8;
+let cachedPreviewStaticFrames: HTMLCanvasElement[] | null = null;
+
+const getPreviewStaticFrames = (): HTMLCanvasElement[] | null => {
+  if (typeof document === 'undefined') return null;
+  if (cachedPreviewStaticFrames) return cachedPreviewStaticFrames;
+
+  const w = 480;
+  const h = 270;
+  const frames: HTMLCanvasElement[] = [];
+
+  for (let f = 0; f < STATIC_FRAME_COUNT; f++) {
+    const off = document.createElement('canvas');
+    off.width = w;
+    off.height = h;
+    const octx = off.getContext('2d');
+    if (!octx) continue;
+
+    const img = octx.createImageData(w, h);
+    const data = img.data;
+    let seed = (133791 + f * 97213) | 0;
+
+    for (let py = 0; py < h; py++) {
+      const scanlineBias = (py & 1) === 0 ? 2 : -2;
+      for (let px = 0; px < w; px++) {
+        seed = (seed * 1664525 + 1013904223) | 0;
+        const rand = ((seed >>> 16) & 0xffff) / 65535;
+        const val = Math.max(12, Math.min(68, Math.round(35 + scanlineBias + (rand - 0.5) * 38)));
+        const idx = (py * w + px) * 4;
+        data[idx] = val;
+        data[idx + 1] = val;
+        data[idx + 2] = val + 1;
+        data[idx + 3] = 255;
+      }
+    }
+
+    octx.putImageData(img, 0, 0);
+    frames.push(off);
+  }
+
+  cachedPreviewStaticFrames = frames.length > 0 ? frames : null;
+  return cachedPreviewStaticFrames;
+};
+
+const drawAnimatedStaticBackground = (ctx: CanvasRenderingContext2D, now: number) => {
+  const frames = getPreviewStaticFrames();
+  if (!frames || frames.length === 0) {
+    ctx.fillStyle = '#222528';
+    ctx.fillRect(0, 0, 1920, 1080);
+    return;
+  }
+
+  // Flip noise frames smoothly (~22 fps) for TV snow blink + scroll gently top-to-bottom
+  const frameIdx = Math.floor(now / 45) % frames.length;
+  const staticFrame = frames[frameIdx];
+  const scrollY = (now * 0.16) % 1080;
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(0, 0, 1920, 1080);
+  ctx.clip();
+
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(staticFrame, 0, scrollY - 1080, 1920, 1080);
+  ctx.drawImage(staticFrame, 0, scrollY, 1920, 1080);
+
+  // Rolling top-to-bottom analog TV hum/scan interference bands
+  const bandY1 = ((now * 0.18) % 1480) - 260;
+  const bandH1 = 260;
+  const bandGrad1 = ctx.createLinearGradient(0, bandY1, 0, bandY1 + bandH1);
+  bandGrad1.addColorStop(0, 'rgba(0, 0, 0, 0)');
+  bandGrad1.addColorStop(0.32, 'rgba(0, 0, 0, 0.20)');
+  bandGrad1.addColorStop(0.55, 'rgba(255, 255, 255, 0.04)');
+  bandGrad1.addColorStop(0.78, 'rgba(0, 0, 0, 0.22)');
+  bandGrad1.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = bandGrad1;
+  ctx.fillRect(0, bandY1, 1920, bandH1);
+
+  const bandY2 = ((now * 0.36 + 520) % 1340) - 140;
+  const bandH2 = 110;
+  const bandGrad2 = ctx.createLinearGradient(0, bandY2, 0, bandY2 + bandH2);
+  bandGrad2.addColorStop(0, 'rgba(255, 255, 255, 0)');
+  bandGrad2.addColorStop(0.45, 'rgba(255, 255, 255, 0.055)');
+  bandGrad2.addColorStop(0.75, 'rgba(0, 0, 0, 0.16)');
+  bandGrad2.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = bandGrad2;
+  ctx.fillRect(0, bandY2, 1920, bandH2);
+
+  ctx.restore();
+};
+
+const drawEmptyPreviewOverlay = (ctx: CanvasRenderingContext2D, showWatermark: boolean) => {
+  if (!showWatermark) return;
+
+  // Bottom Center "My Studio" Watermark
+  const cx = 960;
+  const wy = 945;
+  const text = 'my studio';
+
+  ctx.save();
+  ctx.font = '400 50px "Segoe UI", Arial, sans-serif';
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'left';
+
+  const textWidth = ctx.measureText(text).width;
+  const iconSize = 54;
+  const gap = 18;
+  const totalW = iconSize + gap + textWidth;
+  const startX = cx - totalW / 2;
+
+  const iconCx = startX + iconSize / 2;
+  const iconCy = wy;
+
+  ctx.strokeStyle = 'rgba(182, 188, 196, 0.50)';
+  ctx.lineWidth = 3.5;
+  ctx.beginPath();
+  ctx.roundRect(iconCx - 24, iconCy - 18, 48, 36, 10);
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.arc(iconCx, iconCy, 10, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.fillStyle = 'rgba(182, 188, 196, 0.50)';
+  ctx.beginPath();
+  ctx.arc(iconCx + 15, iconCy - 10, 2.5, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillText(text, startX + iconSize + gap, wy + 1);
+  ctx.restore();
+};
+
 // The canvas will now dynamically resize to its physical container dimensions
 
 export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
@@ -478,9 +611,18 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
       ctx.translate(offsetX, offsetY);
       ctx.scale(scale, scale);
 
-      // Draw the virtual 1920x1080 bounding box background
-      ctx.fillStyle = '#000';
-      ctx.fillRect(0, 0, 1920, 1080);
+      // Draw the virtual 1920x1080 bounding box background with animated TV static snow
+      drawAnimatedStaticBackground(ctx, now);
+
+      const hasPrimaryVisibleSource = activeScene.sources.some(
+        s => s.visible && s.type !== 'lower-third'
+      );
+      const hasVisibleLowerThird = activeScene.sources.some(
+        s => s.visible && s.type === 'lower-third'
+      );
+      if (!hasPrimaryVisibleSource) {
+        drawEmptyPreviewOverlay(ctx, !hasVisibleLowerThird);
+      }
 
       // --- Phase 1: Draw clipped sources ---
       ctx.save();
