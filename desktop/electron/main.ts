@@ -1,12 +1,246 @@
 import { app, BrowserWindow, ipcMain, screen, dialog, desktopCapturer, safeStorage, session } from 'electron';
 import path from 'path';
-import { exec, execFile } from 'child_process';
+import { exec, execFile, spawn, type ChildProcess } from 'child_process';
 import fs from 'fs';
+import net from 'net';
 import os from 'os';
 import { pathToFileURL } from 'url';
 
 const isDev = process.env.NODE_ENV === 'development';
 const isMac = process.platform === 'darwin';
+let adminServerProcess: ChildProcess | null = null;
+let mainWindowRef: BrowserWindow | null = null;
+let overlayWindowRef: BrowserWindow | null = null;
+let isMainWindowHidden = false;
+
+interface GeneralRuntimeSettings {
+  asyncFrame: boolean;
+  keepSources: boolean;
+  overlayMode: boolean;
+  showLogo: boolean;
+  betaDevice: boolean;
+  hwAccelMode: string;
+  hwBufferMode: string;
+  videoDevice: string;
+}
+
+const GENERAL_SETTINGS_FILE = path.join(app.getPath('userData'), 'general-settings.json');
+
+function readPersistedGeneralSettings(): GeneralRuntimeSettings {
+  const defaults: GeneralRuntimeSettings = {
+    asyncFrame: false,
+    keepSources: false,
+    overlayMode: true,
+    showLogo: true,
+    betaDevice: false,
+    hwAccelMode: 'Auto (Use when available)',
+    hwBufferMode: 'Double Buffer (recommended)',
+    videoDevice: '<System Default>',
+  };
+  try {
+    if (fs.existsSync(GENERAL_SETTINGS_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(GENERAL_SETTINGS_FILE, 'utf8'));
+      const merged = { ...defaults, ...parsed };
+      if (merged.hwBufferMode === 'Double Buffer') {
+        merged.hwBufferMode = 'Double Buffer (recommended)';
+      }
+      return merged;
+    }
+  } catch {}
+  return defaults;
+}
+
+function writePersistedGeneralSettings(next: GeneralRuntimeSettings): void {
+  try {
+    fs.mkdirSync(path.dirname(GENERAL_SETTINGS_FILE), { recursive: true });
+    fs.writeFileSync(GENERAL_SETTINGS_FILE, JSON.stringify(next, null, 2), 'utf8');
+  } catch {}
+}
+
+let generalSettings: GeneralRuntimeSettings = readPersistedGeneralSettings();
+const bootHwAccelMode = generalSettings.hwAccelMode;
+const bootVideoDevice = generalSettings.videoDevice;
+
+// Apply GPU / Hardware Acceleration backend before app.whenReady()
+if (bootHwAccelMode === 'Disable') {
+  app.disableHardwareAcceleration();
+} else {
+  if (bootHwAccelMode === 'OpenGL (Hardware)') {
+    app.commandLine.appendSwitch('use-gl', 'angle');
+    app.commandLine.appendSwitch('use-angle', 'gl');
+  } else if (bootHwAccelMode === 'Metal (Hardware)' && isMac) {
+    app.commandLine.appendSwitch('use-gl', 'angle');
+    app.commandLine.appendSwitch('use-angle', 'metal');
+  } else if (bootHwAccelMode === 'DirectX 11 (Hardware)' && process.platform === 'win32') {
+    app.commandLine.appendSwitch('use-gl', 'angle');
+    app.commandLine.appendSwitch('use-angle', 'd3d11');
+  }
+
+  if (bootVideoDevice && bootVideoDevice !== '<System Default>') {
+    const lowerDev = bootVideoDevice.toLowerCase();
+    if (lowerDev.includes('nvidia') || lowerDev.includes('radeon') || lowerDev.includes('amd') || lowerDev.includes('pro')) {
+      app.commandLine.appendSwitch('force_high_performance_gpu');
+    } else if (lowerDev.includes('intel') || lowerDev.includes('uhd') || lowerDev.includes('iris')) {
+      app.commandLine.appendSwitch('force_low_power_gpu');
+    }
+  }
+}
+
+function closeOverlayMiniWindow() {
+  if (overlayWindowRef && !overlayWindowRef.isDestroyed()) {
+    overlayWindowRef.close();
+  }
+  overlayWindowRef = null;
+}
+
+function createOverlayMiniWindow() {
+  if (!generalSettings.overlayMode || !mainWindowRef || mainWindowRef.isDestroyed()) return;
+  if (overlayWindowRef && !overlayWindowRef.isDestroyed()) {
+    overlayWindowRef.showInactive();
+    return;
+  }
+
+  const workArea = screen.getPrimaryDisplay().workArea;
+  const width = 236;
+  const height = 78;
+  const x = Math.round(workArea.x + workArea.width - width - 18);
+  const y = Math.round(workArea.y + workArea.height - height - 18);
+
+  const overlayWin = new BrowserWindow({
+    width,
+    height,
+    x,
+    y,
+    show: false,
+    frame: false,
+    transparent: true,
+    alwaysOnTop: true,
+    resizable: false,
+    minimizable: false,
+    maximizable: false,
+    skipTaskbar: true,
+    hasShadow: true,
+    webPreferences: {
+      nodeIntegration: false,
+      contextIsolation: true,
+      sandbox: true,
+    },
+  });
+
+  const html = `<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  html, body { width: 100%; height: 100%; background: transparent; overflow: hidden; }
+  .card {
+    width: 100%; height: 100%; border-radius: 12px;
+    background: rgba(17, 24, 39, 0.94); border: 1px solid rgba(56, 189, 248, 0.45);
+    color: #f8fafc; padding: 10px 12px; display: flex; flex-direction: column; justify-content: space-between;
+    -webkit-app-region: drag;
+  }
+  .top { display: flex; align-items: center; justify-content: space-between; }
+  .brand { display: flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 600; color: #e2e8f0; }
+  .dot { width: 7px; height: 7px; border-radius: 999px; background: #00b4ff; box-shadow: 0 0 6px #00b4ff; }
+  .sub { font-size: 10px; color: #94a3b8; }
+  .actions { display: flex; gap: 6px; -webkit-app-region: no-drag; }
+  a.btn {
+    flex: 1; text-align: center; text-decoration: none; font-size: 10.5px; font-weight: 600;
+    padding: 5px 8px; border-radius: 7px; cursor: pointer;
+  }
+  a.restore { background: #00a9eb; color: #ffffff; }
+  a.restore:hover { background: #0284c7; }
+  a.dismiss { background: rgba(255,255,255,0.09); color: #cbd5e1; }
+  a.dismiss:hover { background: rgba(255,255,255,0.16); }
+</style>
+</head>
+<body>
+  <div class="card">
+    <div class="top">
+      <div class="brand"><span class="dot"></span><span>MyStudio</span></div>
+      <span class="sub">Overlay Mode</span>
+    </div>
+    <div class="actions">
+      <a class="btn restore" href="https://overlay.mystudio.local/restore">Open Studio</a>
+      <a class="btn dismiss" href="https://overlay.mystudio.local/close">Hide</a>
+    </div>
+  </div>
+</body>
+</html>`;
+
+  overlayWin.once('ready-to-show', () => {
+    if (!overlayWin.isDestroyed()) overlayWin.showInactive();
+  });
+  overlayWin.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+  overlayWin.webContents.on('will-navigate', (navEvent, url) => {
+    navEvent.preventDefault();
+    if (url.startsWith('https://overlay.mystudio.local/restore')) {
+      closeOverlayMiniWindow();
+      if (mainWindowRef && !mainWindowRef.isDestroyed()) {
+        if (mainWindowRef.isMinimized()) mainWindowRef.restore();
+        mainWindowRef.show();
+        mainWindowRef.focus();
+      }
+    } else if (url.startsWith('https://overlay.mystudio.local/close')) {
+      closeOverlayMiniWindow();
+    }
+  });
+  overlayWin.on('closed', () => {
+    if (overlayWindowRef === overlayWin) overlayWindowRef = null;
+  });
+  overlayWindowRef = overlayWin;
+}
+
+function applyWindowHiddenState(win: BrowserWindow, hidden: boolean) {
+  isMainWindowHidden = hidden;
+  if (!win.isDestroyed()) {
+    win.webContents.setBackgroundThrottling(hidden ? !generalSettings.keepSources : false);
+    win.webContents.send('window:visibility-change', hidden);
+  }
+  if (hidden && generalSettings.overlayMode) {
+    createOverlayMiniWindow();
+  } else if (!hidden) {
+    closeOverlayMiniWindow();
+  }
+}
+
+function ensureAdminServerRunning() {
+  if (!isDev || adminServerProcess) return;
+
+  const adminDir = path.join(__dirname, '../../../admin');
+  const adminServerPath = path.join(adminDir, 'server.js');
+  if (!fs.existsSync(adminServerPath)) return;
+
+  const socket = net.createConnection({ port: 3001, host: '127.0.0.1' });
+  socket.once('connect', () => {
+    socket.destroy();
+  });
+  socket.once('error', () => {
+    socket.destroy();
+    try {
+      const child = spawn(process.execPath, [adminServerPath], {
+        cwd: adminDir,
+        env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+        stdio: ['ignore', 'pipe', 'pipe']
+      });
+      adminServerProcess = child;
+      child.stdout?.on('data', (chunk: Buffer) => {
+        console.log(`[AdminAuth] ${chunk.toString().trim()}`);
+      });
+      child.stderr?.on('data', (chunk: Buffer) => {
+        console.error(`[AdminAuth] ${chunk.toString().trim()}`);
+      });
+      child.on('exit', () => {
+        if (adminServerProcess === child) {
+          adminServerProcess = null;
+        }
+      });
+    } catch (err) {
+      console.error('Failed to auto-start admin auth server:', err);
+    }
+  });
+}
 
 function createWindow() {
   const mainWindow = new BrowserWindow({
@@ -46,6 +280,8 @@ function createWindow() {
     mainWindow.loadFile(path.join(__dirname, '../renderer/index.html'));
   }
 
+  mainWindowRef = mainWindow;
+
   // Handle reload shortcut (Ctrl+R on Windows / Cmd+R on Mac)
   mainWindow.webContents.on('before-input-event', (event, input) => {
     const isCmdOrCtrl = isMac ? input.meta : input.control;
@@ -62,6 +298,22 @@ function createWindow() {
 
   mainWindow.on('leave-full-screen', () => {
     mainWindow.webContents.send('window:fullscreen-change', false);
+  });
+
+  // Track minimize / hide / restore for Overlay Mode & background capture persistence
+  mainWindow.on('minimize', () => applyWindowHiddenState(mainWindow, true));
+  mainWindow.on('hide', () => applyWindowHiddenState(mainWindow, true));
+  mainWindow.on('restore', () => applyWindowHiddenState(mainWindow, false));
+  mainWindow.on('show', () => applyWindowHiddenState(mainWindow, false));
+  mainWindow.on('focus', () => {
+    if (isMainWindowHidden || overlayWindowRef) {
+      applyWindowHiddenState(mainWindow, false);
+    }
+  });
+  mainWindow.on('close', () => closeOverlayMiniWindow());
+  mainWindow.on('closed', () => {
+    closeOverlayMiniWindow();
+    if (mainWindowRef === mainWindow) mainWindowRef = null;
   });
 
   // Handle hot-reloads and page navigation safely
@@ -92,6 +344,8 @@ app.whenReady().then(() => {
     callback(false);
   });
 
+  ensureAdminServerRunning();
+
   session.defaultSession.setDisplayMediaRequestHandler(async (_request, callback) => {
     try {
       if (pendingDisplaySourceId) {
@@ -110,7 +364,6 @@ app.whenReady().then(() => {
       callback({});
     }
   });
-
   createWindow();
 
   app.on('activate', () => {
@@ -118,6 +371,13 @@ app.whenReady().then(() => {
       createWindow();
     }
   });
+});
+
+app.on('will-quit', () => {
+  if (adminServerProcess && !adminServerProcess.killed) {
+    adminServerProcess.kill();
+    adminServerProcess = null;
+  }
 });
 
 app.on('window-all-closed', () => {
@@ -382,6 +642,69 @@ const activeScreens = new Map<string, Set<string>>(); // displayId -> set of sou
 const stopCameraTimeouts = new Map<string, NodeJS.Timeout>();
 const stopScreenTimeouts = new Map<string, NodeJS.Timeout>();
 
+const pendingAsyncFrames = new Map<string, {
+  sender: Electron.WebContents;
+  queue: Array<{ buffer: Buffer; width: number; height: number }>;
+  scheduled: boolean;
+}>();
+
+function getMaxBufferQueueSize(): number {
+  if (generalSettings.hwBufferMode === 'Triple Buffer') return 3;
+  if (generalSettings.hwBufferMode === 'Double Buffer (recommended)') return 2;
+  return 1;
+}
+
+function sendVideoFrameToRenderer(
+  sender: Electron.WebContents,
+  sourceId: string,
+  frameBuffer: Buffer,
+  width: number,
+  height: number
+) {
+  if (sender.isDestroyed()) return;
+  if (isMainWindowHidden && !generalSettings.keepSources) return;
+
+  const isSingleBuffer = generalSettings.hwBufferMode === 'Single Buffer';
+  if (!generalSettings.asyncFrame && isSingleBuffer) {
+    sender.send(`video:frame:${sourceId}`, frameBuffer, width, height);
+    return;
+  }
+
+  const maxQueue = getMaxBufferQueueSize();
+  let entry = pendingAsyncFrames.get(sourceId);
+  if (!entry) {
+    entry = { sender, queue: [], scheduled: false };
+    pendingAsyncFrames.set(sourceId, entry);
+  }
+  entry.sender = sender;
+
+  if (entry.queue.length >= maxQueue) {
+    entry.queue.shift();
+  }
+  entry.queue.push({ buffer: frameBuffer, width, height });
+
+  if (!entry.scheduled) {
+    entry.scheduled = true;
+    const flushNext = () => {
+      const current = pendingAsyncFrames.get(sourceId);
+      if (!current || current.queue.length === 0) {
+        if (current) current.scheduled = false;
+        return;
+      }
+      const nextFrame = current.queue.shift()!;
+      if (!current.sender.isDestroyed() && !(isMainWindowHidden && !generalSettings.keepSources)) {
+        current.sender.send(`video:frame:${sourceId}`, nextFrame.buffer, nextFrame.width, nextFrame.height);
+      }
+      if (current.queue.length > 0) {
+        setImmediate(flushNext);
+      } else {
+        current.scheduled = false;
+      }
+    };
+    setImmediate(flushNext);
+  }
+}
+
 ipcMain.handle('camera:start', async (event, deviceId: string, sourceId: string) => {
   if (!nativeEngine) return false;
   
@@ -399,8 +722,7 @@ ipcMain.handle('camera:start', async (event, deviceId: string, sourceId: string)
       const sources = activeCameras.get(deviceId);
       if (sources) {
         for (const sId of sources) {
-          // Optimize by broadcasting to the webContents
-          event.sender.send(`video:frame:${sId}`, frameBuffer, width, height);
+          sendVideoFrameToRenderer(event.sender, sId, frameBuffer, width, height);
         }
       }
     });
@@ -412,6 +734,7 @@ ipcMain.handle('camera:start', async (event, deviceId: string, sourceId: string)
 });
 
 ipcMain.handle('camera:stop', async (event, sourceId: string) => {
+  pendingAsyncFrames.delete(sourceId);
   if (!nativeEngine) return;
   // Find which camera this source belongs to
   for (const [deviceId, sources] of activeCameras.entries()) {
@@ -447,7 +770,7 @@ ipcMain.handle('display:start', async (event, displayId: string, sourceId: strin
       const sources = activeScreens.get(displayId);
       if (sources) {
         for (const sId of sources) {
-          event.sender.send(`video:frame:${sId}`, frameBuffer, width, height);
+          sendVideoFrameToRenderer(event.sender, sId, frameBuffer, width, height);
         }
       }
     });
@@ -458,6 +781,7 @@ ipcMain.handle('display:start', async (event, displayId: string, sourceId: strin
 });
 
 ipcMain.handle('display:stop', async (event, sourceId: string) => {
+  pendingAsyncFrames.delete(sourceId);
   if (!nativeEngine) return;
   for (const [displayId, sources] of activeScreens.entries()) {
     if (sources.has(sourceId)) {
@@ -1465,6 +1789,150 @@ ipcMain.handle('app:open-external', async (event, url: string) => {
   await shell.openExternal(url);
 });
 
+let cachedGpuDevices: string[] | null = null;
+
+function vendorNameFromId(vendorId?: number): string {
+  switch (vendorId) {
+    case 0x106b: return 'Apple GPU';
+    case 0x10de: return 'NVIDIA GPU';
+    case 0x1002: return 'AMD Radeon GPU';
+    case 0x8086: return 'Intel Graphics';
+    case 0x1414: return 'Microsoft Basic Render';
+    default: return vendorId ? `GPU (0x${vendorId.toString(16)})` : '';
+  }
+}
+
+async function detectGraphicsDevices(): Promise<string[]> {
+  if (cachedGpuDevices && cachedGpuDevices.length > 0) return cachedGpuDevices;
+
+  const found: string[] = [];
+  const pushUnique = (name: string) => {
+    const clean = name.trim();
+    if (clean && !found.some(existing => existing.replace(/ \(default\)$/i, '') === clean.replace(/ \(default\)$/i, ''))) {
+      found.push(clean);
+    }
+  };
+
+  try {
+    if (isMac) {
+      const profilerOut = await new Promise<string>((resolve) => {
+        exec('system_profiler SPDisplaysDataType -json', { timeout: 2500 }, (err, stdout) => {
+          resolve(err ? '' : stdout);
+        });
+      });
+      if (profilerOut) {
+        const parsed = JSON.parse(profilerOut);
+        const items = Array.isArray(parsed?.SPDisplaysDataType) ? parsed.SPDisplaysDataType : [];
+        items.forEach((item: any, idx: number) => {
+          const model = item?.sppci_model || item?._name;
+          if (model && model !== 'spdisplays_display') {
+            pushUnique(idx === 0 ? `${model} (default)` : model);
+          }
+        });
+      }
+    } else if (process.platform === 'win32') {
+      const psOut = await new Promise<string>((resolve) => {
+        exec('powershell -NoProfile -Command "Get-CimInstance Win32_VideoController | Select-Object -ExpandProperty Name"', { timeout: 2500 }, (err, stdout) => {
+          resolve(err ? '' : stdout);
+        });
+      });
+      psOut.split(/\r?\n/).map(s => s.trim()).filter(Boolean).forEach((name, idx) => {
+        pushUnique(idx === 0 ? `${name} (default)` : name);
+      });
+    }
+  } catch {}
+
+  if (found.length === 0) {
+    try {
+      const gpuInfo: any = await app.getGPUInfo('basic');
+      const devices = Array.isArray(gpuInfo?.gpuDevice) ? gpuInfo.gpuDevice : [];
+      const cpuModel = os.cpus()?.[0]?.model?.trim() || '';
+
+      devices.forEach((dev: any, idx: number) => {
+        let label = '';
+        if (isMac && dev?.vendorId === 0x106b && cpuModel) {
+          label = cpuModel;
+        } else if (dev?.driverVendor && dev?.driverVendor !== 'ANGLE') {
+          label = dev.driverVendor;
+        } else {
+          label = vendorNameFromId(dev?.vendorId);
+        }
+        if (label) {
+          const isDefault = Boolean(dev?.active) || idx === 0;
+          pushUnique(isDefault ? `${label} (default)` : label);
+        }
+      });
+
+      if (found.length === 0 && isMac && cpuModel.startsWith('Apple')) {
+        pushUnique(`${cpuModel} (default)`);
+      }
+    } catch {}
+  }
+
+  cachedGpuDevices = found;
+  return found;
+}
+
+ipcMain.handle('app:get-graphics-info', async () => {
+  const devices = await detectGraphicsDevices();
+  const featureStatus = app.getGPUFeatureStatus();
+
+  let activeStatusLabel = 'Enabled';
+  if (bootHwAccelMode === 'Disable' || featureStatus?.gpu_compositing?.includes('disabled')) {
+    activeStatusLabel = 'Disabled (Software)';
+  } else if (bootHwAccelMode === 'OpenGL (Hardware)') {
+    activeStatusLabel = 'Enabled (OpenGL)';
+  } else if (bootHwAccelMode === 'Metal (Hardware)' || isMac) {
+    activeStatusLabel = 'Enabled (Metal)';
+  } else if (bootHwAccelMode === 'DirectX 11 (Hardware)' || process.platform === 'win32') {
+    activeStatusLabel = 'Enabled (DirectX 11)';
+  } else {
+    activeStatusLabel = 'Enabled (OpenGL)';
+  }
+
+  const availableAccelModes = isMac
+    ? ['Auto (Use when available)', 'Disable', 'OpenGL (Hardware)', 'Metal (Hardware)']
+    : process.platform === 'win32'
+      ? ['Auto (Use when available)', 'Disable', 'OpenGL (Hardware)', 'DirectX 11 (Hardware)']
+      : ['Auto (Use when available)', 'Disable', 'OpenGL (Hardware)'];
+
+  return {
+    platform: process.platform,
+    activeStatusLabel,
+    availableAccelModes,
+    devices,
+    bootHwAccelMode,
+    bootVideoDevice,
+    restartRequired:
+      generalSettings.hwAccelMode !== bootHwAccelMode ||
+      generalSettings.videoDevice !== bootVideoDevice,
+  };
+});
+
+ipcMain.handle('app:relaunch', async () => {
+  app.relaunch();
+  app.exit(0);
+});
+
+ipcMain.handle('app:set-general-settings', async (_event, next: Partial<GeneralRuntimeSettings>) => {
+  generalSettings = { ...generalSettings, ...next };
+  writePersistedGeneralSettings(generalSettings);
+  if (mainWindowRef && !mainWindowRef.isDestroyed()) {
+    mainWindowRef.webContents.setBackgroundThrottling(
+      isMainWindowHidden ? !generalSettings.keepSources : false
+    );
+  }
+  if (!generalSettings.overlayMode) {
+    closeOverlayMiniWindow();
+  }
+  return {
+    ...generalSettings,
+    restartRequired:
+      generalSettings.hwAccelMode !== bootHwAccelMode ||
+      generalSettings.videoDevice !== bootVideoDevice,
+  };
+});
+
 // --------------------------------------------------------
 // RECORDING IPC HANDLERS
 // --------------------------------------------------------
@@ -1619,35 +2087,62 @@ ipcMain.handle('recording:save-frontend', async (event, fullPath: string, buffer
       bitrateArgs += ` -maxrate ${settings.maxBitrateKbps}k -bufsize ${settings.videoBitrateKbps * 2}k`;
     }
 
-    // Encoder Mapping
+    // Encoder Mapping (respect Hardware Acceleration setting)
+    const hwAccelDisabled = generalSettings.hwAccelMode === 'Disable';
     let vCodec = 'libx264';
-    if (process.platform === 'win32' && settings?.videoEncoder) {
-      if (settings.videoEncoder.includes('NVidia')) vCodec = 'h264_nvenc';
-      else if (settings.videoEncoder.includes('Intel')) vCodec = 'h264_qsv';
-      else if (settings.videoEncoder.includes('AMD')) vCodec = 'h264_amf';
+    if (!hwAccelDisabled) {
+      if (isMac && (!settings?.videoEncoder || settings.videoEncoder === 'auto' || settings.videoEncoder.includes('Hardware'))) {
+        vCodec = 'h264_videotoolbox';
+      } else if (process.platform === 'win32' && settings?.videoEncoder) {
+        if (settings.videoEncoder.includes('NVidia')) vCodec = 'h264_nvenc';
+        else if (settings.videoEncoder.includes('Intel')) vCodec = 'h264_qsv';
+        else if (settings.videoEncoder.includes('AMD')) vCodec = 'h264_amf';
+      }
     }
+
+    let scaleArg = '';
+    if (settings?.resolution?.width && settings?.resolution?.height) {
+      scaleArg = `-vf "scale=${settings.resolution.width}:${settings.resolution.height}"`;
+    }
+
+    const buildVideoArgs = (codec: string) => {
+      const preset = codec === 'h264_videotoolbox' ? '' : `-preset ${presetArg}`;
+      return `-c:v ${codec} ${preset} ${bitrateArgs} ${scaleArg} -c:a aac`.replace(/\s+/g, ' ').trim();
+    };
 
     if (ext === '.gif') {
       ffmpegArgs = `-vf "fps=${fps},scale=720:-1:flags=lanczos,split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse" -loop 0`;
     } else if (ext === '.flv' || ext === '.mov' || settings) {
       // If settings are explicitly provided, we force a re-encode to apply the bitrate/preset, even for mp4/mkv.
-      let scaleArg = '';
-      if (settings?.resolution?.width && settings?.resolution?.height) {
-        scaleArg = `-vf "scale=${settings.resolution.width}:${settings.resolution.height}"`;
-      }
-      ffmpegArgs = `-c:v ${vCodec} -preset ${presetArg} ${bitrateArgs} ${scaleArg} -c:a aac`;
+      ffmpegArgs = buildVideoArgs(vCodec);
     }
 
     return new Promise((resolve) => {
-      exec(`"${ffmpegPath}" -y -i "${tempPath}" ${ffmpegArgs} "${fullPath}"`, (error, stdout, stderr) => {
-        try { fs.unlinkSync(tempPath); } catch(e) {}
-        
+      exec(`"${ffmpegPath}" -y -i "${tempPath}" ${ffmpegArgs} "${fullPath}"`, (error, _stdout, stderr) => {
+        if (error && vCodec !== 'libx264' && ext !== '.gif') {
+          const fallbackArgs = buildVideoArgs('libx264');
+          exec(`"${ffmpegPath}" -y -i "${tempPath}" ${fallbackArgs} "${fullPath}"`, (fbErr, _fbOut, fbStderr) => {
+            if (fbErr) {
+              console.error('FFmpeg remux error:', fbStderr);
+              try { fs.renameSync(tempPath, fullPath); } catch {}
+              try { fs.unlinkSync(tempPath); } catch {}
+              resolve(false);
+            } else {
+              try { fs.unlinkSync(tempPath); } catch {}
+              resolve(true);
+            }
+          });
+          return;
+        }
+
         if (error) {
           console.error('FFmpeg remux error:', stderr);
           // If ffmpeg fails, at least rename the temp file to the final path so the user has the file
-          try { fs.renameSync(tempPath, fullPath); } catch(e) {}
+          try { fs.renameSync(tempPath, fullPath); } catch {}
+          try { fs.unlinkSync(tempPath); } catch {}
           resolve(false);
         } else {
+          try { fs.unlinkSync(tempPath); } catch {}
           resolve(true);
         }
       });

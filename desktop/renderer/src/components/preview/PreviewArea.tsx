@@ -1,8 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { useScenes } from '../../context/SceneContext';
 import { useTime } from '../../context/TimeContext';
+import { useLanguage } from '../../context/LanguageContext';
 import { drawLowerThird } from '../effects/LowerThirdRenderer';
 import { drawTimeOverlays, activeTimeOverlayBounds } from '../time/TimeRenderer';
+import {
+  GENERAL_SETTINGS_EVENT,
+  loadGeneralSettings,
+  type GeneralSettingsState,
+} from '../../utils/generalSettings';
 import { v4 as uuidv4 } from 'uuid';
 
 import { getPdfPageAsCanvas, hasPdfCached } from '../../services/pdfService';
@@ -145,6 +151,46 @@ const drawEmptyPreviewOverlay = (ctx: CanvasRenderingContext2D, showWatermark: b
   ctx.restore();
 };
 
+const drawCornerLogoWatermark = (ctx: CanvasRenderingContext2D) => {
+  const badgeW = 192;
+  const badgeH = 44;
+  const bx = 1920 - badgeW - 28;
+  const by = 1080 - badgeH - 24;
+
+  ctx.save();
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.56)';
+  ctx.beginPath();
+  if (ctx.roundRect) {
+    ctx.roundRect(bx, by, badgeW, badgeH, 10);
+  } else {
+    ctx.rect(bx, by, badgeW, badgeH);
+  }
+  ctx.fill();
+
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  const iconCx = bx + 24;
+  const iconCy = by + badgeH / 2;
+  ctx.strokeStyle = 'rgba(56, 189, 248, 0.92)';
+  ctx.lineWidth = 2.2;
+  ctx.beginPath();
+  ctx.roundRect(iconCx - 11, iconCy - 8, 22, 16, 4);
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.arc(iconCx, iconCy, 4.2, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.fillStyle = 'rgba(248, 250, 252, 0.92)';
+  ctx.font = '600 20px -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif';
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'left';
+  ctx.fillText('MyStudio', bx + 44, iconCy + 1);
+  ctx.restore();
+};
+
 const isVideoSource = (source?: { type?: string; filePath?: string } | null) =>
   !!source && source.type === 'image' && /\.(mp4|webm|mov|m4v|mkv|avi)$/i.test(source.filePath || '');
 
@@ -164,11 +210,15 @@ const formatVideoTime = (sec: number) => {
 
 export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
   const { activeScene, dispatch } = useScenes();
+  const { t } = useLanguage();
   const { state: timeState, setClockPos, setStopwatchPos, setTimerPos } = useTime();
   const timeStateRef = useRef(timeState);
   useEffect(() => {
     timeStateRef.current = timeState;
   }, [timeState]);
+  const generalSettingsRef = useRef<GeneralSettingsState>(loadGeneralSettings());
+  const isWindowHiddenRef = useRef<boolean>(typeof document !== 'undefined' ? document.hidden : false);
+  const decodeInFlightRef = useRef<Record<string, boolean>>({});
   const [draggingTimeOverlay, setDraggingTimeOverlay] = useState<'clock' | 'stopwatch' | 'timer' | null>(null);
   const dragStartTimeOverlay = useRef({ x: 0, y: 0, sourceX: 0, sourceY: 0 });
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -178,6 +228,7 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
   
   // Cache for the latest hardware frames and loaded static images
   const frameCache = useRef<Record<string, ImageBitmap | HTMLImageElement | HTMLCanvasElement | HTMLVideoElement>>({});
+  const frameQueueRef = useRef<Record<string, ImageBitmap[]>>({});
   
   // Track currently active IPC streams to avoid duplicate starts/stops
   const activeStreams = useRef<Set<string>>(new Set());
@@ -386,6 +437,114 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
     return () => clearInterval(interval);
   }, [playingSources, activeScene, dispatch]);
 
+  // Track General Settings changes & window hidden state for Keep Sources / Async / Logo
+  useEffect(() => {
+    const syncMediaTracksForVisibility = () => {
+      const shouldPause = isWindowHiddenRef.current && !generalSettingsRef.current.keepSources;
+      Object.values(frameCache.current).forEach((entry) => {
+        if (entry instanceof HTMLVideoElement && entry.srcObject instanceof MediaStream) {
+          entry.srcObject.getVideoTracks().forEach((track) => {
+            track.enabled = !shouldPause;
+          });
+          if (shouldPause) {
+            if (!entry.paused) entry.pause();
+          } else if (entry.paused) {
+            entry.play().catch(() => {});
+          }
+        }
+      });
+    };
+
+    const initial = loadGeneralSettings();
+    generalSettingsRef.current = initial;
+    (window as any).electronAPI?.setGeneralSettings?.({
+      asyncFrame: initial.asyncFrame,
+      keepSources: initial.keepSources,
+      overlayMode: initial.overlayMode,
+      showLogo: initial.showLogo,
+      betaDevice: initial.betaDevice,
+      hwAccelMode: initial.hwAccelMode,
+      hwBufferMode: initial.hwBufferMode,
+      videoDevice: initial.videoDevice,
+    });
+
+    const handleSettingsChanged = (e: Event) => {
+      const detail = (e as CustomEvent<GeneralSettingsState>).detail;
+      generalSettingsRef.current = detail || loadGeneralSettings();
+      syncMediaTracksForVisibility();
+    };
+
+    const handleDomVisibility = () => {
+      isWindowHiddenRef.current = document.hidden;
+      syncMediaTracksForVisibility();
+      window.dispatchEvent(new CustomEvent('mystudio-window-visibility'));
+    };
+
+    window.addEventListener(GENERAL_SETTINGS_EVENT, handleSettingsChanged);
+    document.addEventListener('visibilitychange', handleDomVisibility);
+    (window as any).electronAPI?.onWindowVisibilityChange?.((hidden: boolean) => {
+      isWindowHiddenRef.current = hidden;
+      syncMediaTracksForVisibility();
+      window.dispatchEvent(new CustomEvent('mystudio-window-visibility'));
+    });
+
+    return () => {
+      window.removeEventListener(GENERAL_SETTINGS_EVENT, handleSettingsChanged);
+      document.removeEventListener('visibilitychange', handleDomVisibility);
+    };
+  }, []);
+
+  const decodeNativeFrame = async (
+    sourceId: string,
+    buffer: Uint8Array,
+    width: number,
+    height: number
+  ) => {
+    if (isWindowHiddenRef.current && !generalSettingsRef.current.keepSources) return;
+    if (generalSettingsRef.current.asyncFrame && decodeInFlightRef.current[sourceId]) return;
+
+    decodeInFlightRef.current[sourceId] = true;
+    try {
+      const rgba = new Uint8ClampedArray(buffer.length);
+      const source32 = new Uint32Array(buffer.buffer, buffer.byteOffset, buffer.byteLength / 4);
+      const dest32 = new Uint32Array(rgba.buffer);
+      for (let i = 0; i < source32.length; i++) {
+        const p = source32[i];
+        dest32[i] = (p & 0xFF00FF00) | ((p & 0x00FF0000) >> 16) | ((p & 0x000000FF) << 16);
+      }
+      const imgData = new ImageData(rgba, width, height);
+      const bmp = await createImageBitmap(imgData);
+
+      const bufMode = generalSettingsRef.current.hwBufferMode;
+      if (bufMode === 'Single Buffer') {
+        const prev = frameCache.current[sourceId];
+        if (prev && typeof ImageBitmap !== 'undefined' && prev instanceof ImageBitmap) {
+          prev.close();
+        }
+        const pending = frameQueueRef.current[sourceId];
+        if (pending && pending.length > 0) {
+          pending.forEach(b => b.close());
+          frameQueueRef.current[sourceId] = [];
+        }
+        frameCache.current[sourceId] = bmp;
+      } else {
+        const maxBackBuffers = bufMode === 'Triple Buffer' ? 2 : 1;
+        const queue = frameQueueRef.current[sourceId] || [];
+        while (queue.length >= maxBackBuffers) {
+          const dropped = queue.shift();
+          dropped?.close();
+        }
+        queue.push(bmp);
+        frameQueueRef.current[sourceId] = queue;
+        if (!frameCache.current[sourceId]) {
+          frameCache.current[sourceId] = queue.shift()!;
+        }
+      }
+    } finally {
+      decodeInFlightRef.current[sourceId] = false;
+    }
+  };
+
   // 1. Manage Capture Streams based on active scene
   useEffect(() => {
     if (!activeScene) return;
@@ -400,28 +559,22 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
           activeStreams.current.add(source.id);
           window.electronAPI.startCamera(source.deviceId, source.id).then(started => {
             if (started) {
-              window.electronAPI.onVideoFrame(source.id, async (buffer, width, height) => {
-                // BGRA -> RGBA Fast Swap
-                const rgba = new Uint8ClampedArray(buffer.length);
-                const source32 = new Uint32Array(buffer.buffer, buffer.byteOffset, buffer.byteLength / 4);
-                const dest32 = new Uint32Array(rgba.buffer);
-                for (let i = 0; i < source32.length; i++) {
-                  const p = source32[i];
-                  dest32[i] = (p & 0xFF00FF00) | ((p & 0x00FF0000) >> 16) | ((p & 0x000000FF) << 16);
-                }
-                const imgData = new ImageData(rgba, width, height);
-                const bmp = await createImageBitmap(imgData);
-                frameCache.current[source.id] = bmp;
+              window.electronAPI.onVideoFrame(source.id, (buffer, width, height) => {
+                decodeNativeFrame(source.id, buffer, width, height);
               });
             } else {
               // WebRTC camera fallback (macOS or Windows when native C++ engine is absent)
               const startStream = (c: MediaStreamConstraints) => {
                 return navigator.mediaDevices.getUserMedia(c).then(async stream => {
+                  const shouldPause = isWindowHiddenRef.current && !generalSettingsRef.current.keepSources;
+                  if (shouldPause) {
+                    stream.getVideoTracks().forEach(track => { track.enabled = false; });
+                  }
                   const video = document.createElement('video');
                   video.srcObject = stream;
                   video.muted = true;
                   video.playsInline = true;
-                  await video.play();
+                  if (!shouldPause) await video.play();
                   frameCache.current[source.id] = video;
                 });
               };
@@ -445,17 +598,8 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
             : window.electronAPI.startScreen(source.displayId, source.id);
           startNative.then(async started => {
             if (started) {
-              window.electronAPI.onVideoFrame(source.id, async (buffer, width, height) => {
-                const rgba = new Uint8ClampedArray(buffer.length);
-                const source32 = new Uint32Array(buffer.buffer, buffer.byteOffset, buffer.byteLength / 4);
-                const dest32 = new Uint32Array(rgba.buffer);
-                for (let i = 0; i < source32.length; i++) {
-                  const p = source32[i];
-                  dest32[i] = (p & 0xFF00FF00) | ((p & 0x00FF0000) >> 16) | ((p & 0x000000FF) << 16);
-                }
-                const imgData = new ImageData(rgba, width, height);
-                const bmp = await createImageBitmap(imgData);
-                frameCache.current[source.id] = bmp;
+              window.electronAPI.onVideoFrame(source.id, (buffer, width, height) => {
+                decodeNativeFrame(source.id, buffer, width, height);
               });
             } else {
               // WebRTC screen fallback (macOS or Windows when native C++ engine is absent)
@@ -638,6 +782,9 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
         window.electronAPI.stopYouTube?.(sourceId).catch(() => {});
         window.electronAPI.stopWeb?.(sourceId).catch(() => {});
         const cached = frameCache.current[sourceId];
+        if (cached && typeof ImageBitmap !== 'undefined' && cached instanceof ImageBitmap) {
+          cached.close();
+        }
         if (cached && (cached as HTMLVideoElement).srcObject) {
           try {
             const stream = (cached as HTMLVideoElement).srcObject as MediaStream;
@@ -645,6 +792,11 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
             (cached as HTMLVideoElement).srcObject = null;
           } catch (e) {}
         }
+        const queued = frameQueueRef.current[sourceId];
+        if (queued && queued.length > 0) {
+          queued.forEach(bmp => bmp.close());
+        }
+        delete frameQueueRef.current[sourceId];
         activeStreams.current.delete(sourceId);
         delete frameCache.current[sourceId];
       }
@@ -763,11 +915,24 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
   // 2. Compositor Loop
   useEffect(() => {
     let animationId: number;
+    let backgroundTimerId: ReturnType<typeof setInterval> | null = null;
     
-    const render = () => {
-      if (!canvasRef.current || !activeScene) {
-        animationId = requestAnimationFrame(render);
-        return;
+    const renderFrame = () => {
+      if (!canvasRef.current || !activeScene) return;
+
+      // Promote next staged back-buffer frame per source when Double/Triple Buffering is active
+      if (generalSettingsRef.current.hwBufferMode !== 'Single Buffer') {
+        Object.keys(frameQueueRef.current).forEach((sid) => {
+          const queue = frameQueueRef.current[sid];
+          if (queue && queue.length > 0) {
+            const nextBmp = queue.shift()!;
+            const prev = frameCache.current[sid];
+            if (prev && typeof ImageBitmap !== 'undefined' && prev instanceof ImageBitmap) {
+              prev.close();
+            }
+            frameCache.current[sid] = nextBmp;
+          }
+        });
       }
 
       const now = performance.now();
@@ -785,10 +950,7 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
       if (canvas.width !== physicalWidth) canvas.width = physicalWidth;
       if (canvas.height !== physicalHeight) canvas.height = physicalHeight;
 
-      if (physicalWidth <= 0 || physicalHeight <= 0) {
-        animationId = requestAnimationFrame(render);
-        return;
-      }
+      if (physicalWidth <= 0 || physicalHeight <= 0) return;
 
       ctx.clearRect(0, 0, canvas.width, canvas.height);
 
@@ -814,7 +976,7 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
         s => s.visible && s.type === 'lower-third'
       );
       if (!hasPrimaryVisibleSource) {
-        drawEmptyPreviewOverlay(ctx, !hasVisibleLowerThird);
+        drawEmptyPreviewOverlay(ctx, !hasVisibleLowerThird && generalSettingsRef.current.showLogo);
       }
 
       // --- Phase 1: Draw clipped sources ---
@@ -1465,6 +1627,10 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
         drawTimeOverlays(ctx, timeStateRef.current, 1920, 1080);
       }
 
+      if (hasPrimaryVisibleSource && generalSettingsRef.current.showLogo) {
+        drawCornerLogoWatermark(ctx);
+      }
+
       ctx.restore(); // End clipping
 
       // Phase 2: Draw UI Overlays (Handles)
@@ -1523,12 +1689,40 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
       }
 
       ctx.restore(); // Restore root transform
-
-      animationId = requestAnimationFrame(render);
     };
 
-    animationId = requestAnimationFrame(render);
-    return () => cancelAnimationFrame(animationId);
+    const rafLoop = () => {
+      renderFrame();
+      animationId = requestAnimationFrame(rafLoop);
+    };
+
+    const syncBackgroundTicker = () => {
+      const needsBgTicker = isWindowHiddenRef.current && generalSettingsRef.current.keepSources;
+      if (needsBgTicker && !backgroundTimerId) {
+        backgroundTimerId = setInterval(() => {
+          if (isWindowHiddenRef.current && generalSettingsRef.current.keepSources) {
+            renderFrame();
+          }
+        }, 33);
+      } else if (!needsBgTicker && backgroundTimerId) {
+        clearInterval(backgroundTimerId);
+        backgroundTimerId = null;
+      }
+    };
+
+    window.addEventListener(GENERAL_SETTINGS_EVENT, syncBackgroundTicker);
+    window.addEventListener('mystudio-window-visibility', syncBackgroundTicker);
+    document.addEventListener('visibilitychange', syncBackgroundTicker);
+    syncBackgroundTicker();
+
+    animationId = requestAnimationFrame(rafLoop);
+    return () => {
+      cancelAnimationFrame(animationId);
+      if (backgroundTimerId) clearInterval(backgroundTimerId);
+      window.removeEventListener(GENERAL_SETTINGS_EVENT, syncBackgroundTicker);
+      window.removeEventListener('mystudio-window-visibility', syncBackgroundTicker);
+      document.removeEventListener('visibilitychange', syncBackgroundTicker);
+    };
   }, [activeScene, selectedSourceId]);
 
   // 3. Mouse Interactions (Drag & Resize)
@@ -2243,7 +2437,7 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
               disabled={!selectedSource.currentPage || selectedSource.currentPage <= 1}
               onClick={() => dispatch({ type: 'UPDATE_SOURCE', payload: { sceneId: activeScene!.id, sourceId: selectedSource.id, updates: { currentPage: (selectedSource.currentPage || 1) - 1, scrollOffset: 0 } } })}
               className="flex items-center justify-center w-8 h-8 bg-[#424953] text-[#d1d5db] rounded-md hover:bg-[#4a5159] disabled:opacity-40 transition-colors"
-              title="Previous Page"
+              title={t('Previous Page')}
             >
               <svg className="w-3.5 h-3.5" fill="currentColor" viewBox="0 0 16 16"><path d="M4 2v12h2.5V2H4zm8 12L6.5 8 12 2v12z"/></svg>
             </button>
@@ -2251,7 +2445,7 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
             <button 
               onClick={() => togglePlay(selectedSource.id)}
               className="flex items-center justify-center w-8 h-8 bg-[#424953] text-[#d1d5db] rounded-md hover:bg-[#4a5159] transition-colors"
-              title={playingSources.has(selectedSource.id) ? "Pause Slideshow" : "Play Slideshow"}
+              title={playingSources.has(selectedSource.id) ? t('Pause Slideshow') : t('Play Slideshow')}
             >
               {playingSources.has(selectedSource.id) ? (
                 <svg className="w-3.5 h-3.5" fill="currentColor" viewBox="0 0 16 16"><path d="M4 2h2.5v12H4V2zm5.5 0H12v12H9.5V2z"/></svg>
@@ -2264,7 +2458,7 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
               disabled={!selectedSource.totalPages || (selectedSource.currentPage || 1) >= selectedSource.totalPages}
               onClick={() => dispatch({ type: 'UPDATE_SOURCE', payload: { sceneId: activeScene!.id, sourceId: selectedSource.id, updates: { currentPage: (selectedSource.currentPage || 1) + 1, scrollOffset: 0 } } })}
               className="flex items-center justify-center w-8 h-8 bg-[#424953] text-[#d1d5db] rounded-md hover:bg-[#4a5159] disabled:opacity-40 transition-colors"
-              title="Next Page"
+              title={t('Next Page')}
             >
               <svg className="w-3.5 h-3.5" fill="currentColor" viewBox="0 0 16 16"><path d="M12 2v12H9.5V2H12zM4 2l5.5 6L4 14V2z"/></svg>
             </button>
@@ -2296,7 +2490,7 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
               type="button"
               onClick={() => window.electronAPI.prevPowerPointSlide(selectedSource.id)}
               className="flex items-center justify-center w-8 h-8 bg-[#424953] text-[#d1d5db] rounded-md hover:bg-[#4a5159] active:scale-95 transition-all cursor-pointer"
-              title="Previous Slide"
+              title={t('Previous Slide')}
             >
               <svg className="w-3.5 h-3.5" fill="currentColor" viewBox="0 0 16 16"><path d="M4 2v12h2.5V2H4zm8 12L6.5 8 12 2v12z"/></svg>
             </button>
@@ -2305,7 +2499,7 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
               type="button"
               onClick={() => togglePlay(selectedSource.id)}
               className="flex items-center justify-center w-8 h-8 bg-[#424953] text-[#d1d5db] rounded-md hover:bg-[#4a5159] active:scale-95 transition-all cursor-pointer"
-              title={playingSources.has(selectedSource.id) ? "Pause Slideshow" : "Play Slideshow"}
+              title={playingSources.has(selectedSource.id) ? t('Pause Slideshow') : t('Play Slideshow')}
             >
               {playingSources.has(selectedSource.id) ? (
                 <svg className="w-3.5 h-3.5" fill="currentColor" viewBox="0 0 16 16"><path d="M4 2h2.5v12H4V2zm5.5 0H12v12H9.5V2z"/></svg>
@@ -2318,7 +2512,7 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
               type="button"
               onClick={() => window.electronAPI.nextPowerPointSlide(selectedSource.id)}
               className="flex items-center justify-center w-8 h-8 bg-[#424953] text-[#d1d5db] rounded-md hover:bg-[#4a5159] active:scale-95 transition-all cursor-pointer"
-              title="Next Slide"
+              title={t('Next Slide')}
             >
               <svg className="w-3.5 h-3.5" fill="currentColor" viewBox="0 0 16 16"><path d="M12 2v12H9.5V2H12zM4 2l5.5 6L4 14V2z"/></svg>
             </button>
@@ -3360,7 +3554,7 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
       {/* Helper overlay when no scene */}
       {!activeScene && (
         <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-          <span className="text-white/50 font-medium tracking-wide">Create or select a preset to begin</span>
+          <span className="text-white/50 font-medium tracking-wide">{t('Create or select a preset to begin')}</span>
         </div>
       )}
     </div>

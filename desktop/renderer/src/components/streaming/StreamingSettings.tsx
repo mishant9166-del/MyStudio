@@ -1,10 +1,12 @@
 import React, { useState, useEffect } from 'react';
+import { useLanguage } from '../../context/LanguageContext';
 
 interface Props {
   onClose: () => void;
 }
 
 export const StreamingSettings: React.FC<Props> = ({ onClose }) => {
+  const { t } = useLanguage();
   const [platform, setPlatform] = useState('custom');
   const [serverUrl, setServerUrl] = useState('rtmp://a.rtmp.youtube.com/live2');
   const [streamKey, setStreamKey] = useState('');
@@ -63,7 +65,7 @@ export const StreamingSettings: React.FC<Props> = ({ onClose }) => {
       <div className="h-12 border-b border-slate-100 flex items-center justify-between px-4 shrink-0 bg-slate-50">
         <h2 className="text-sm font-semibold text-slate-800 flex items-center">
           <svg className="w-4 h-4 text-blue-500 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5.121 17.804A13.937 13.937 0 0112 16c2.5 0 4.847.655 6.879 1.804M15 10a3 3 0 11-6 0 3 3 0 016 0zm6 2a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
-          Streaming Settings
+          {t('Streaming Settings')}
         </h2>
         <button onClick={onClose} className="text-slate-400 hover:text-slate-600 transition-colors p-1">
           <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>
@@ -74,21 +76,21 @@ export const StreamingSettings: React.FC<Props> = ({ onClose }) => {
         
         {/* Destination */}
         <div>
-          <label className="block text-xs font-bold text-slate-400 uppercase tracking-wider mb-2">Destination</label>
+          <label className="block text-xs font-bold text-slate-400 uppercase tracking-wider mb-2">{t('Destination')}</label>
           <select 
             value={platform}
             onChange={e => setPlatform(e.target.value)}
             className="w-full bg-slate-50 border border-slate-200 text-slate-700 rounded p-2 text-sm focus:outline-none focus:border-[#00B4FF]"
           >
-            <option value="custom">Custom RTMP</option>
-            <option value="youtube">YouTube (RTMP)</option>
+            <option value="custom">{t('Custom RTMP')}</option>
+            <option value="youtube">{t('YouTube (RTMP)')}</option>
             <option value="twitch">Twitch</option>
           </select>
         </div>
 
         {/* Server URL */}
         <div>
-          <label className="block text-xs font-bold text-slate-400 uppercase tracking-wider mb-2">Server URL</label>
+          <label className="block text-xs font-bold text-slate-400 uppercase tracking-wider mb-2">{t('Server URL')}</label>
           <input 
             type="text"
             value={serverUrl}
@@ -100,7 +102,7 @@ export const StreamingSettings: React.FC<Props> = ({ onClose }) => {
 
         {/* Stream Key */}
         <div>
-          <label className="block text-xs font-bold text-slate-400 uppercase tracking-wider mb-2">Stream Key</label>
+          <label className="block text-xs font-bold text-slate-400 uppercase tracking-wider mb-2">{t('Stream Key')}</label>
           <div className="flex gap-2">
             <input 
               type={showKey ? "text" : "password"}
@@ -123,13 +125,13 @@ export const StreamingSettings: React.FC<Props> = ({ onClose }) => {
               </svg>
             </button>
           </div>
-          <p className="text-[10px] text-slate-400 mt-1">Stored securely in OS Credential Manager.</p>
+          <p className="text-[10px] text-slate-400 mt-1">{t('Stored securely in OS Credential Manager.')}</p>
         </div>
 
         {/* Video & Audio Bitrate */}
         <div className="grid grid-cols-2 gap-4 pt-4 border-t border-slate-100">
           <div>
-            <label className="block text-xs font-bold text-slate-400 uppercase tracking-wider mb-2">Video Bitrate (Kbps)</label>
+            <label className="block text-xs font-bold text-slate-400 uppercase tracking-wider mb-2">{t('Video Bitrate (Kbps)')}</label>
             <input 
               type="number"
               value={videoBitrate}
@@ -138,7 +140,7 @@ export const StreamingSettings: React.FC<Props> = ({ onClose }) => {
             />
           </div>
           <div>
-            <label className="block text-xs font-bold text-slate-400 uppercase tracking-wider mb-2">Audio Bitrate (Kbps)</label>
+            <label className="block text-xs font-bold text-slate-400 uppercase tracking-wider mb-2">{t('Audio Bitrate (Kbps)')}</label>
             <select 
               value={audioBitrate}
               onChange={e => setAudioBitrate(e.target.value)}
@@ -154,7 +156,7 @@ export const StreamingSettings: React.FC<Props> = ({ onClose }) => {
         {/* Resolution & FPS */}
         <div className="grid grid-cols-2 gap-4">
           <div>
-            <label className="block text-xs font-bold text-slate-400 uppercase tracking-wider mb-2">Resolution</label>
+            <label className="block text-xs font-bold text-slate-400 uppercase tracking-wider mb-2">{t('Resolution')}</label>
             <select 
               value={resolution}
               onChange={e => setResolution(e.target.value)}
@@ -186,7 +188,7 @@ export const StreamingSettings: React.FC<Props> = ({ onClose }) => {
           disabled={isSaving}
           className="w-full bg-blue-500 hover:bg-blue-600 disabled:opacity-50 text-white font-semibold py-2.5 rounded text-sm transition-colors shadow-sm"
         >
-          {isSaving ? 'Saving...' : 'Save Settings'}
+          {isSaving ? t('Saving...') : t('Save Settings')}
         </button>
 
       </div>

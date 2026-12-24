@@ -25,9 +25,30 @@ import { StreamingProvider } from './context/StreamingContext';
 import { VirtualCameraProvider } from './context/VirtualCameraContext';
 import { FilterProvider } from './context/FilterContext';
 import { TimeProvider } from './context/TimeContext';
-import { useState, useEffect } from 'react';
+import { LanguageProvider } from './context/LanguageContext';
+import { useState, useEffect, useCallback, useRef } from 'react';
 
 type SidebarTab = 'presets' | 'audio' | 'effects' | 'time' | 'background' | 'lowerthirds' | 'magic' | 'gallery' | 'arrangement' | 'sources' | 'settings' | 'streaming' | 'vcam' | null;
+
+export interface AccountLicenseInfo {
+  status: string;
+  account_status?: 'Active' | 'Blocked';
+  plan?: string;
+  plan_status?: string;
+  expiry_date?: string;
+  user_name?: string;
+  user_email?: string;
+  user_phone?: string;
+}
+
+function getOrCreateDeviceId(): string {
+  let deviceId = localStorage.getItem('device_id');
+  if (!deviceId) {
+    deviceId = 'DEV-' + Math.random().toString(36).substring(2, 12).toUpperCase();
+    localStorage.setItem('device_id', deviceId);
+  }
+  return deviceId;
+}
 
 function App() {
   const [selectedSourceId, setSelectedSourceId] = useState<string | null>(null);
@@ -53,15 +74,90 @@ function App() {
     }
     return null;
   });
+  const [accountLicense, setAccountLicense] = useState<AccountLicenseInfo | null>(null);
+  const activeUserIdRef = useRef<string | undefined>(user?.user_id);
 
   const handleSetUser = (newUser: { name: string, email?: string, phone?: string, user_id?: string } | null) => {
+    activeUserIdRef.current = newUser?.user_id;
     setUser(newUser);
+    setAccountLicense(null);
     if (newUser) {
       localStorage.setItem('mystudio_user', JSON.stringify(newUser));
     } else {
       localStorage.removeItem('mystudio_user');
     }
   };
+
+  const refreshAccountStatus = useCallback(async () => {
+    const currentUserId = user?.user_id;
+    if (!currentUserId) {
+      setAccountLicense(null);
+      return null;
+    }
+
+    try {
+      const res = await fetch('http://localhost:3001/v1/verify-license', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          user_id: currentUserId,
+          device_id: getOrCreateDeviceId(),
+          software_version: '1.0.0'
+        })
+      });
+      if (!res.ok) return null;
+      const data: AccountLicenseInfo = await res.json();
+      if (activeUserIdRef.current !== currentUserId) return null;
+      setAccountLicense(data);
+
+      // Keep cached user profile details synced if updated on server
+      if (data.user_name || data.user_email !== undefined || data.user_phone !== undefined) {
+        setUser(prev => {
+          if (!prev || prev.user_id !== currentUserId) return prev;
+          const nextName = data.user_name || prev.name;
+          const nextEmail = data.user_email ?? prev.email;
+          const nextPhone = data.user_phone ?? prev.phone;
+          if (nextName === prev.name && nextEmail === prev.email && nextPhone === prev.phone) {
+            return prev;
+          }
+          const updated = { ...prev, name: nextName, email: nextEmail, phone: nextPhone };
+          localStorage.setItem('mystudio_user', JSON.stringify(updated));
+          return updated;
+        });
+      }
+      return data;
+    } catch {
+      return null;
+    }
+  }, [user?.user_id]);
+
+  // Automatically sync account block/unblock & plan changes without manual refresh
+  useEffect(() => {
+    activeUserIdRef.current = user?.user_id;
+    if (!user?.user_id) {
+      setAccountLicense(user ? { status: 'No License', account_status: 'Active', plan: 'No Active Plan', plan_status: 'No License' } : null);
+      return;
+    }
+
+    refreshAccountStatus();
+    const pollInterval = window.setInterval(refreshAccountStatus, 3000);
+    const handleWindowFocus = () => { refreshAccountStatus(); };
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') refreshAccountStatus();
+    };
+    window.addEventListener('focus', handleWindowFocus);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      window.clearInterval(pollInterval);
+      window.removeEventListener('focus', handleWindowFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [user?.user_id, refreshAccountStatus]);
+
+  const isAccountBlocked =
+    accountLicense?.account_status === 'Blocked' ||
+    accountLicense?.status === 'BLOCKED_BY_ADMIN';
 
   useEffect(() => {
     if (leftSidebarTab === 'sources') {
@@ -107,7 +203,8 @@ function App() {
   );
 
   return (
-    <VirtualCameraProvider>
+    <LanguageProvider>
+      <VirtualCameraProvider>
       <StreamingProvider>
         <RecordingProvider>
           <AudioProvider>
@@ -118,6 +215,7 @@ function App() {
                   header={<Header 
                     selectedSourceId={selectedSourceId} 
                     user={user}
+                    isBlocked={isAccountBlocked}
                     isDarkMode={isDarkMode}
                     onToggleTheme={() => setIsDarkMode(prev => !prev)}
                     onOpenAuth={(mode) => {
@@ -142,6 +240,8 @@ function App() {
                 {isSettingsModalOpen && <SettingsModal 
                   initialTab={settingsTab}
                   user={user}
+                  externalLicenseInfo={accountLicense}
+                  onRefreshLicense={refreshAccountStatus}
                   onSuccess={handleSetUser}
                   onClose={() => setIsSettingsModalOpen(false)} 
                   onOpenAuth={(mode) => {
@@ -163,7 +263,8 @@ function App() {
         </AudioProvider>
         </RecordingProvider>
       </StreamingProvider>
-    </VirtualCameraProvider>
+      </VirtualCameraProvider>
+    </LanguageProvider>
   );
 }
 

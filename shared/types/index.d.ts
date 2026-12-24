@@ -264,7 +264,6 @@ declare global {
       controlYouTube?: (sourceId: string, action: 'play' | 'pause' | 'mute' | 'unmute' | 'restart' | 'seek' | 'seekRelative' | 'volume' | 'speed' | 'loop' | 'goLive' | 'skipAd', value?: number | boolean) => Promise<void>;
       onYouTubeFrame?: (callback: (sourceId: string, jpegBytes: Uint8Array) => void) => () => void;
       onYouTubeStatus?: (callback: (sourceId: string, status: { currentTime: number; duration: number; seekStart: number; seekEnd: number; paused: boolean; muted: boolean; volume: number; playbackRate: number; loop: boolean; isLive: boolean; isAtLiveEdge: boolean; adShowing?: boolean }) => void) => () => void;
-
       startWeb?: (sourceId: string, url: string) => Promise<boolean>;
       stopWeb?: (sourceId: string) => Promise<void>;
       controlWeb?: (sourceId: string, action: 'reload' | 'back' | 'forward' | 'mute' | 'unmute' | 'navigate', value?: string | boolean) => Promise<void>;

@@ -5,6 +5,7 @@ import {
   Image as ImageIcon, FileText, Video, Monitor, Type, PlaySquare, Link2
 } from 'lucide-react';
 import { useScenes } from '../../context/SceneContext';
+import { useLanguage } from '../../context/LanguageContext';
 
 interface Props {
   selectedSourceId?: string | null;
@@ -50,6 +51,7 @@ const PresetFolderIcon = ({ active }: { active: boolean }) => (
 
 export const PresetsPanel = ({ selectedSourceId, onSelectSource }: Props) => {
   const { state, dispatch, activeScene } = useScenes();
+  const { t } = useLanguage();
   const [editingSceneId, setEditingSceneId] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
   const [menuSceneId, setMenuSceneId] = useState<string | null>(null);
@@ -113,8 +115,8 @@ export const PresetsPanel = ({ selectedSourceId, onSelectSource }: Props) => {
     <PanelContainer>
       {/* PRESETS SECTION HEADER */}
       <div className="flex items-center justify-between px-2.5 py-2 border-b border-slate-100 dark:border-[#2A2D34]">
-        <h2 className="text-[10.5px] font-semibold text-slate-800 dark:text-slate-100 uppercase tracking-wider">PRESETS</h2>
-        <button onClick={handleAddPreset} className="text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white transition-colors p-0.5 rounded-md hover:bg-slate-100 dark:hover:bg-[#252830] cursor-pointer" title="Add Preset">
+        <h2 className="text-[10.5px] font-semibold text-slate-800 dark:text-slate-100 uppercase tracking-wider">{t('PRESETS')}</h2>
+        <button onClick={handleAddPreset} className="text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white transition-colors p-0.5 rounded-md hover:bg-slate-100 dark:hover:bg-[#252830] cursor-pointer" title={t('Add Preset')}>
           <Plus className="w-3.5 h-3.5" strokeWidth={2.2} />
         </button>
       </div>
@@ -160,7 +162,7 @@ export const PresetsPanel = ({ selectedSourceId, onSelectSource }: Props) => {
                     <button 
                       onClick={(e) => startEditing(e, scene.id, scene.name)}
                       className="text-slate-500 hover:text-[#4338CA] p-1 rounded-md transition-colors"
-                      title="Rename Preset"
+                      title={t('Rename Preset')}
                     >
                       <Pencil className="w-3.5 h-3.5" strokeWidth={1.75} />
                     </button>
@@ -172,7 +174,7 @@ export const PresetsPanel = ({ selectedSourceId, onSelectSource }: Props) => {
                       className={`w-5 h-5 rounded-full flex items-center justify-center transition-colors ${
                         isActive ? 'bg-[#DCE0FA] hover:bg-[#CBD2F8] text-slate-700 dark:bg-[#2F333B] dark:hover:bg-[#3A3F49] dark:text-slate-200' : 'bg-slate-100 hover:bg-slate-200 text-slate-600 dark:bg-[#23262B] dark:hover:bg-[#2F333B] dark:text-slate-300'
                       }`}
-                      title="More options"
+                      title={t('More options')}
                     >
                       <MoreHorizontal className="w-3 h-3" strokeWidth={2} />
                     </button>
@@ -190,7 +192,7 @@ export const PresetsPanel = ({ selectedSourceId, onSelectSource }: Props) => {
                           }}
                           className="w-full text-left px-3 py-1.5 hover:bg-slate-50 dark:hover:bg-[#2A2D34] text-slate-700 dark:text-slate-200 cursor-pointer"
                         >
-                          Rename
+                          {t('Rename')}
                         </button>
                         <button
                           onClick={(e) => {
@@ -199,7 +201,7 @@ export const PresetsPanel = ({ selectedSourceId, onSelectSource }: Props) => {
                           }}
                           className="w-full text-left px-3 py-1.5 hover:bg-red-50 dark:hover:bg-red-950/40 text-red-600 cursor-pointer"
                         >
-                          Delete
+                          {t('Delete')}
                         </button>
                       </div>
                     )}
@@ -218,7 +220,7 @@ export const PresetsPanel = ({ selectedSourceId, onSelectSource }: Props) => {
                     <div className="w-3.5 h-3.5 mr-1.5 border-[1.5px] border-[#4F46E5] dark:border-[#00C4CC] rounded-[4px] flex items-center justify-center text-[#4F46E5] dark:text-[#00C4CC] bg-indigo-50/40 dark:bg-cyan-500/10">
                       <Plus className="w-2.5 h-2.5" strokeWidth={2.5} />
                     </div>
-                    <span>Add new layer</span>
+                    <span>{t('Add new layer')}</span>
                   </div>
                   
                   {/* Layers List */}
@@ -243,7 +245,7 @@ export const PresetsPanel = ({ selectedSourceId, onSelectSource }: Props) => {
                         <button 
                           onClick={(e) => toggleLock(e, scene.id, source.id, !!source.locked)}
                           className={`p-0.5 hover:text-slate-600 ${source.locked ? 'text-slate-500' : 'text-slate-400'}`}
-                          title={source.locked ? 'Unlock layer' : 'Lock layer'}
+                          title={source.locked ? t('Unlock layer') : t('Lock layer')}
                         >
                           {source.locked ? (
                             <Lock className="w-3.5 h-3.5" />
@@ -254,7 +256,7 @@ export const PresetsPanel = ({ selectedSourceId, onSelectSource }: Props) => {
                         <button 
                           onClick={(e) => deleteSource(e, scene.id, source.id)}
                           className="text-slate-400 hover:text-red-500 p-0.5"
-                          title="Delete layer"
+                          title={t('Delete layer')}
                         >
                           <XCircle className="w-4 h-4 fill-current text-white" strokeWidth={1.5} />
                         </button>

@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { useScenes } from '../../context/SceneContext';
+import { useLanguage } from '../../context/LanguageContext';
 import type { SceneSource, CameraDevice, DisplayDevice } from '../../../../../shared/types';
 import { v4 as uuidv4 } from 'uuid';
 
@@ -34,6 +35,7 @@ interface Props {
 
 export const SourcePanel = ({ selectedSourceId, onSelectSource, onBack }: Props) => {
   const { dispatch, activeScene } = useScenes();
+  const { t } = useLanguage();
   const [menuPos, setMenuPos] = useState<{ x: number; y: number } | null>(null);
   const [cameras, setCameras] = useState<CameraDevice[]>([]);
   const [displays, setDisplays] = useState<DisplayDevice[]>([]);
@@ -60,7 +62,7 @@ export const SourcePanel = ({ selectedSourceId, onSelectSource, onBack }: Props)
   }, []);
 
   if (!activeScene) {
-    return <div className="p-4 text-slate-400 text-sm">Select a preset first.</div>;
+    return <div className="p-4 text-slate-400 text-sm">{t('Select a preset first.')}</div>;
   }
 
   const handleAddCamera = (device: CameraDevice) => {
@@ -351,26 +353,26 @@ export const SourcePanel = ({ selectedSourceId, onSelectSource, onBack }: Props)
   const menuItems: ContextMenuItem[] = [
     {
       id: 'cat-media',
-      label: 'MEDIA',
+      label: t('MEDIA'),
       type: 'category'
     },
     {
       id: 'images',
-      label: 'Images & Videos',
+      label: t('Images & Videos'),
       icon: <ImageIcon className="text-emerald-500" />,
       showChevron: true,
       onClick: handleAddImage
     },
     {
       id: 'powerpoint',
-      label: 'PowerPoint',
+      label: t('PowerPoint'),
       icon: <Presentation className="text-orange-500" />,
       showChevron: true,
       onClick: handleAddPowerPoint
     },
     {
       id: 'pdf',
-      label: 'PDF',
+      label: t('PDF'),
       icon: <FileText className="text-red-500" />,
       showChevron: true,
       onClick: handleAddPdf
@@ -378,57 +380,57 @@ export const SourcePanel = ({ selectedSourceId, onSelectSource, onBack }: Props)
     { id: 'sep-media', label: '-', type: 'separator' },
     {
       id: 'cat-live',
-      label: 'LIVE INPUTS',
+      label: t('LIVE INPUTS'),
       type: 'category'
     },
     {
       id: 'ndi',
-      label: 'NDI® Input',
+      label: t('NDI® Input'),
       icon: <Network className="text-slate-700 dark:text-slate-300" />,
-      items: [{ id: 'ndi-empty', label: 'No NDI Sources Found' }]
+      items: [{ id: 'ndi-empty', label: t('No NDI Sources Found') }]
     },
     {
       id: 'mobile',
-      label: 'Mobile Device',
+      label: t('Mobile Device'),
       icon: <Smartphone className="text-[#0066FF]" />,
       showChevron: true
     },
     {
       id: 'ip-cameras',
-      label: 'IP Cameras',
+      label: t('IP Cameras'),
       icon: <Video className="text-[#0066FF]" />,
-      items: [{ id: 'ip-empty', label: 'No IP Cameras' }]
+      items: [{ id: 'ip-empty', label: t('No IP Cameras') }]
     },
     {
       id: 'cameras',
-      label: 'Cameras',
+      label: t('Cameras'),
       icon: <Video className="text-[#0088FF]" />,
       items: cameras.length ? cameras.map(c => ({
         id: c.id,
         label: c.name,
         onClick: () => handleAddCamera(c)
-      })) : [{ id: 'no-cam', label: 'No cameras found' }]
+      })) : [{ id: 'no-cam', label: t('No cameras found') }]
     },
     {
       id: 'desktop',
-      label: 'Desktop',
+      label: t('Desktop'),
       icon: <Monitor className="text-[#0088FF]" />,
       items: [
         {
           id: 'desktop-area',
-          label: 'Custom Area...',
+          label: t('Custom Area...'),
           onClick: () => { void handleAddScreenArea(); }
         },
         {
           id: 'desktop-windows',
-          label: 'App Window',
+          label: t('App Window'),
           items: windows.length
             ? windows.map(w => ({
                 id: `win-${w.id}`,
                 label: w.name,
                 onClick: () => handleAddWindow(w)
               }))
-            : [{ id: 'no-win', label: 'No windows found' }]
+            : [{ id: 'no-win', label: t('No windows found') }]
         },
         { id: 'sep-desktop-disp', label: '-', type: 'separator' as const },
         ...(displays.length
@@ -437,18 +439,18 @@ export const SourcePanel = ({ selectedSourceId, onSelectSource, onBack }: Props)
               label: d.name,
               onClick: () => handleAddDisplay(d)
             }))
-          : [{ id: 'no-disp', label: 'No displays found' }])
+          : [{ id: 'no-disp', label: t('No displays found') }])
       ]
     },
     { id: 'sep-live', label: '-', type: 'separator' },
     {
       id: 'cat-streaming',
-      label: 'STREAMING',
+      label: t('STREAMING'),
       type: 'category'
     },
     {
       id: 'youtube',
-      label: 'YouTube URL',
+      label: t('YouTube URL'),
       icon: <PlaySquare className="text-red-600" />,
       showChevron: true,
       onClick: () => {
@@ -459,7 +461,7 @@ export const SourcePanel = ({ selectedSourceId, onSelectSource, onBack }: Props)
     },
     {
       id: 'web',
-      label: 'Web Source URL',
+      label: t('Web Source URL'),
       icon: <Link2 className="text-[#0066FF]" />,
       showChevron: true,
       onClick: () => {
@@ -470,38 +472,38 @@ export const SourcePanel = ({ selectedSourceId, onSelectSource, onBack }: Props)
     },
     {
       id: 'rtmp',
-      label: 'RTMP Servers',
+      label: t('RTMP Servers'),
       icon: <Radio className="text-orange-500" />,
-      items: [{ id: 'rtmp-start', label: 'Start RTMP Server' }]
+      items: [{ id: 'rtmp-start', label: t('Start RTMP Server') }]
     },
     {
       id: 'game',
-      label: 'Game',
+      label: t('Game'),
       icon: <Gamepad2 className="text-amber-500" />,
-      items: [{ id: 'game-empty', label: 'No games running' }]
+      items: [{ id: 'game-empty', label: t('No games running') }]
     },
     { id: 'sep-streaming', label: '-', type: 'separator' },
     {
       id: 'cat-other',
-      label: 'OTHER',
+      label: t('OTHER'),
       type: 'category'
     },
     {
       id: 'color',
-      label: 'Color Source',
+      label: t('Color Source'),
       icon: <Palette className="text-indigo-500" />,
-      items: [{ id: 'solid-color', label: 'Solid Color' }]
+      items: [{ id: 'solid-color', label: t('Solid Color') }]
     },
     { id: 'sep-other', label: '-', type: 'separator' },
     {
       id: 'manage',
-      label: 'Manage Layers',
+      label: t('Manage Layers'),
       icon: <Layers className="text-slate-600 dark:text-slate-300" />,
-      items: [{ id: 'clear', label: 'Clear all layers' }]
+      items: [{ id: 'clear', label: t('Clear all layers') }]
     },
     {
       id: 'props',
-      label: 'Properties',
+      label: t('Properties'),
       icon: <Settings className="text-slate-600 dark:text-slate-300" />,
       showChevron: true
     }

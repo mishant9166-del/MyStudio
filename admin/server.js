@@ -1,4 +1,6 @@
 require('dotenv').config();
+const dns = require('dns');
+dns.setDefaultResultOrder('ipv4first');
 const express = require('express');
 const cors = require('cors');
 const mongoose = require('mongoose');
@@ -40,6 +42,13 @@ const generateId = () => Math.random().toString(36).substring(2, 10);
 async function handleOAuthLogin(profile, email, done) {
     try {
         if (!email) email = `${profile.id}@oauth.mystudio.com`;
+        if (mongoose.connection.readyState !== 1) {
+            return done(null, {
+                name: profile.displayName || profile.username || 'OAuth User',
+                email: email,
+                user_id: `OAUTH-${profile.id}`
+            });
+        }
         let user = await User.findOne({ email });
         if (!user) {
             user = new User({
@@ -94,10 +103,20 @@ passport.use(new TwitterStrategy({
 
 const PORT = process.env.PORT || 3000;
 
-// Connect to MongoDB
-mongoose.connect(process.env.MONGODB_URI || 'mongodb://localhost:27017/mystudio')
+// Connect to MongoDB (with public DNS fallback for macOS/router SRV lookup failures)
+const mongoUri = process.env.MONGODB_URI || 'mongodb://localhost:27017/mystudio';
+mongoose.connect(mongoUri)
   .then(() => console.log('Connected to MongoDB'))
-  .catch(err => console.error('Could not connect to MongoDB:', err));
+  .catch(async (err) => {
+    console.warn('MongoDB initial connect failed, retrying with public DNS...', err.code || err.message);
+    try {
+      dns.setServers(['8.8.8.8', '1.1.1.1']);
+      await mongoose.connect(mongoUri);
+      console.log('Connected to MongoDB (via fallback DNS)');
+    } catch (retryErr) {
+      console.error('Could not connect to MongoDB (OAuth will continue in fallback mode):', retryErr.message);
+    }
+  });
 
 async function logActivity(title, description, type = 'primary') {
     try {
@@ -113,53 +132,368 @@ async function logActivity(title, description, type = 'primary') {
 // ==========================================
 
 // --- Authentication ---
+// Pending browser OAuth sessions for desktop polling
+const pendingOAuthSessions = new Map();
+const OAUTH_SESSION_TTL_MS = 10 * 60 * 1000;
+
+function cleanupExpiredOAuthSessions() {
+    const cutoff = Date.now() - OAUTH_SESSION_TTL_MS;
+    for (const [id, entry] of pendingOAuthSessions.entries()) {
+        if (entry.createdAt < cutoff) {
+            pendingOAuthSessions.delete(id);
+        }
+    }
+}
+
+function escapeHtml(value) {
+    return String(value || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+function getOAuthSessionId(req) {
+    const stateId = typeof req.query.state === 'string' ? req.query.state.trim() : '';
+    const sessionId = typeof req.session?.oauthSessionId === 'string' ? req.session.oauthSessionId : '';
+    return stateId || sessionId || '';
+}
+
+function resolveOAuthSessionId(req, explicitSessionId = '') {
+    const direct = explicitSessionId || getOAuthSessionId(req);
+    if (direct) return direct;
+
+    // Fallback: match the most recent active pending browser OAuth session
+    let latestId = '';
+    let latestTime = 0;
+    for (const [id, entry] of pendingOAuthSessions.entries()) {
+        if (entry.status === 'pending' && entry.createdAt >= latestTime) {
+            latestTime = entry.createdAt;
+            latestId = id;
+        }
+    }
+    return latestId;
+}
+
+function startOAuth(provider, authOptions = {}) {
+    return (req, res, next) => {
+        const sessionId = typeof req.query.sessionId === 'string' ? req.query.sessionId.trim() : '';
+        const options = sessionId && provider !== 'twitter'
+            ? { ...authOptions, state: sessionId }
+            : authOptions;
+
+        if (sessionId) {
+            cleanupExpiredOAuthSessions();
+            pendingOAuthSessions.set(sessionId, { status: 'pending', createdAt: Date.now() });
+            console.log(`[OAuth] Started ${provider} session: ${sessionId}`);
+            if (req.session) {
+                req.session.oauthSessionId = sessionId;
+                return req.session.save(() => {
+                    passport.authenticate(provider, options)(req, res, next);
+                });
+            }
+        }
+        passport.authenticate(provider, options)(req, res, next);
+    };
+}
+
+function handleOAuthCallback(provider) {
+    return (req, res, next) => {
+        const savedSessionId = getOAuthSessionId(req);
+        passport.authenticate(provider, (err, user, info) => {
+            const activeSessionId = resolveOAuthSessionId(req, savedSessionId);
+            if (err || !user) {
+                const errMsg = err?.message || info?.message || 'Authentication failed';
+                return renderAuthFailure(req, res, errMsg, activeSessionId);
+            }
+            req.logIn(user, { keepSessionInfo: true }, (loginErr) => {
+                if (loginErr) {
+                    return renderAuthFailure(req, res, loginErr.message || 'Authentication failed', activeSessionId);
+                }
+                return renderAuthSuccess(req, res, activeSessionId);
+            });
+        })(req, res, next);
+    };
+}
+
 // OAuth Routes
-app.get('/v1/auth/google', passport.authenticate('google', { scope: ['profile', 'email'] }));
-app.get('/v1/auth/google/callback', 
-    passport.authenticate('google', { failureRedirect: '/v1/auth/fail' }),
-    (req, res) => renderAuthSuccess(req, res)
-);
+app.get('/v1/auth/google', startOAuth('google', { scope: ['profile', 'email'] }));
+app.get('/v1/auth/google/callback', handleOAuthCallback('google'));
 
-app.get('/v1/auth/facebook', passport.authenticate('facebook', { scope: ['email'] }));
-app.get('/v1/auth/facebook/callback', 
-    passport.authenticate('facebook', { failureRedirect: '/v1/auth/fail' }),
-    (req, res) => renderAuthSuccess(req, res)
-);
+app.get('/v1/auth/facebook', startOAuth('facebook', { scope: ['email'] }));
+app.get('/v1/auth/facebook/callback', handleOAuthCallback('facebook'));
 
-app.get('/v1/auth/twitter', passport.authenticate('twitter'));
-app.get('/v1/auth/twitter/callback', 
-    passport.authenticate('twitter', { failureRedirect: '/v1/auth/fail' }),
-    (req, res) => renderAuthSuccess(req, res)
-);
+app.get('/v1/auth/twitter', startOAuth('twitter'));
+app.get('/v1/auth/twitter/callback', handleOAuthCallback('twitter'));
 
-app.get('/v1/auth/fail', (req, res) => res.send('<script>window.opener.postMessage({ type: "AUTH_ERROR" }, "*"); window.close();</script>'));
+app.get('/v1/auth/status', (req, res) => {
+    res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+    cleanupExpiredOAuthSessions();
+    const sessionId = typeof req.query.sessionId === 'string' ? req.query.sessionId.trim() : '';
+    if (!sessionId) {
+        return res.status(400).json({ status: 'error', error: 'Missing sessionId' });
+    }
+    const entry = pendingOAuthSessions.get(sessionId);
+    if (!entry) {
+        return res.json({ status: 'pending' });
+    }
+    if (entry.status === 'success') {
+        pendingOAuthSessions.delete(sessionId);
+        return res.json({ status: 'success', user: entry.user });
+    }
+    if (entry.status === 'error') {
+        pendingOAuthSessions.delete(sessionId);
+        return res.json({ status: 'error', error: entry.error || 'Authentication failed' });
+    }
+    return res.json({ status: 'pending' });
+});
 
-function renderAuthSuccess(req, res) {
+app.get('/v1/auth/fail', (req, res) => renderAuthFailure(req, res, 'Authentication failed'));
+
+function renderAuthCallbackPage({ isSuccess, title, userData = null, errorMsg = '' }) {
+    const safeTitle = escapeHtml(title);
+    const safeName = userData && userData.name ? escapeHtml(userData.name) : 'Studio Creator';
+    const rawEmail = userData && userData.email ? String(userData.email).trim() : '';
+    const showEmail = Boolean(rawEmail && !rawEmail.toLowerCase().endsWith('@oauth.mystudio.com'));
+    const safeEmail = showEmail ? escapeHtml(rawEmail) : '';
+    const safeError = errorMsg ? escapeHtml(errorMsg) : 'Unable to complete authentication.';
+
+    const openerScript = isSuccess
+        ? `if (window.opener) {
+      window.opener.postMessage({ type: "AUTH_SUCCESS", user: ${JSON.stringify(userData).replace(/</g, '\\u003c')} }, "*");
+      window.close();
+    }`
+        : `if (window.opener) {
+      window.opener.postMessage({ type: "AUTH_ERROR", error: ${JSON.stringify(errorMsg).replace(/</g, '\\u003c')} }, "*");
+      window.close();
+    }`;
+
+    const statusIcon = isSuccess
+        ? `<div class="icon-circle icon-success">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="20 6 9 17 4 12"></polyline>
+            </svg>
+          </div>`
+        : `<div class="icon-circle icon-error">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true">
+              <line x1="18" y1="6" x2="6" y2="18"></line>
+              <line x1="6" y1="6" x2="18" y2="18"></line>
+            </svg>
+          </div>`;
+
+    const messageHtml = isSuccess
+        ? `<p class="desc">Signed in as <strong>${safeName}</strong>${safeEmail ? ` <span class="email">(${safeEmail})</span>` : ''}.</p>
+           <p class="subdesc">You can close this tab and return to MyStudio.</p>`
+        : `<p class="desc">${safeError}</p>
+           <p class="subdesc">Close this tab and try signing in again in MyStudio.</p>`;
+
+    return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>${safeTitle} — MyStudio</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%232563EB'/%3E%3Cpath d='M17.5 9.2C13.6 6.9 8.8 9.7 8.8 14.3V49.7C8.8 54.3 13.6 57.1 17.5 54.8L51.4 37.1C55.7 34.9 55.7 29.1 51.4 26.9L17.5 9.2Z' stroke='%23fff' stroke-width='3.8' fill='none'/%3E%3Ccircle cx='27.5' cy='32' r='10' stroke='%23fff' stroke-width='2.6' fill='none'/%3E%3C/svg%3E" />
+  <style>
+    *, *::before, *::after { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Inter, sans-serif;
+      color: #0F172A;
+      background:
+        radial-gradient(ellipse 80% 50% at 50% 0%, rgba(37, 99, 235, 0.08), transparent),
+        #F8FAFC;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+    }
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
+      margin-bottom: 20px;
+      user-select: none;
+    }
+    .brand-mark {
+      width: 30px;
+      height: 30px;
+      border-radius: 9px;
+      background: linear-gradient(135deg, #2563EB, #4F46E5);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 4px 12px rgba(37, 99, 235, 0.25);
+    }
+    .brand-text {
+      font-size: 18px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      color: #0F172A;
+    }
+    .brand-text span {
+      color: #2563EB;
+    }
+    .card {
+      width: 100%;
+      max-width: 400px;
+      background: #FFFFFF;
+      border: 1px solid #E2E8F0;
+      border-radius: 18px;
+      padding: 36px 30px 34px;
+      text-align: center;
+      box-shadow: 0 12px 32px rgba(15, 23, 42, 0.06);
+      animation: fadeUp 0.28s ease-out both;
+    }
+    .icon-circle {
+      width: 52px;
+      height: 52px;
+      border-radius: 9999px;
+      margin: 0 auto 18px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .icon-success {
+      background: #ECFDF5;
+      color: #10B981;
+    }
+    .icon-error {
+      background: #FFF1F2;
+      color: #E11D48;
+    }
+    h1 {
+      margin: 0 0 10px;
+      font-size: 20px;
+      font-weight: 700;
+      letter-spacing: -0.015em;
+      color: #0F172A;
+    }
+    .desc {
+      margin: 0 0 6px;
+      font-size: 14px;
+      line-height: 1.5;
+      color: #334155;
+    }
+    .email {
+      color: #64748B;
+    }
+    .subdesc {
+      margin: 0;
+      font-size: 13.5px;
+      line-height: 1.5;
+      color: #64748B;
+    }
+    @keyframes fadeUp {
+      from { opacity: 0; transform: translateY(8px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+  </style>
+</head>
+<body>
+  <div class="brand">
+    <div class="brand-mark">
+      <svg width="17" height="17" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+        <path d="M17.5 9.2C13.6 6.9 8.8 9.7 8.8 14.3V49.7C8.8 54.3 13.6 57.1 17.5 54.8L51.4 37.1C55.7 34.9 55.7 29.1 51.4 26.9L17.5 9.2Z" stroke="#FFFFFF" stroke-width="4.4" stroke-linejoin="round" />
+        <circle cx="27.5" cy="32" r="11" stroke="#FFFFFF" stroke-width="2.8" />
+        <path d="M27.5 21L32.5 29.8M37 26.4L27 26.4M37 37.6L32 28.8M27.5 43L22.5 34.2M18 37.6L28 37.6M18 26.4L23 35.2" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round" />
+      </svg>
+    </div>
+    <div class="brand-text">My<span>Studio</span></div>
+  </div>
+
+  <main class="card">
+    ${statusIcon}
+    <h1>${safeTitle}</h1>
+    ${messageHtml}
+  </main>
+
+  <script>
+    ${openerScript}
+  </script>
+</body>
+</html>`;
+}
+
+function renderAuthFailure(req, res, errorMsg = 'Authentication failed', explicitSessionId = '') {
+    const sessionId = resolveOAuthSessionId(req, explicitSessionId);
+    if (sessionId) {
+        console.log(`[OAuth] Failed session ${sessionId}: ${errorMsg}`);
+        pendingOAuthSessions.set(sessionId, {
+            status: 'error',
+            error: errorMsg,
+            createdAt: Date.now()
+        });
+        if (req.session) delete req.session.oauthSessionId;
+    }
+
+    res.send(renderAuthCallbackPage({
+        isSuccess: false,
+        title: 'Sign-in Failed',
+        errorMsg
+    }));
+}
+
+function renderAuthSuccess(req, res, explicitSessionId = '') {
     const userData = {
         name: req.user.name,
         email: req.user.email,
         phone: req.user.phone,
         user_id: req.user.user_id
     };
-    res.send(`<script>window.opener.postMessage({ type: "AUTH_SUCCESS", user: ${JSON.stringify(userData)} }, "*"); window.close();</script>`);
+    const sessionId = resolveOAuthSessionId(req, explicitSessionId);
+    if (sessionId) {
+        console.log(`[OAuth] Success session ${sessionId} for ${userData.name}`);
+        pendingOAuthSessions.set(sessionId, {
+            status: 'success',
+            user: userData,
+            createdAt: Date.now()
+        });
+        if (req.session) delete req.session.oauthSessionId;
+    } else {
+        console.warn(`[OAuth] Success callback for ${userData.name} had no matching sessionId`);
+    }
+
+    res.send(renderAuthCallbackPage({
+        isSuccess: true,
+        title: 'Sign-in Successful',
+        userData
+    }));
+}
+
+function normalizeEmail(raw) {
+    return typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+}
+
+function buildCaseInsensitiveEmailFilter(email) {
+    const normalized = normalizeEmail(email);
+    if (!normalized) return null;
+    const escaped = normalized.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return { $regex: new RegExp(`^${escaped}$`, 'i') };
 }
 
 // Local Auth Routes
 app.post('/v1/auth/register', async (req, res) => {
     try {
         const { email, phone, password, name } = req.body;
-        if ((!email && !phone) || !password) return res.status(400).json({ error: "Email/Phone and password required" });
+        const normalizedEmail = normalizeEmail(email);
+        const normalizedPhone = typeof phone === 'string' ? phone.trim() : '';
+
+        if ((!normalizedEmail && !normalizedPhone) || !password) return res.status(400).json({ error: "Email/Phone and password required" });
         
-        if (email && !email.includes('@')) {
+        if (normalizedEmail && !normalizedEmail.includes('@')) {
             return res.status(400).json({ error: "Invalid Email Address" });
         }
-        if (phone && !/^\d{10}$/.test(phone)) {
+        if (normalizedPhone && !/^\d{10}$/.test(normalizedPhone)) {
             return res.status(400).json({ error: "Phone number must be 10 digits" });
         }
         
-        let query = [];
-        if (email) query.push({ email });
-        if (phone) query.push({ phone });
+        const query = [];
+        if (normalizedEmail) query.push({ email: buildCaseInsensitiveEmailFilter(normalizedEmail) });
+        if (normalizedPhone) query.push({ phone: normalizedPhone });
         
         const existing = await User.findOne({ $or: query });
         if (existing) return res.status(400).json({ error: "User already exists" });
@@ -170,15 +504,15 @@ app.post('/v1/auth/register', async (req, res) => {
         const newUser = new User({ 
             password: hashedPassword, 
             name, 
-            phone,
+            phone: normalizedPhone || undefined,
             user_id 
         });
         
-        if (email) newUser.email = email;
+        if (normalizedEmail) newUser.email = normalizedEmail;
         
         await newUser.save();
 
-        res.json({ success: true, user_id, name, phone });
+        res.json({ success: true, user_id, name, phone: newUser.phone, email: newUser.email });
     } catch (err) {
         res.status(500).json({ error: err.message });
     }
@@ -187,8 +521,11 @@ app.post('/v1/auth/register', async (req, res) => {
 app.post('/v1/auth/login', async (req, res) => {
     try {
         const { email_or_phone, password } = req.body;
-        const isPhone = /^\d{10}$/.test(email_or_phone);
-        const query = isPhone ? { phone: email_or_phone } : { email: email_or_phone };
+        const identifier = typeof email_or_phone === 'string' ? email_or_phone.trim() : '';
+        if (!identifier || !password) return res.status(400).json({ error: "Email/Phone and password required" });
+
+        const isPhone = /^\d{10}$/.test(identifier);
+        const query = isPhone ? { phone: identifier } : { email: buildCaseInsensitiveEmailFilter(identifier) };
         
         const user = await User.findOne(query);
         if (!user) return res.status(400).json({ error: "Invalid credentials" });
@@ -207,7 +544,9 @@ app.post('/v1/auth/login', async (req, res) => {
 app.post('/v1/auth/password', async (req, res) => {
     try {
         const { email, current_password, new_password } = req.body;
-        const user = await User.findOne({ email });
+        const emailFilter = buildCaseInsensitiveEmailFilter(email);
+        if (!emailFilter) return res.status(400).json({ error: "User not found" });
+        const user = await User.findOne({ email: emailFilter });
         if (!user) return res.status(400).json({ error: "User not found" });
 
         const isMatch = await bcrypt.compare(current_password, user.password);
@@ -227,7 +566,7 @@ app.post('/v1/auth/phone', async (req, res) => {
         const { email, phone, user_id } = req.body;
         if (!phone || !/^\d{10}$/.test(phone)) return res.status(400).json({ error: "Invalid phone number" });
         
-        const query = user_id ? { user_id } : { email };
+        const query = user_id ? { user_id } : { email: buildCaseInsensitiveEmailFilter(email) };
         const user = await User.findOne(query);
         if (!user) return res.status(400).json({ error: "User not found" });
 
@@ -243,19 +582,20 @@ app.post('/v1/auth/phone', async (req, res) => {
 app.post('/v1/auth/email', async (req, res) => {
     try {
         const { user_id, email, new_email } = req.body;
-        if (!new_email || !new_email.includes('@')) return res.status(400).json({ error: "Invalid email address" });
+        const normalizedNewEmail = normalizeEmail(new_email);
+        if (!normalizedNewEmail || !normalizedNewEmail.includes('@')) return res.status(400).json({ error: "Invalid email address" });
         
-        const query = user_id ? { user_id } : { email };
+        const query = user_id ? { user_id } : { email: buildCaseInsensitiveEmailFilter(email) };
         const user = await User.findOne(query);
         if (!user) return res.status(400).json({ error: "User not found" });
 
         // Check if new email is already used by someone else
-        const existing = await User.findOne({ email: new_email });
+        const existing = await User.findOne({ email: buildCaseInsensitiveEmailFilter(normalizedNewEmail) });
         if (existing && existing._id.toString() !== user._id.toString()) {
             return res.status(400).json({ error: "Email already in use" });
         }
 
-        user.email = new_email;
+        user.email = normalizedNewEmail;
         await user.save();
 
         res.json({ success: true, message: "Email updated successfully" });
@@ -317,18 +657,22 @@ app.post('/v1/verify-license', async (req, res) => {
             return res.status(400).json({ error: "device_id is required" });
         }
 
-        const user = await User.findOne({ user_id: user_id });
-        if (user && user.status === 'Inactive') {
-            console.log(`[VERIFY] Device ${device_id} - Status: BLOCKED_BY_ADMIN`);
-            return res.json({ status: 'BLOCKED_BY_ADMIN', expiry_date: '' });
+        if (mongoose.connection.readyState !== 1) {
+            return res.json({ status: 'No License', account_status: 'Active', plan: 'No Active Plan', plan_status: 'No License', expiry_date: '' });
         }
 
+        const user = await User.findOne({ user_id: user_id });
+        const accountStatus = (user && user.status === 'Inactive') ? 'Blocked' : 'Active';
+        const userMeta = user ? { user_name: user.name, user_email: user.email, user_phone: user.phone } : {};
+
         // Fetch ALL licenses for the user
-        const licenses = await License.find({ user_id: user_id });
+        const licenses = await License.find({ user_id: user_id }).sort({ createdAt: -1 });
         
         let totalDevicesAllowed = 0;
         let furthestExpiry = null;
         let hasActiveLicense = false;
+        let activePlan = '';
+        const latestPlan = licenses.length > 0 ? (licenses[0].plan || '') : '';
 
         // Process all active licenses to find total devices allowed and furthest expiry
         licenses.forEach(license => {
@@ -343,6 +687,7 @@ app.post('/v1/verify-license', async (req, res) => {
 
             if (currentStatus === 'Active') {
                 hasActiveLicense = true;
+                if (!activePlan && license.plan) activePlan = license.plan;
                 totalDevicesAllowed += (license.devices_allowed || 1);
                 
                 if (license.expiry_date) {
@@ -358,6 +703,17 @@ app.post('/v1/verify-license', async (req, res) => {
             }
         });
 
+        const basePlanInfo = hasActiveLicense
+            ? { plan: activePlan, plan_status: 'Active', expiry_date: furthestExpiry === 'Lifetime' ? null : furthestExpiry }
+            : licenses.length === 0
+                ? { plan: 'No Active Plan', plan_status: 'No License', expiry_date: '' }
+                : { plan: latestPlan, plan_status: 'Inactive', expiry_date: '' };
+
+        if (accountStatus === 'Blocked') {
+            console.log(`[VERIFY] Device ${device_id} - Status: BLOCKED_BY_ADMIN`);
+            return res.json({ status: 'BLOCKED_BY_ADMIN', account_status: 'Blocked', ...basePlanInfo, ...userMeta });
+        }
+
         if (hasActiveLicense) {
             // Count currently registered devices
             const connectedDevicesCount = await Device.countDocuments({ user_id: user_id });
@@ -369,7 +725,7 @@ app.post('/v1/verify-license', async (req, res) => {
                 // Check limit for this user
                 if (connectedDevicesCount >= totalDevicesAllowed) {
                     console.log(`[VERIFY] Device ${device_id} - Status: DEVICE_LIMIT_REACHED (Limit: ${totalDevicesAllowed})`);
-                    return res.json({ status: 'DEVICE_LIMIT_REACHED', expiry_date: furthestExpiry === 'Lifetime' ? null : furthestExpiry });
+                    return res.json({ status: 'DEVICE_LIMIT_REACHED', account_status: 'Active', ...basePlanInfo, ...userMeta });
                 }
                 
                 // Auto-Register since it's under the limit
@@ -395,10 +751,13 @@ app.post('/v1/verify-license', async (req, res) => {
             }
 
             console.log(`[VERIFY] Device ${device_id} - Status: Active`);
-            return res.json({ status: 'Active', expiry_date: furthestExpiry === 'Lifetime' ? null : furthestExpiry });
+            return res.json({ status: 'Active', account_status: 'Active', ...basePlanInfo, ...userMeta });
+        } else if (licenses.length === 0) {
+            console.log(`[VERIFY] Device ${device_id} - Status: No License`);
+            return res.json({ status: 'No License', account_status: 'Active', ...basePlanInfo, ...userMeta });
         } else {
             console.log(`[VERIFY] Device ${device_id} - Status: Inactive (No active licenses)`);
-            return res.json({ status: 'Inactive', expiry_date: '' });
+            return res.json({ status: 'Inactive', account_status: 'Active', ...basePlanInfo, ...userMeta });
         }
     } catch (err) {
         console.error(err);
@@ -1099,6 +1458,9 @@ app.get('/api/analytics/summary', async (req, res) => {
 });
 
 
-app.listen(PORT, () => {
+const server = app.listen(PORT, () => {
     console.log(`Techris Admin Server running on http://localhost:${PORT}`);
+});
+server.on('error', (err) => {
+    console.error(`Admin Server failed on port ${PORT}:`, err.message);
 });

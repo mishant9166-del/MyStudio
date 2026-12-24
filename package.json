@@ -13,6 +13,7 @@
   "scripts": {
     "start": "npm start --workspace=desktop",
     "dev:desktop": "npm run dev --workspace=desktop",
+    "dev:admin": "npm start --workspace=admin",
     "dev:backend": "npm run dev --workspace=backend",
     "build:desktop": "npm run build --workspace=desktop",
     "build:engine": "cd engine && mkdir -p build && cd build && cmake .. && cmake --build ."

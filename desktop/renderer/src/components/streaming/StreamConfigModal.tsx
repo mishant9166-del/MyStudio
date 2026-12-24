@@ -1,11 +1,13 @@
 import React, { useState } from 'react';
 import { X, HelpCircle, Settings, Plus } from 'lucide-react';
+import { useLanguage } from '../../context/LanguageContext';
 
 interface Props {
   onClose: () => void;
 }
 
 export const StreamConfigModal = ({ onClose }: Props) => {
+  const { t } = useLanguage();
   const [facebookEnabled, setFacebookEnabled] = useState(false);
   const [youtubeEnabled, setYoutubeEnabled] = useState(false);
   const [twitchEnabled, setTwitchEnabled] = useState(false);
@@ -66,11 +68,11 @@ export const StreamConfigModal = ({ onClose }: Props) => {
       <div className="bg-white rounded-xl shadow-2xl w-[500px] flex flex-col overflow-hidden" onClick={e => e.stopPropagation()}>
         {/* Header */}
         <div className="flex items-center justify-between p-6 pb-2">
-          <h2 className="text-[22px] text-slate-600 font-normal">Configure & Start Stream</h2>
+          <h2 className="text-[22px] text-slate-600 font-normal">{t('Configure & Start Stream')}</h2>
           <div className="flex items-center space-x-6">
             <a href="#" className="flex items-center text-[#00a9eb] text-[13px] hover:underline">
               <HelpCircle className="w-4 h-4 mr-1.5" />
-              Learn how to use RTMP
+              {t('Learn how to use RTMP')}
             </a>
             <button onClick={onClose} className="text-slate-400 hover:text-slate-600 transition-colors">
               <X className="w-5 h-5" strokeWidth={2.5} />
@@ -82,16 +84,16 @@ export const StreamConfigModal = ({ onClose }: Props) => {
         <div className="px-6 py-2">
           <button className="flex items-center text-[#00a9eb] text-[14px]">
             <Settings className="w-4 h-4 mr-2" />
-            Streaming Settings
+            {t('Streaming Settings')}
           </button>
         </div>
 
         <div className="px-6 py-4 flex-1">
           <div className="flex items-center justify-between mb-3">
-            <h3 className="text-[14px] font-medium text-slate-500">RTMP Channels</h3>
+            <h3 className="text-[14px] font-medium text-slate-500">{t('RTMP Channels')}</h3>
             <button className="flex items-center text-[#00a9eb] text-[13px] hover:underline">
               <Plus className="w-4 h-4 mr-1" />
-              Add custom server
+              {t('Add custom server')}
             </button>
           </div>
 
@@ -109,7 +111,7 @@ export const StreamConfigModal = ({ onClose }: Props) => {
               {facebookAuth ? (
                 <div className="flex items-center space-x-4">
                   <span className="text-[12px] text-slate-500">{facebookAuth.name || facebookAuth.email}</span>
-                  <button onClick={() => { setFacebookAuth(null); setFacebookEnabled(false); }} className="text-[13px] text-slate-400 hover:text-slate-600 underline">Logout</button>
+                  <button onClick={() => { setFacebookAuth(null); setFacebookEnabled(false); }} className="text-[13px] text-slate-400 hover:text-slate-600 underline">{t('Logout')}</button>
                   <label className="relative inline-flex items-center cursor-pointer">
                     <input type="checkbox" className="sr-only peer" checked={facebookEnabled} onChange={(e) => setFacebookEnabled(e.target.checked)} />
                     <div className="w-9 h-5 bg-slate-300 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-[#00a9eb]"></div>
@@ -117,7 +119,7 @@ export const StreamConfigModal = ({ onClose }: Props) => {
                 </div>
               ) : (
                 <button onClick={() => handleOAuth('facebook')} className="text-[#00a9eb] text-[13px] hover:underline">
-                  Login
+                  {t('Login')}
                 </button>
               )}
             </div>
@@ -135,7 +137,7 @@ export const StreamConfigModal = ({ onClose }: Props) => {
               {youtubeAuth ? (
                 <div className="flex items-center space-x-4">
                   <span className="text-[12px] text-slate-500">{youtubeAuth.name || youtubeAuth.email}</span>
-                  <button onClick={() => { setYoutubeAuth(null); setYoutubeEnabled(false); }} className="text-[13px] text-slate-400 hover:text-slate-600 underline">Logout</button>
+                  <button onClick={() => { setYoutubeAuth(null); setYoutubeEnabled(false); }} className="text-[13px] text-slate-400 hover:text-slate-600 underline">{t('Logout')}</button>
                   <label className="relative inline-flex items-center cursor-pointer">
                     <input type="checkbox" className="sr-only peer" checked={youtubeEnabled} onChange={(e) => setYoutubeEnabled(e.target.checked)} />
                     <div className="w-9 h-5 bg-slate-300 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-[#00a9eb]"></div>
@@ -143,7 +145,7 @@ export const StreamConfigModal = ({ onClose }: Props) => {
                 </div>
               ) : (
                 <button onClick={() => handleOAuth('youtube')} className="text-[#00a9eb] text-[13px] hover:underline">
-                  Login
+                  {t('Login')}
                 </button>
               )}
             </div>
@@ -161,7 +163,7 @@ export const StreamConfigModal = ({ onClose }: Props) => {
               {twitchAuth ? (
                 <div className="flex items-center space-x-4">
                   <span className="text-[12px] text-slate-500">{twitchAuth.name || twitchAuth.email}</span>
-                  <button onClick={() => { setTwitchAuth(null); setTwitchEnabled(false); }} className="text-[13px] text-slate-400 hover:text-slate-600 underline">Logout</button>
+                  <button onClick={() => { setTwitchAuth(null); setTwitchEnabled(false); }} className="text-[13px] text-slate-400 hover:text-slate-600 underline">{t('Logout')}</button>
                   <label className="relative inline-flex items-center cursor-pointer">
                     <input type="checkbox" className="sr-only peer" checked={twitchEnabled} onChange={(e) => setTwitchEnabled(e.target.checked)} />
                     <div className="w-9 h-5 bg-slate-300 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-[#00a9eb]"></div>
@@ -169,7 +171,7 @@ export const StreamConfigModal = ({ onClose }: Props) => {
                 </div>
               ) : (
                 <button onClick={() => handleOAuth('twitch')} className="text-[#00a9eb] text-[13px] hover:underline">
-                  Login
+                  {t('Login')}
                 </button>
               )}
             </div>
@@ -183,7 +185,7 @@ export const StreamConfigModal = ({ onClose }: Props) => {
               <div className="w-8 h-8 bg-[#2d3748] rounded-md flex items-center justify-center text-white font-bold text-lg">
                 N
               </div>
-              <span className="text-[14px] text-slate-700">Allow NDI® Output</span>
+              <span className="text-[14px] text-slate-700">{t('Allow NDI® Output')}</span>
             </div>
             <label className="relative inline-flex items-center cursor-pointer">
               <input type="checkbox" className="sr-only peer" checked={ndiEnabled} onChange={(e) => setNdiEnabled(e.target.checked)} />
@@ -202,7 +204,7 @@ export const StreamConfigModal = ({ onClose }: Props) => {
                 : "bg-[#00a9eb] hover:bg-[#0091d1]"
             }`}
           >
-            {isStreaming ? "Stop Streaming" : "Start Streaming"}
+            {isStreaming ? t('Stop Streaming') : t('Start Streaming')}
           </button>
         </div>
       </div>

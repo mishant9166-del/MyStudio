@@ -1,8 +1,10 @@
 import React from 'react';
 import { PanelContainer } from '../ui/PanelComponents';
 import { Wand2, Heart, Search, FolderPlus, Plus, Download, Folder, Settings2 } from 'lucide-react';
+import { useLanguage } from '../../context/LanguageContext';
 
 export const MagicEffectsPanel = () => {
+  const { t } = useLanguage();
   const folders = [
     'Unordered', 'GIFS', 'Animals', 'Borders', 'Distortions', 
     'School', 'Emojis', 'Face Accessories', 'Face Masks', 
@@ -35,7 +37,7 @@ export const MagicEffectsPanel = () => {
 
       {/* EFFECTS Section */}
       <div className="flex items-center justify-between px-4 pb-2">
-        <h2 className="text-[12px] font-bold text-slate-500 uppercase tracking-wider">EFFECTS</h2>
+        <h2 className="text-[12px] font-bold text-slate-500 uppercase tracking-wider">{t('EFFECTS')}</h2>
         <div className="flex items-center space-x-3 text-slate-400">
           <button className="hover:text-slate-600 transition-colors">
             <FolderPlus className="w-4 h-4" />
@@ -54,7 +56,7 @@ export const MagicEffectsPanel = () => {
         {folders.map(folder => (
           <div key={folder} className="flex items-center px-4 py-1.5 hover:bg-slate-50 cursor-pointer">
             <Folder className="w-4 h-4 mr-3 text-slate-400 fill-slate-300/30" />
-            <span>{folder}</span>
+            <span>{t(folder)}</span>
           </div>
         ))}
       </div>
@@ -63,7 +65,7 @@ export const MagicEffectsPanel = () => {
       <div className="border-t border-slate-100 mt-2 relative">
         <div className="absolute top-0 left-1/2 -translate-x-1/2 w-8 border-t-[1.5px] border-dotted border-slate-200"></div>
         <div className="flex items-center justify-between px-4 py-3">
-          <h2 className="text-[12px] font-bold text-slate-500 uppercase tracking-wider">SELECTED EFFECTS</h2>
+          <h2 className="text-[12px] font-bold text-slate-500 uppercase tracking-wider">{t('SELECTED EFFECTS')}</h2>
           <button className="text-slate-400 hover:text-slate-600 transition-colors">
             <Settings2 className="w-4 h-4" />
           </button>
@@ -71,7 +73,7 @@ export const MagicEffectsPanel = () => {
 
         <div className="flex items-center px-4 py-2">
           <span className="text-lg mr-2 leading-none">⚽</span>
-          <span className="text-[13px] text-slate-600">Sports/Soccer</span>
+          <span className="text-[13px] text-slate-600">{t('Sports/Soccer')}</span>
         </div>
       </div>
       
