@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { PanelContainer } from '../ui/PanelComponents';
 import { 
   Plus, MapPin, Pencil, MoreHorizontal, XCircle, Lock, Unlock,
-  Image as ImageIcon, FileText, Video, Monitor, Type
+  Image as ImageIcon, FileText, Video, Monitor, Type, PlaySquare
 } from 'lucide-react';
 import { useScenes } from '../../context/SceneContext';
 import { useLanguage } from '../../context/LanguageContext';
@@ -18,6 +18,7 @@ const getSourceIcon = (type: string) => {
     case 'screen': return <Monitor className="w-3.5 h-3.5 mr-2 text-indigo-400" />;
     case 'image': return <ImageIcon className="w-3.5 h-3.5 mr-2 text-green-500" />;
     case 'pdf': return <FileText className="w-3.5 h-3.5 mr-2 text-red-500" />;
+    case 'youtube': return <PlaySquare className="w-3.5 h-3.5 mr-2 text-red-600" />;
     case 'text': return <Type className="w-3.5 h-3.5 mr-2 text-purple-500" />;
     default: return <MapPin className="w-3.5 h-3.5 mr-2 text-[#00B4FF]" strokeWidth={2.5} />;
   }
@@ -112,14 +113,14 @@ export const PresetsPanel = ({ selectedSourceId, onSelectSource }: Props) => {
   return (
     <PanelContainer>
       {/* PRESETS SECTION HEADER */}
-      <div className="flex items-center justify-between px-4 py-3 border-b border-slate-100 dark:border-[#2A2D34]">
-        <h2 className="text-[12px] font-bold text-slate-800 dark:text-slate-100 uppercase tracking-[0.08em]">{t('PRESETS')}</h2>
+      <div className="flex items-center justify-between px-2.5 py-2 border-b border-slate-100 dark:border-[#2A2D34]">
+        <h2 className="text-[10.5px] font-semibold text-slate-800 dark:text-slate-100 uppercase tracking-wider">{t('PRESETS')}</h2>
         <button onClick={handleAddPreset} className="text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white transition-colors p-0.5 rounded-md hover:bg-slate-100 dark:hover:bg-[#252830] cursor-pointer" title={t('Add Preset')}>
-          <Plus className="w-4 h-4" strokeWidth={2} />
+          <Plus className="w-3.5 h-3.5" strokeWidth={2.2} />
         </button>
       </div>
       
-      <div className="flex flex-col text-[13px] text-slate-700 dark:text-slate-200 py-1">
+      <div className="flex flex-col text-[11.5px] text-slate-700 dark:text-slate-200 py-1.5 space-y-0.5">
         {state.scenes.map(scene => {
           const isActive = activeScene?.id === scene.id;
           const isEditing = editingSceneId === scene.id;
@@ -131,8 +132,8 @@ export const PresetsPanel = ({ selectedSourceId, onSelectSource }: Props) => {
                 onClick={() => dispatch({ type: 'SELECT_SCENE', payload: { id: scene.id } })}
                 className={`group flex items-center cursor-pointer transition-all relative ${
                   isActive
-                    ? 'mx-2 my-1 px-3 py-2.5 rounded-xl bg-[#EEF0FF] dark:bg-[#23262B]'
-                    : 'px-4 py-2.5 border-b border-slate-100/80 dark:border-[#2A2D34] hover:bg-slate-50 dark:hover:bg-[#23262B]/60'
+                    ? 'mx-1.5 my-0.5 px-2 py-1.5 rounded-md bg-[#EEF0FF] dark:bg-[#23262B]'
+                    : 'px-2.5 py-1.5 border-b border-slate-100/80 dark:border-[#2A2D34] hover:bg-slate-50 dark:hover:bg-[#23262B]/60'
                 }`}
               >
                 {isActive && <div className="absolute left-0 top-1 bottom-1 w-[4px] rounded-l-xl bg-[#3B49DF] dark:bg-[#00C4CC]"></div>}
@@ -149,7 +150,7 @@ export const PresetsPanel = ({ selectedSourceId, onSelectSource }: Props) => {
                     onClick={e => e.stopPropagation()}
                   />
                 ) : (
-                  <span className={`flex-1 truncate text-[13px] ${isActive ? 'text-slate-900 dark:text-white font-semibold' : 'text-slate-700 dark:text-slate-200 font-medium'}`}>
+                  <span className={`flex-1 truncate text-[11.5px] ${isActive ? 'text-slate-900 dark:text-white font-semibold' : 'text-slate-700 dark:text-slate-200 font-medium'}`}>
                     {scene.name}
                   </span>
                 )}
@@ -169,12 +170,12 @@ export const PresetsPanel = ({ selectedSourceId, onSelectSource }: Props) => {
                         e.stopPropagation();
                         setMenuSceneId(menuSceneId === scene.id ? null : scene.id);
                       }}
-                      className={`w-6 h-6 rounded-full flex items-center justify-center transition-colors ${
+                      className={`w-5 h-5 rounded-full flex items-center justify-center transition-colors ${
                         isActive ? 'bg-[#DCE0FA] hover:bg-[#CBD2F8] text-slate-700 dark:bg-[#2F333B] dark:hover:bg-[#3A3F49] dark:text-slate-200' : 'bg-slate-100 hover:bg-slate-200 text-slate-600 dark:bg-[#23262B] dark:hover:bg-[#2F333B] dark:text-slate-300'
                       }`}
                       title={t('More options')}
                     >
-                      <MoreHorizontal className="w-3.5 h-3.5" strokeWidth={2} />
+                      <MoreHorizontal className="w-3 h-3" strokeWidth={2} />
                     </button>
 
                     {menuSceneId === scene.id && (
@@ -209,14 +210,14 @@ export const PresetsPanel = ({ selectedSourceId, onSelectSource }: Props) => {
               
               {/* Children of Preset */}
               {isActive && (
-                <div className="flex flex-col py-1 border-b border-slate-100">
+                <div className="flex flex-col py-1.5 border-b border-slate-100 dark:border-[#2A2D34] space-y-0.5">
                   {/* Add New Layer Row */}
                   <div 
-                    className="layer-add-btn flex items-center pl-11 pr-4 py-2 hover:bg-slate-50 dark:hover:bg-[#23262B]/60 cursor-pointer text-slate-600 dark:text-slate-300 transition-colors"
+                    className="layer-add-btn flex items-center pl-7 pr-2.5 py-1.5 hover:bg-slate-50 dark:hover:bg-[#23262B]/60 cursor-pointer text-[11px] text-slate-600 dark:text-slate-300 transition-colors"
                     onClick={(e) => handleAddNewLayer(e, scene.id)}
                   >
-                    <div className="w-[18px] h-[18px] mr-2.5 border-[1.5px] border-[#4F46E5] dark:border-[#00C4CC] rounded-[5px] flex items-center justify-center text-[#4F46E5] dark:text-[#00C4CC] bg-indigo-50/40 dark:bg-cyan-500/10">
-                      <Plus className="w-3 h-3" strokeWidth={2.5} />
+                    <div className="w-3.5 h-3.5 mr-1.5 border-[1.5px] border-[#4F46E5] dark:border-[#00C4CC] rounded-[4px] flex items-center justify-center text-[#4F46E5] dark:text-[#00C4CC] bg-indigo-50/40 dark:bg-cyan-500/10">
+                      <Plus className="w-2.5 h-2.5" strokeWidth={2.5} />
                     </div>
                     <span>{t('Add new layer')}</span>
                   </div>

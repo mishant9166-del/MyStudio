@@ -3,10 +3,10 @@ import { ChevronDown, Plus, Check } from 'lucide-react';
 import { useLanguage } from '../../context/LanguageContext';
 
 export const PanelContainer = ({ children, title, onAdd }: { children: ReactNode, title?: string, onAdd?: () => void }) => (
-  <div className="flex flex-col h-full bg-white dark:bg-[#1B1D21] font-sans text-[13px] text-slate-700 dark:text-slate-200">
+  <div className="flex flex-col h-full bg-white dark:bg-[#1B1D21] font-sans text-[11px] text-slate-700 dark:text-slate-200">
     {title && (
-      <div className="flex items-center justify-between px-4 py-3 border-b border-slate-100 dark:border-[#2A2D34] bg-[#f8fafc] dark:bg-[#181A1E]">
-        <h2 className="text-[12px] font-bold text-slate-700 dark:text-slate-200 uppercase tracking-wider">{title}</h2>
+      <div className="flex items-center justify-between px-3 py-2.5 border-b border-slate-100 dark:border-[#2A2D34] bg-[#f8fafc] dark:bg-[#181A1E]">
+        <h2 className="text-[10.5px] font-semibold text-slate-800 dark:text-slate-100 uppercase tracking-wider">{title}</h2>
         {onAdd && (
           <button onClick={onAdd} className="text-slate-400 hover:text-slate-600 transition-colors">
             <Plus className="w-4 h-4" />
@@ -22,10 +22,10 @@ export const PanelContainer = ({ children, title, onAdd }: { children: ReactNode
 
 export const PanelSection = ({ children, title, toggle, onToggle, headerRight }: { children?: ReactNode, title: string, toggle?: boolean, onToggle?: (val: boolean) => void, headerRight?: ReactNode }) => (
   <div className="border-b border-slate-100 last:border-b-0 relative">
-    <div className="flex items-center justify-between px-4 py-3">
+    <div className="flex items-center justify-between px-3 py-2.5">
       <h3 
         onClick={() => onToggle && onToggle(!toggle)}
-        className={`font-semibold text-[13px] text-slate-800 dark:text-slate-100 select-none ${onToggle ? 'cursor-pointer hover:text-slate-950 dark:hover:text-white' : ''}`}
+        className={`font-semibold text-[11.5px] text-slate-800 dark:text-slate-100 select-none ${onToggle ? 'cursor-pointer hover:text-slate-950 dark:hover:text-white' : ''}`}
       >
         {title}
       </h3>
@@ -38,16 +38,16 @@ export const PanelSection = ({ children, title, toggle, onToggle, headerRight }:
               e.stopPropagation();
               onToggle(!toggle);
             }}
-            className={`w-8 h-4 rounded-full relative transition-colors duration-200 focus:outline-none cursor-pointer shrink-0 ${toggle ? 'bg-[#00B4FF]' : 'bg-slate-300'}`}
+            className={`w-6 h-3.5 rounded-full relative transition-colors duration-200 focus:outline-none cursor-pointer shrink-0 ${toggle ? 'bg-[#00B4FF]' : 'bg-slate-300'}`}
           >
             <span 
-              className={`absolute top-0.5 left-0.5 w-3 h-3 rounded-full bg-white shadow-sm transition-transform duration-200 ease-in-out ${toggle ? 'translate-x-4' : 'translate-x-0'}`} 
+              className={`absolute top-0.5 left-0.5 w-2.5 h-2.5 rounded-full bg-white shadow-sm transition-transform duration-200 ease-in-out ${toggle ? 'translate-x-2.5' : 'translate-x-0'}`} 
             />
           </button>
         )}
       </div>
     </div>
-    {children && <div className="px-4 pb-4">{children}</div>}
+    {children && <div className="px-3 pb-3.5 space-y-2">{children}</div>}
   </div>
 );
 

@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { useScenes } from '../../context/SceneContext';
 import { useLanguage } from '../../context/LanguageContext';
 import type { SceneSource, CameraDevice, DisplayDevice } from '../../../../../shared/types';
@@ -38,6 +39,9 @@ export const SourcePanel = ({ selectedSourceId, onSelectSource, onBack }: Props)
   const [menuPos, setMenuPos] = useState<{ x: number; y: number } | null>(null);
   const [cameras, setCameras] = useState<CameraDevice[]>([]);
   const [displays, setDisplays] = useState<DisplayDevice[]>([]);
+  const [showYoutubeModal, setShowYoutubeModal] = useState(false);
+  const [youtubeUrlInput, setYoutubeUrlInput] = useState('');
+  const [youtubeError, setYoutubeError] = useState('');
 
   useEffect(() => {
     window.electronAPI.getCameras().then(setCameras).catch(() => {});
@@ -82,7 +86,24 @@ export const SourcePanel = ({ selectedSourceId, onSelectSource, onBack }: Props)
     if (filePath) {
       const fileName = filePath.split(/[/\\]/).pop() || 'Image';
       const newId = uuidv4();
-      dispatch({ type: 'ADD_SOURCE', payload: { sceneId: activeScene.id, source: { id: newId, type: 'image', name: fileName, filePath, visible: true, locked: false, zIndex: 0, opacity: 1, transform: { x: 500, y: 300, width: 400, height: 400, rotation: 0 }, crop: { left: 0, right: 0, top: 0, bottom: 0 } } } });
+      dispatch({
+        type: 'ADD_SOURCE',
+        payload: {
+          sceneId: activeScene.id,
+          source: {
+            id: newId,
+            type: 'image',
+            name: fileName,
+            filePath,
+            visible: true,
+            locked: false,
+            zIndex: 0,
+            opacity: 1,
+            transform: { x: 0, y: 0, width: 1920, height: 1080, rotation: 0 },
+            crop: { left: 0, right: 0, top: 0, bottom: 0 }
+          }
+        }
+      });
       onSelectSource(newId);
     }
   };
@@ -139,12 +160,63 @@ export const SourcePanel = ({ selectedSourceId, onSelectSource, onBack }: Props)
             zIndex: 10, 
             opacity: 1, 
             transform: { x: 0, y: 0, width: 1920, height: 1080, rotation: 0 }, 
-            crop: { left: 2, right: -2, top: 73, bottom: 43 } 
-          } 
+            crop: { left: 10, right: 10, top: 48, bottom: 10 } 
+          }  
         } 
       });
       onSelectSource(newId);
     }
+  };
+
+  const extractYouTubeId = (rawUrl: string): string | null => {
+    try {
+      const trimmed = rawUrl.trim();
+      if (/^[a-zA-Z0-9_-]{11}$/.test(trimmed)) return trimmed;
+      const url = new URL(trimmed.startsWith('http') ? trimmed : `https://${trimmed}`);
+      if (url.hostname.includes('youtu.be')) {
+        return url.pathname.split('/').filter(Boolean)[0] || null;
+      }
+      const vParam = url.searchParams.get('v');
+      if (vParam) return vParam;
+      const parts = url.pathname.split('/').filter(Boolean);
+      if (['embed', 'live', 'shorts', 'v'].includes(parts[0]) && parts[1]) {
+        return parts[1];
+      }
+    } catch {}
+    return null;
+  };
+
+  const handleConfirmAddYouTube = (e: React.FormEvent) => {
+    e.preventDefault();
+    const videoId = extractYouTubeId(youtubeUrlInput);
+    if (!videoId) {
+      setYoutubeError('Please enter a valid YouTube URL or 11-character video ID.');
+      return;
+    }
+    const newId = uuidv4();
+    dispatch({
+      type: 'ADD_SOURCE',
+      payload: {
+        sceneId: activeScene.id,
+        source: {
+          id: newId,
+          type: 'youtube',
+          name: `YouTube (${videoId})`,
+          url: youtubeUrlInput.trim(),
+          videoId,
+          visible: true,
+          locked: false,
+          zIndex: 0,
+          opacity: 1,
+          transform: { x: 0, y: 0, width: 1920, height: 1080, rotation: 0 },
+          crop: { left: 0, right: 0, top: 0, bottom: 0 }
+        }
+      }
+    });
+    onSelectSource(newId);
+    setYoutubeUrlInput('');
+    setYoutubeError('');
+    setShowYoutubeModal(false);
   };
 
 
@@ -258,7 +330,12 @@ export const SourcePanel = ({ selectedSourceId, onSelectSource, onBack }: Props)
       id: 'youtube',
       label: t('YouTube URL'),
       icon: <PlaySquare className="text-red-600" />,
-      showChevron: true
+      showChevron: true,
+      onClick: () => {
+        setYoutubeError('');
+        setYoutubeUrlInput('');
+        setShowYoutubeModal(true);
+      }
     },
     {
       id: 'web',
@@ -343,6 +420,59 @@ export const SourcePanel = ({ selectedSourceId, onSelectSource, onBack }: Props)
           items={menuItems}
           onClose={() => setMenuPos(null)}
         />
+      )}
+
+      {showYoutubeModal && createPortal(
+        <div
+          className="fixed inset-0 bg-black/50 backdrop-blur-[2px] z-[10000] flex items-center justify-center p-4 animate-backdrop-in"
+          onMouseDown={() => setShowYoutubeModal(false)}
+        >
+          <form
+            onSubmit={handleConfirmAddYouTube}
+            onMouseDown={(e) => e.stopPropagation()}
+            className="w-[340px] rounded-xl bg-white dark:bg-[#1B1D21] border border-slate-200 dark:border-[#2A2D34] shadow-2xl p-4 space-y-3 animate-modal-in"
+          >
+            <div className="flex items-center gap-2">
+              <PlaySquare className="w-4 h-4 text-red-600 shrink-0" />
+              <h3 className="text-[13px] font-semibold text-slate-900 dark:text-white">Add YouTube URL</h3>
+            </div>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
+              Paste a YouTube watch, live, short, or share URL to play it inside this preset.
+            </p>
+            <div>
+              <input
+                autoFocus
+                type="text"
+                value={youtubeUrlInput}
+                onChange={(e) => {
+                  setYoutubeUrlInput(e.target.value);
+                  if (youtubeError) setYoutubeError('');
+                }}
+                placeholder="https://www.youtube.com/watch?v=..."
+                className="w-full h-8 px-2.5 rounded-lg border border-slate-200 dark:border-[#2F333B] bg-white dark:bg-[#23262B] text-[12px] text-slate-800 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:border-[#0088FF] dark:focus:border-[#00C4CC]"
+              />
+              {youtubeError && (
+                <p className="text-[10.5px] text-red-500 mt-1">{youtubeError}</p>
+              )}
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setShowYoutubeModal(false)}
+                className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-[#2F333B] text-[11.5px] font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-[#252830] cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="px-3.5 py-1.5 rounded-lg bg-[#0088FF] hover:bg-[#0077E6] dark:bg-[#00C4CC] dark:hover:bg-[#00AEB5] text-white dark:text-[#111315] text-[11.5px] font-semibold cursor-pointer"
+              >
+                Add Video
+              </button>
+            </div>
+          </form>
+        </div>,
+        document.body
       )}
 
       <div className="flex-1 overflow-y-auto space-y-1 pr-1">
