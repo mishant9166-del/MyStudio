@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { PanelContainer, PanelSection, PanelDropdown, ColorDropdown } from '../ui/PanelComponents';
 import { MousePointer2, Square, Undo, Redo, Move, Save, Folder, Eraser, PaintBucket, PenTool, Stamp, Circle, AlignLeft, AlignCenter, AlignRight, Underline, Strikethrough } from 'lucide-react';
 import { useScenes } from '../../context/SceneContext';
+import { useLanguage } from '../../context/LanguageContext';
 import { v4 as uuidv4 } from 'uuid';
 import type { TextSource, DrawSource, BlurSource } from '../../../../../shared/types';
 
@@ -22,6 +23,7 @@ const FONTS = [...MAIN_FONTS, ...OTHER_FONTS];
 
 export const EffectsPanel = ({ selectedSourceId }: { selectedSourceId?: string | null }) => {
   const { activeScene, dispatch } = useScenes();
+  const { t } = useLanguage();
 
   const textSource = (activeScene?.sources.find(s => s.id === selectedSourceId && s.type === 'text') as TextSource | undefined)
     || (activeScene?.sources.find(s => s.type === 'text') as TextSource | undefined);
@@ -179,7 +181,7 @@ export const EffectsPanel = ({ selectedSourceId }: { selectedSourceId?: string |
 
   return (
     <PanelContainer>
-      <PanelSection title="Blur" toggle={blur} onToggle={handleToggleBlur}>
+      <PanelSection title={t('Blur')} toggle={blur} onToggle={handleToggleBlur}>
         <div className="flex flex-col space-y-3 mt-2">
           <div className="flex space-x-2">
             <button onClick={() => updateBlurSource({ activeTool: 'pointer' })} className={`w-8 h-8 flex items-center justify-center border rounded ${activeBlurTool === 'pointer' ? 'border-[#00B4FF] bg-[#e6f7ff] text-[#00B4FF]' : 'border-slate-200 text-slate-400'}`}>
@@ -192,12 +194,12 @@ export const EffectsPanel = ({ selectedSourceId }: { selectedSourceId?: string |
               <Eraser className="w-4 h-4" />
             </button>
             <button onClick={() => updateBlurSource({ paths: [] })} className="px-4 ml-6.5 mr-0 h-8 flex items-center justify-center bg-[#fff0f0] text-red-600 rounded text-[13px] hover:bg-[#ffe0e0] transition-colors">
-              Clear
+              {t('Clear')}
             </button>
           </div>
           {activeBlurTool !== 'pointer' && (
             <div className="flex items-center space-x-3 pt-1">
-              <span className="text-slate-500 text-[11px] w-12">{activeBlurTool === 'eraser' ? 'Eraser Size' : 'Brush Size'}</span>
+              <span className="text-slate-500 text-[11px] w-12">{activeBlurTool === 'eraser' ? t('Eraser Size') : t('Brush Size')}</span>
               <input type="range" min="10" max="100" value={blurSize} onChange={e => updateBlurSource({ activeSize: parseInt(e.target.value) })} className="flex-1 h-1.5 bg-slate-200 rounded-full appearance-none accent-[#00B4FF]" />
               <span className="text-slate-500 text-[11px] w-8 text-right">{blurSize}px</span>
             </div>
@@ -205,7 +207,7 @@ export const EffectsPanel = ({ selectedSourceId }: { selectedSourceId?: string |
         </div>
       </PanelSection>
 
-      <PanelSection title="Draw" toggle={draw} onToggle={handleToggleDraw} headerRight={<div className="flex space-x-2 mr-2 text-slate-400"><Undo onClick={(e) => { e.stopPropagation(); if (drawSource && drawSource.paths && drawSource.paths.length > 0) { updateDrawSource({ paths: drawSource.paths.slice(0, -1) }); } }} className="w-4 h-4 cursor-pointer hover:text-slate-600" /><Redo className="w-4 h-4 cursor-pointer hover:text-slate-600 opacity-50" /></div>}>
+      <PanelSection title={t('Draw')} toggle={draw} onToggle={handleToggleDraw} headerRight={<div className="flex space-x-2 mr-2 text-slate-400"><Undo onClick={(e) => { e.stopPropagation(); if (drawSource && drawSource.paths && drawSource.paths.length > 0) { updateDrawSource({ paths: drawSource.paths.slice(0, -1) }); } }} className="w-4 h-4 cursor-pointer hover:text-slate-600" /><Redo className="w-4 h-4 cursor-pointer hover:text-slate-600 opacity-50" /></div>}>
         <div className="flex flex-col space-y-3 mt-2">
           <div className="flex space-x-2">
             <button onClick={() => updateDrawSource({ activeTool: 'pointer' })} className={`w-8 h-8 flex items-center justify-center border rounded ${activeDrawTool === 'pointer' ? 'border-[#00B4FF] bg-[#e6f7ff] text-[#00B4FF]' : 'border-slate-200 text-slate-400'}`}>
@@ -230,7 +232,7 @@ export const EffectsPanel = ({ selectedSourceId }: { selectedSourceId?: string |
               <PaintBucket className="w-4 h-4" />
             </button>
             <button onClick={() => updateDrawSource({ paths: [] })} className="flex-1 h-8 flex items-center justify-center bg-[#fff0f0] text-red-600 rounded text-[13px] hover:bg-[#ffe0e0] transition-colors">
-              Clear
+              {t('Clear')}
             </button>
           </div>
 
@@ -257,7 +259,7 @@ export const EffectsPanel = ({ selectedSourceId }: { selectedSourceId?: string |
         </div>
       </PanelSection>
 
-      <PanelSection title="Text" toggle={text} onToggle={handleToggleText}>
+      <PanelSection title={t('Text')} toggle={text} onToggle={handleToggleText}>
         <div className="flex flex-col space-y-3 mt-2">
           {textSources.map((txtSrc, index) => {
             const isSelected = selectedSourceId === txtSrc.id;
@@ -267,9 +269,9 @@ export const EffectsPanel = ({ selectedSourceId }: { selectedSourceId?: string |
                   className="flex justify-between items-center bg-slate-50 px-4 py-2 cursor-pointer hover:bg-slate-100 transition-colors"
                   onClick={() => window.dispatchEvent(new CustomEvent('select-source', { detail: txtSrc.id }))}
                 >
-                  <span className="font-medium text-[13px] text-slate-600">Text Frame {index + 1}</span>
+                  <span className="font-medium text-[13px] text-slate-600">{t('Text')} {index + 1}</span>
                   <div className="flex items-center space-x-2">
-                     <button type="button" onClick={(e) => { e.stopPropagation(); dispatch({ type: 'UPDATE_SOURCE', payload: { sceneId: activeScene!.id, sourceId: txtSrc.id, updates: { visible: !txtSrc.visible } } }) }} className={`w-6 h-3.5 rounded-full relative transition-colors ${txtSrc.visible ? 'bg-[#00B4FF]' : 'bg-slate-300'}`} title="Toggle Visibility">
+                     <button type="button" onClick={(e) => { e.stopPropagation(); dispatch({ type: 'UPDATE_SOURCE', payload: { sceneId: activeScene!.id, sourceId: txtSrc.id, updates: { visible: !txtSrc.visible } } }) }} className={`w-6 h-3.5 rounded-full relative transition-colors ${txtSrc.visible ? 'bg-[#00B4FF]' : 'bg-slate-300'}`} title={t('Toggle Visibility')}>
                        <div className={`absolute top-[2px] left-[2px] w-2.5 h-2.5 rounded-full bg-white transition-transform ${txtSrc.visible ? 'translate-x-2.5' : 'translate-x-0'}`}></div>
                      </button>
                      <button onClick={(e) => { e.stopPropagation(); dispatch({ type: 'REMOVE_SOURCE', payload: { sceneId: activeScene!.id, sourceId: txtSrc.id } }); }} className="text-white bg-red-400 hover:bg-red-500 rounded-full p-0.5 transition-colors">
@@ -330,7 +332,7 @@ export const EffectsPanel = ({ selectedSourceId }: { selectedSourceId?: string |
                       <button 
                         onClick={() => handleClearFormatting(txtSrc.id)}
                         className="w-8 h-8 flex items-center justify-center border border-slate-200 text-slate-400 hover:text-[#00B4FF] hover:border-[#00B4FF] rounded transition-colors"
-                        title="Clear Formatting"
+                        title={t('Clear Formatting')}
                       >
                         <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
                           <path d="M4 7V4h14v3"/>
@@ -361,7 +363,7 @@ export const EffectsPanel = ({ selectedSourceId }: { selectedSourceId?: string |
                       className="w-full h-24 mt-2 p-2 border border-slate-200 rounded resize-none focus:outline-none focus:border-[#00B4FF] text-slate-600"
                       value={txtSrc.text || ''}
                       onChange={e => updateTextSource(txtSrc.id, { text: e.target.value })}
-                      placeholder="Enter text here..."
+                      placeholder={t('Enter text here...')}
                     ></textarea>
                   </div>
                 )}
@@ -373,7 +375,7 @@ export const EffectsPanel = ({ selectedSourceId }: { selectedSourceId?: string |
             onClick={handleAddText}
             className="w-full py-2 bg-[#00B4FF] hover:bg-sky-400 text-white font-medium rounded transition-colors text-[13px] shadow-sm flex items-center justify-center"
           >
-            Add a new Text layer
+            {t('Add a new Text layer')}
           </button>
         </div>
       </PanelSection>

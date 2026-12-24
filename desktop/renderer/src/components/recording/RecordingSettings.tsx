@@ -1,10 +1,12 @@
 import React, { useState, useEffect } from 'react';
+import { useLanguage } from '../../context/LanguageContext';
 
 interface Props {
   onClose: () => void;
 }
 
 export const RecordingSettings: React.FC<Props> = ({ onClose }) => {
+  const { t } = useLanguage();
   const [outputFolder, setOutputFolder] = useState(
     (window as any).electronAPI?.platform === 'win32' ? 'D:\\Videos' : ''
   );
@@ -77,7 +79,7 @@ export const RecordingSettings: React.FC<Props> = ({ onClose }) => {
       <div className="h-12 border-b border-slate-100 flex items-center justify-between px-4 shrink-0 bg-slate-50">
         <h2 className="text-sm font-semibold text-slate-800 flex items-center">
           <span className="w-2 h-2 rounded-full bg-red-500 mr-2"></span>
-          Recording Settings
+          {t('Recording Settings')}
         </h2>
         <button onClick={onClose} className="text-slate-400 hover:text-slate-600 transition-colors p-1">
           <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>
@@ -88,7 +90,7 @@ export const RecordingSettings: React.FC<Props> = ({ onClose }) => {
         
         {/* Output Folder */}
         <div>
-          <label className="block text-xs font-bold text-slate-400 uppercase tracking-wider mb-2">Output Folder</label>
+          <label className="block text-xs font-bold text-slate-400 uppercase tracking-wider mb-2">{t('Output Folder')}</label>
           <div className="flex gap-2">
             <input 
               type="text"
@@ -100,7 +102,7 @@ export const RecordingSettings: React.FC<Props> = ({ onClose }) => {
               onClick={handleBrowse}
               className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-medium rounded transition-colors"
             >
-              Browse
+              {t('Browse')}
             </button>
           </div>
         </div>
@@ -108,25 +110,25 @@ export const RecordingSettings: React.FC<Props> = ({ onClose }) => {
         {/* Format & Encoder */}
         <div className="grid grid-cols-2 gap-4">
           <div>
-            <label className="block text-xs font-bold text-slate-400 uppercase tracking-wider mb-2">Format</label>
+            <label className="block text-xs font-bold text-slate-400 uppercase tracking-wider mb-2">{t('Format')}</label>
             <select 
               value={format}
               onChange={e => setFormat(e.target.value)}
               className="w-full bg-slate-50 border border-slate-200 text-slate-700 rounded p-2 text-sm focus:outline-none focus:border-[#00B4FF]"
             >
               <option value="mp4">MP4</option>
-              <option value="mkv" disabled>MKV (Coming Soon)</option>
+              <option value="mkv" disabled>MKV</option>
             </select>
           </div>
           <div>
-            <label className="block text-xs font-bold text-slate-400 uppercase tracking-wider mb-2">Video Encoder</label>
+            <label className="block text-xs font-bold text-slate-400 uppercase tracking-wider mb-2">{t('Video Encoder')}</label>
             <select 
               value={videoEncoder}
               onChange={e => setVideoEncoder(e.target.value)}
               className="w-full bg-slate-50 border border-slate-200 text-slate-700 rounded p-2 text-sm focus:outline-none focus:border-[#00B4FF]"
             >
-              <option value="auto">Auto (Hardware preferred)</option>
-              <option value="software">Software (x264)</option>
+              <option value="auto">{t('Auto (Hardware preferred)')}</option>
+              <option value="software">{t('Software (x264)')}</option>
             </select>
           </div>
         </div>
@@ -134,7 +136,7 @@ export const RecordingSettings: React.FC<Props> = ({ onClose }) => {
         {/* Resolution & FPS */}
         <div className="grid grid-cols-2 gap-4">
           <div>
-            <label className="block text-xs font-bold text-slate-400 uppercase tracking-wider mb-2">Resolution</label>
+            <label className="block text-xs font-bold text-slate-400 uppercase tracking-wider mb-2">{t('Resolution')}</label>
             <select 
               value={resolution}
               onChange={e => setResolution(e.target.value)}
@@ -160,15 +162,15 @@ export const RecordingSettings: React.FC<Props> = ({ onClose }) => {
 
         {/* Quality Preset */}
         <div>
-          <label className="block text-xs font-bold text-slate-400 uppercase tracking-wider mb-2">Video Quality</label>
+          <label className="block text-xs font-bold text-slate-400 uppercase tracking-wider mb-2">{t('Video Quality')}</label>
           <select 
             value={quality}
             onChange={e => setQuality(e.target.value)}
             className="w-full bg-slate-50 border border-slate-200 text-slate-700 rounded p-2 text-sm focus:outline-none focus:border-[#00B4FF]"
           >
-            <option value="balanced">Balanced (5 Mbps)</option>
-            <option value="high">High (8 Mbps)</option>
-            <option value="very_high">Very High (15 Mbps)</option>
+            <option value="balanced">{t('Balanced (5 Mbps)')}</option>
+            <option value="high">{t('High (8 Mbps)')}</option>
+            <option value="very_high">{t('Very High (15 Mbps)')}</option>
           </select>
         </div>
 
@@ -180,7 +182,7 @@ export const RecordingSettings: React.FC<Props> = ({ onClose }) => {
           onClick={handleSave}
           className="w-full bg-[#00B4FF] hover:bg-cyan-500 text-white font-semibold py-2.5 rounded text-sm transition-colors shadow-sm"
         >
-          Save Settings
+          {t('Save Settings')}
         </button>
 
       </div>

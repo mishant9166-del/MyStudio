@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect, type ReactNode } from 'react';
 import { ChevronDown, Plus, Check } from 'lucide-react';
+import { useLanguage } from '../../context/LanguageContext';
 
 export const PanelContainer = ({ children, title, onAdd }: { children: ReactNode, title?: string, onAdd?: () => void }) => (
   <div className="flex flex-col h-full bg-white dark:bg-[#1B1D21] font-sans text-[13px] text-slate-700 dark:text-slate-200">
@@ -51,6 +52,7 @@ export const PanelSection = ({ children, title, toggle, onToggle, headerRight }:
 );
 
 export const PanelDropdown = ({ value, options, onChange }: { value: string, options: string[], onChange?: (val: string) => void }) => {
+  const { t } = useLanguage();
   const [isOpen, setIsOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
@@ -70,7 +72,7 @@ export const PanelDropdown = ({ value, options, onChange }: { value: string, opt
         onClick={() => setIsOpen(!isOpen)}
         className={`w-full flex items-center justify-between bg-white border rounded px-2.5 py-1 text-[12px] h-7 cursor-pointer select-none transition-colors ${isOpen ? 'border-[#00B4FF] text-[#00B4FF]' : 'border-slate-200 text-slate-500'}`}
       >
-        <span className="truncate pr-2">{value}</span>
+        <span className="truncate pr-2">{t(value)}</span>
         <ChevronDown className="w-3.5 h-3.5 shrink-0" />
       </div>
 
@@ -88,7 +90,7 @@ export const PanelDropdown = ({ value, options, onChange }: { value: string, opt
               <div className="w-6 flex items-center justify-center shrink-0">
                 {value === opt && <Check className="w-3.5 h-3.5 text-[#00B4FF]" strokeWidth={3} />}
               </div>
-              <span className="truncate">{opt}</span>
+              <span className="truncate">{t(opt)}</span>
             </div>
           ))}
         </div>
@@ -208,6 +210,7 @@ function hslaToHex(h: number, s: number, l: number, a: number) {
 }
 
 export const ColorDropdown = ({ value, onChange, position = 'bottom', align = 'left', iconType = 'default' }: { value: string, onChange: (val: string) => void, position?: 'top' | 'bottom', align?: 'left' | 'right' | 'center', iconType?: 'default' | 'text' | 'background' }) => {
+  const { t } = useLanguage();
   const [isOpen, setIsOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const PRESETS = ['#84E160', '#666666', '#E0E0E0', '#FFFFFF', '#00B4FF', '#A0E885', '#FFD166', '#EF4444'];
@@ -267,7 +270,7 @@ export const ColorDropdown = ({ value, onChange, position = 'bottom', align = 'l
       {isOpen && (
         <div className={`absolute ${position === 'top' ? 'bottom-full mb-1' : 'top-full mt-1'} ${align === 'right' ? 'right-0' : align === 'center' ? 'left-1/2 -translate-x-21' : 'left-0'} w-[220px] bg-white border border-slate-100 rounded shadow-xl z-50 p-3 shadow-slate-200`}>
           <div className="flex items-center justify-between mb-4">
-             <span className="text-[12px] font-semibold text-slate-600">Color</span>
+             <span className="text-[12px] font-semibold text-slate-600">{t('Color')}</span>
              <span className="text-[11px] font-mono text-slate-500 bg-slate-50 px-1.5 py-0.5 rounded">{value.toUpperCase()}</span>
              <div className="w-6 h-6 rounded border border-slate-200" style={{ backgroundColor: value }}></div>
           </div>

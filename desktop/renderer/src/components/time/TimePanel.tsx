@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { PanelContainer } from '../ui/PanelComponents';
 import { Play, Pause, History, ArrowDown, ArrowUp, ChevronDown } from 'lucide-react';
 import { useTime, type TimeStyle } from '../../context/TimeContext';
+import { useLanguage } from '../../context/LanguageContext';
 import { formatTimeHMS, parseTimeToMs } from './TimeRenderer';
 
 // ==========================================
@@ -289,6 +290,7 @@ interface ColorPickerPopoverProps {
 }
 
 const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({ color, onChange }) => {
+  const { t } = useLanguage();
   const initial = parseColor(color);
   const [hue, setHue] = useState(initial.h);
   const [alpha, setAlpha] = useState(initial.alpha);
@@ -342,7 +344,7 @@ const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({ color, onChange
 
       {/* Row 1: Header */}
       <div className="flex items-center justify-between mb-2.5">
-        <span className="text-[12px] font-semibold text-slate-700">Color</span>
+        <span className="text-[12px] font-semibold text-slate-700">{t('Color')}</span>
         <div className="flex items-center space-x-2">
           <span className="font-mono text-[11px] font-semibold text-slate-600 uppercase tracking-wide">
             {color.toUpperCase()}
@@ -706,6 +708,7 @@ const TimeInputBox: React.FC<TimeInputBoxProps> = ({
 // 7. MAIN TIME PANEL
 // ==========================================
 export const TimePanel = () => {
+  const { t } = useLanguage();
   const {
     state,
     setClockEnabled,
@@ -760,7 +763,7 @@ export const TimePanel = () => {
         <div className="border-b border-slate-100">
           {/* Header */}
           <div className="flex items-center justify-between px-3.5 py-2">
-            <h3 className="font-semibold text-[13px] text-slate-700 select-none">Clock</h3>
+            <h3 className="font-semibold text-[13px] text-slate-700 select-none">{t('Clock')}</h3>
             <button 
               type="button"
               onClick={() => setClockEnabled(!state.clock.enabled)}
@@ -785,7 +788,7 @@ export const TimePanel = () => {
                   className="w-full h-7.5 appearance-none bg-white border border-slate-200 rounded-md px-2 text-[12px] text-slate-600 focus:outline-none focus:border-[#00B4FF] pr-6 shadow-xs"
                 >
                   {CLOCK_DATE_OPTIONS.map(opt => (
-                    <option key={opt} value={opt}>{opt}</option>
+                    <option key={opt} value={opt}>{opt === 'Do not show' ? t('Do not show') : opt}</option>
                   ))}
                 </select>
                 <div className="absolute inset-y-0 right-1.5 flex items-center pointer-events-none text-slate-400">
@@ -800,7 +803,7 @@ export const TimePanel = () => {
                   className="w-full h-7.5 appearance-none bg-white border border-slate-200 rounded-md px-2 text-[12px] text-slate-600 focus:outline-none focus:border-[#00B4FF] pr-6 shadow-xs"
                 >
                   {['12 hr', '24 hr'].map(opt => (
-                    <option key={opt} value={opt}>{opt}</option>
+                    <option key={opt} value={opt}>{t(opt)}</option>
                   ))}
                 </select>
                 <div className="absolute inset-y-0 right-1.5 flex items-center pointer-events-none text-slate-400">
@@ -820,7 +823,7 @@ export const TimePanel = () => {
                 />
               </div>
               <div className="flex items-center space-x-1.5 shrink-0">
-                <span className="text-[11px] font-semibold text-slate-500">Seconds</span>
+                <span className="text-[11px] font-semibold text-slate-500">{t('Seconds')}</span>
                 <button 
                   type="button"
                   onClick={() => setClockSeconds(!state.clock.showSeconds)} 
@@ -903,7 +906,7 @@ export const TimePanel = () => {
         <div className="border-b border-slate-100">
           {/* Header */}
           <div className="flex items-center justify-between px-3.5 py-2">
-            <h3 className="font-semibold text-[13px] text-slate-700 select-none">Stopwatch</h3>
+            <h3 className="font-semibold text-[13px] text-slate-700 select-none">{t('Stopwatch')}</h3>
             <button 
               type="button"
               onClick={() => setStopwatchEnabled(!state.stopwatch.enabled)}
@@ -923,7 +926,7 @@ export const TimePanel = () => {
                 icon="up"
                 placeholder="00:00:00"
                 defaultFallbackMs={0}
-                title="Click to edit stopwatch time (HH:MM:SS)"
+                title="00:00:00"
               />
               <button 
                 type="button"
@@ -933,7 +936,7 @@ export const TimePanel = () => {
                     ? 'border-[#00B4FF] text-[#00B4FF] bg-blue-50/40' 
                     : 'border-slate-200 text-slate-500 hover:text-slate-700 hover:bg-slate-50'
                 }`}
-                title={state.stopwatch.isRunning ? 'Pause' : 'Start'}
+                title={state.stopwatch.isRunning ? t('Pause') : t('Start')}
               >
                 {state.stopwatch.isRunning ? (
                   <Pause className="w-3.5 h-3.5 fill-current" />
@@ -945,7 +948,7 @@ export const TimePanel = () => {
                 type="button"
                 onClick={resetStopwatch} 
                 className="w-7.5 h-7.5 flex items-center justify-center border border-slate-200 text-slate-500 rounded-md hover:text-slate-700 hover:bg-slate-50 transition-colors shadow-xs"
-                title="Reset"
+                title={t('Reset')}
               >
                 <History className="w-3.5 h-3.5" />
               </button>
@@ -1031,7 +1034,7 @@ export const TimePanel = () => {
         <div className="border-b border-slate-100">
           {/* Header */}
           <div className="flex items-center justify-between px-3.5 py-2">
-            <h3 className="font-semibold text-[13px] text-slate-700 select-none">Timer</h3>
+            <h3 className="font-semibold text-[13px] text-slate-700 select-none">{t('Timer')}</h3>
             <button 
               type="button"
               onClick={() => setTimerEnabled(!state.timer.enabled)}
@@ -1051,7 +1054,7 @@ export const TimePanel = () => {
                 icon="down"
                 placeholder="00:00:00"
                 defaultFallbackMs={state.timer.durationMs || 5 * 60 * 1000}
-                title="Click to edit timer duration (HH:MM:SS)"
+                title="00:00:00"
               />
 
               <button 
@@ -1062,7 +1065,7 @@ export const TimePanel = () => {
                     ? 'border-[#00B4FF] text-[#00B4FF] bg-blue-50/40' 
                     : 'border-slate-200 text-slate-500 hover:text-slate-700 hover:bg-slate-50'
                 }`}
-                title={state.timer.isRunning ? 'Pause' : 'Start'}
+                title={state.timer.isRunning ? t('Pause') : t('Start')}
               >
                 {state.timer.isRunning ? (
                   <Pause className="w-3.5 h-3.5 fill-current" />
@@ -1075,7 +1078,7 @@ export const TimePanel = () => {
                 type="button"
                 onClick={resetTimer} 
                 className="w-7.5 h-7.5 flex items-center justify-center border border-slate-200 text-slate-500 rounded-md hover:text-slate-700 hover:bg-slate-50 transition-colors shadow-xs"
-                title="Reset Timer"
+                title={t('Reset Timer')}
               >
                 <History className="w-3.5 h-3.5" />
               </button>

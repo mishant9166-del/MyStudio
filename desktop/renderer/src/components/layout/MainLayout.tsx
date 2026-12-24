@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { Layers, AudioLines, VolumeX, History, LayoutGrid, SquareUserRound, SlidersHorizontal, SquarePen, Info } from 'lucide-react';
 import { useAudio } from '../../context/AudioContext';
+import { useLanguage } from '../../context/LanguageContext';
 
 export type SidebarTab = 'presets' | 'effects' | 'time' | 'background' | 'sources' | 'audio' | 'settings' | 'streaming' | 'vcam' | 'lowerthirds' | 'magic' | 'gallery' | 'arrangement' | null;
 
@@ -11,6 +12,7 @@ const SidebarIconStrip: React.FC<{
   globalSound: boolean;
 }> = ({ side, activeTab, onTabChange, globalSound }) => {
   const isLeft = side === 'left';
+  const { t } = useLanguage();
 
   const iconBtnClass = (isActive: boolean) =>
     `w-9 h-9 rounded-xl flex items-center justify-center transition-all duration-150 active:scale-95 cursor-pointer ${
@@ -26,7 +28,7 @@ const SidebarIconStrip: React.FC<{
         <button
           onClick={() => onTabChange(activeTab === 'presets' ? null : 'presets')}
           className={iconBtnClass(activeTab === 'presets')}
-          title="Presets"
+          title={t('Presets')}
         >
           <Layers className="w-[19px] h-[19px]" strokeWidth={1.75} />
         </button>
@@ -35,7 +37,7 @@ const SidebarIconStrip: React.FC<{
         <button
           onClick={() => onTabChange(activeTab === 'audio' ? null : 'audio')}
           className={iconBtnClass(activeTab === 'audio')}
-          title={globalSound ? "Audio" : "Audio (Muted)"}
+          title={globalSound ? t('Audio') : t('Audio (Muted)')}
         >
           {globalSound ? (
             <AudioLines className="w-[19px] h-[19px]" strokeWidth={1.75} />
@@ -48,7 +50,7 @@ const SidebarIconStrip: React.FC<{
         <button
           onClick={() => onTabChange(activeTab === 'effects' ? null : 'effects')}
           className={iconBtnClass(activeTab === 'effects')}
-          title="Effects"
+          title={t('Effects')}
         >
           <svg className="w-[19px] h-[19px]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.75} d="M5 16.5C8.5 16.5 8.5 9.5 12.5 11.5C15.5 13 17 8.5 19 7.5" />
@@ -61,7 +63,7 @@ const SidebarIconStrip: React.FC<{
         <button
           onClick={() => onTabChange(activeTab === 'time' ? null : 'time')}
           className={iconBtnClass(activeTab === 'time')}
-          title="Time"
+          title={t('Time')}
         >
           <History className="w-[19px] h-[19px]" strokeWidth={1.75} />
         </button>
@@ -70,7 +72,7 @@ const SidebarIconStrip: React.FC<{
         <button
           onClick={() => onTabChange(activeTab === 'background' ? null : 'background')}
           className={iconBtnClass(activeTab === 'background')}
-          title="Virtual Background"
+          title={t('Virtual Background')}
         >
           <LayoutGrid className="w-[19px] h-[19px]" strokeWidth={1.75} />
         </button>
@@ -79,7 +81,7 @@ const SidebarIconStrip: React.FC<{
         <button
           onClick={() => onTabChange(activeTab === 'lowerthirds' ? null : 'lowerthirds')}
           className={iconBtnClass(activeTab === 'lowerthirds')}
-          title="Lower Thirds"
+          title={t('Lower Thirds')}
         >
           <SquareUserRound className="w-[19px] h-[19px]" strokeWidth={1.75} />
         </button>
@@ -88,7 +90,7 @@ const SidebarIconStrip: React.FC<{
         <button
           onClick={() => onTabChange(activeTab === 'magic' ? null : 'magic')}
           className={iconBtnClass(activeTab === 'magic')}
-          title="Magic Effects"
+          title={t('Magic Effects')}
         >
           <SlidersHorizontal className="w-[19px] h-[19px]" strokeWidth={1.75} />
         </button>
@@ -98,7 +100,7 @@ const SidebarIconStrip: React.FC<{
           <button
             onClick={() => onTabChange(activeTab === 'gallery' ? null : 'gallery')}
             className={iconBtnClass(activeTab === 'gallery')}
-            title="Gallery"
+            title={t('Gallery')}
           >
             <SquarePen className="w-[19px] h-[19px]" strokeWidth={1.75} />
           </button>
@@ -106,7 +108,7 @@ const SidebarIconStrip: React.FC<{
           <div className={`absolute ${isLeft ? 'left-full ml-2' : 'right-full mr-2'} top-1/2 -translate-y-1/2 hidden group-hover:flex items-center z-50 pointer-events-none`}>
             {isLeft && <div className="w-0 h-0 border-t-[4px] border-t-transparent border-b-[4px] border-b-transparent border-r-[5px] border-r-[#333C44]"></div>}
             <div className="bg-[#333C44] text-white text-[11px] font-medium px-2 py-1 rounded-[4px] whitespace-nowrap shadow-sm tracking-wide">
-              Gallery
+              {t('Gallery')}
             </div>
             {!isLeft && <div className="w-0 h-0 border-t-[4px] border-t-transparent border-b-[4px] border-b-transparent border-l-[5px] border-l-[#333C44]"></div>}
           </div>

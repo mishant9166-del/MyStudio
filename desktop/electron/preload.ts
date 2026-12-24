@@ -250,6 +250,22 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // ----------------------------------------------------
   // WINDOW STATE
   // ----------------------------------------------------
+  setGeneralSettings: (settings: {
+    asyncFrame?: boolean;
+    keepSources?: boolean;
+    overlayMode?: boolean;
+    showLogo?: boolean;
+    betaDevice?: boolean;
+    hwAccelMode?: string;
+    hwBufferMode?: string;
+    videoDevice?: string;
+  }) => ipcRenderer.invoke('app:set-general-settings', settings),
+  getGraphicsInfo: () => ipcRenderer.invoke('app:get-graphics-info'),
+  relaunchApp: () => ipcRenderer.invoke('app:relaunch'),
+  onWindowVisibilityChange: (callback: (isHidden: boolean) => void) => {
+    ipcRenderer.removeAllListeners('window:visibility-change');
+    ipcRenderer.on('window:visibility-change', (_event, isHidden) => callback(isHidden));
+  },
   toggleFullscreen: () => ipcRenderer.invoke('window:toggle-fullscreen'),
   isFullScreen: () => ipcRenderer.invoke('window:is-fullscreen'),
   onFullscreenChange: (callback: (isFullScreen: boolean) => void) => {

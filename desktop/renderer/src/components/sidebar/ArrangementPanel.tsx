@@ -1,13 +1,15 @@
 import React, { useState } from 'react';
 import { PanelContainer, PanelSection } from '../ui/PanelComponents';
+import { useLanguage } from '../../context/LanguageContext';
 
 export const ArrangementPanel = () => {
+  const { t } = useLanguage();
   const [presetAudio, setPresetAudio] = useState(true);
 
   return (
     <PanelContainer>
       <PanelSection 
-        title="Preset Audio" 
+        title={t('Preset Audio')} 
         toggle={presetAudio} 
         onToggle={setPresetAudio} 
         headerRight={

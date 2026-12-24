@@ -2,6 +2,7 @@ import { useState, useRef, useEffect } from 'react';
 import { Plus, ChevronRight, ChevronLeft, Layers, Trash2, Camera, Monitor, FileText, Image as ImageIcon } from 'lucide-react';
 import { useScenes } from '../../context/SceneContext';
 import { useTime } from '../../context/TimeContext';
+import { useLanguage } from '../../context/LanguageContext';
 import { drawTimeOverlays } from '../time/TimeRenderer';
 import type { Scene } from '../../../../../shared/types';
 import { getPdfPageAsCanvas } from '../../services/pdfService';
@@ -153,6 +154,7 @@ const StaticThumbnail = ({ scene }: { scene: Scene }) => {
 
 export const ScenePanel = () => {
   const { state, dispatch, activeScene } = useScenes();
+  const { t } = useLanguage();
   const scrollRef = useRef<HTMLDivElement>(null);
   const [canScrollLeft, setCanScrollLeft] = useState(false);
   const [canScrollRight, setCanScrollRight] = useState(false);
@@ -178,10 +180,10 @@ export const ScenePanel = () => {
   const handleDelete = (id: string, e: React.MouseEvent) => {
     e.stopPropagation();
     if (state.scenes.length <= 1) {
-      alert("Cannot delete the last preset.");
+      alert(t('Cannot delete the last preset.'));
       return;
     }
-    if (confirm("Are you sure you want to delete this preset?")) {
+    if (confirm(t('Are you sure you want to delete this preset?'))) {
       dispatch({ type: 'DELETE_SCENE', payload: { id } });
     }
   };
@@ -243,7 +245,7 @@ export const ScenePanel = () => {
                 <button 
                   onClick={(e) => handleDelete(scene.id, e)}
                   className="absolute bottom-1.5 right-1.5 hidden group-hover:flex items-center justify-center bg-black/50 hover:bg-red-500 rounded p-1 transition-colors z-20 shadow-sm"
-                  title="Delete Preset"
+                  title={t('Delete Preset')}
                 >
                   <Trash2 className="w-3 h-3 text-white" />
                 </button>

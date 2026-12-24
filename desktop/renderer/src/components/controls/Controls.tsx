@@ -5,10 +5,12 @@ import { useStreaming } from '../../context/StreamingContext';
 import { useVirtualCamera } from '../../context/VirtualCameraContext';
 import { MoreVertical, ListVideo, Video, Radio, Camera, MicOff, Maximize, Grid2X2, MonitorOff, Settings } from 'lucide-react';
 import { StreamConfigModal } from '../streaming/StreamConfigModal';
+import { useLanguage } from '../../context/LanguageContext';
 
 const SHUTTER_AUDIO = new Audio('/mixkit-camera-shutter-hard-click-1430.wav');
 
 export const Controls = ({ onOpenSettings }: { onOpenSettings: () => void }) => {
+  const { t } = useLanguage();
   const { isRecording, isPaused, isSaving, recordingTime, startRecording, stopRecording, pauseRecording, resumeRecording } = useRecording();
   const { isStreaming, startStreaming, stopStreaming } = useStreaming();
   const { isVCamActive, startVirtualCamera, stopVirtualCamera } = useVirtualCamera();
@@ -77,7 +79,7 @@ export const Controls = ({ onOpenSettings }: { onOpenSettings: () => void }) => 
         try {
           const savedFileName = await (window as any).electronAPI.saveSnapshot(dataUrl, folderPath, prefix, activeCopyPaths);
           if (savedFileName) {
-            setToastMessage(`Saved: ${savedFileName}`);
+            setToastMessage(`${t('Saved')}: ${savedFileName}`);
             setTimeout(() => setToastMessage(null), 3000);
             window.dispatchEvent(new CustomEvent('snapshot-taken'));
           }
@@ -127,7 +129,7 @@ export const Controls = ({ onOpenSettings }: { onOpenSettings: () => void }) => 
           <div className="relative" ref={menuRef}>
             <button
               className="p-1 hover:bg-slate-100 hover:text-slate-600 rounded transition-colors"
-              title="Display Options"
+              title={t('Display Options')}
               onClick={() => setShowDisplayMenu(!showDisplayMenu)}
             >
               <MoreVertical className="w-5 h-5" strokeWidth={2.5} />
@@ -139,7 +141,7 @@ export const Controls = ({ onOpenSettings }: { onOpenSettings: () => void }) => 
                 <div className="absolute -bottom-2 left-3 w-4 h-4 bg-[#2d333b] transform rotate-45 shadow-sm"></div>
 
                 <div className="px-4 py-2.5 text-xs font-semibold tracking-wider text-white border-b border-white/10 relative z-10">
-                  DISPLAY PREVIEW
+                  {t('DISPLAY PREVIEW')}
                 </div>
 
                 <div className="flex flex-col py-2 relative z-10">
@@ -148,24 +150,24 @@ export const Controls = ({ onOpenSettings }: { onOpenSettings: () => void }) => 
                       <div className="w-1.5 h-1.5 bg-[#00B4FF] rounded-sm"></div>
                       <div className="w-1.5 h-1.5 bg-[#00B4FF] rounded-sm"></div>
                     </div>
-                    <span className="text-white">1 Row</span>
+                    <span className="text-white">{t('1 Row')}</span>
                   </button>
                   <button className="flex items-center space-x-3 px-4 py-2 hover:bg-white/10 transition-colors w-full text-left text-slate-300">
                     <Grid2X2 className="w-4 h-4 text-slate-400" />
-                    <span>2 Rows</span>
+                    <span>{t('2 Rows')}</span>
                   </button>
                   <button className="flex items-center space-x-3 px-4 py-2 hover:bg-white/10 transition-colors w-full text-left text-slate-300">
                     <MonitorOff className="w-4 h-4 text-slate-400" />
-                    <span>Hide preview</span>
+                    <span>{t('Hide preview')}</span>
                   </button>
                 </div>
               </div>
             )}
           </div>
-          <button className="p-1 hover:bg-slate-100 hover:text-slate-600 rounded transition-colors" title="Scene List">
+          <button className="p-1 hover:bg-slate-100 hover:text-slate-600 rounded transition-colors" title={t('Scene List')}>
             <ListVideo className="w-5 h-5" strokeWidth={2} />
           </button>
-          <button onClick={onOpenSettings} className="p-1 hover:bg-slate-100 hover:text-slate-600 rounded transition-colors" title="Settings">
+          <button onClick={onOpenSettings} className="p-1 hover:bg-slate-100 hover:text-slate-600 rounded transition-colors" title={t('Settings')}>
             <Settings className="w-5 h-5" strokeWidth={2.5} />
           </button>
         </div>
@@ -183,7 +185,7 @@ export const Controls = ({ onOpenSettings }: { onOpenSettings: () => void }) => 
                 <button 
                   onClick={isPaused ? resumeRecording : pauseRecording}
                   className={`w-7 h-7 rounded-full border-2 ${isPaused ? 'border-[#00a9eb] bg-blue-50' : 'border-slate-400 hover:bg-slate-100'} flex items-center justify-center transition-colors`} 
-                  title={isPaused ? "Resume Recording" : "Pause Recording"}
+                  title={isPaused ? t('Resume Recording') : t('Pause Recording')}
                 >
                   {isPaused ? (
                     <div className="w-0 h-0 border-t-[4px] border-t-transparent border-l-[6px] border-l-[#00a9eb] border-b-[4px] border-b-transparent ml-0.5"></div>
@@ -201,7 +203,7 @@ export const Controls = ({ onOpenSettings }: { onOpenSettings: () => void }) => 
               <button
                 onClick={stopRecording}
                 className="relative flex items-center justify-center transition-transform hover:scale-105"
-                title="Stop recording"
+                title={t('Stop recording')}
               >
                 <Video className="w-[25px] h-[25px] text-[#ff6b6b] fill-current" strokeWidth={0} />
                 <div className="absolute top-[2px] left-[2px] w-[5px] h-[5px] bg-[#8ba0ad] border border-white"></div>
@@ -210,7 +212,7 @@ export const Controls = ({ onOpenSettings }: { onOpenSettings: () => void }) => 
               <button
                 disabled
                 className="w-9 h-9 rounded-full flex items-center justify-center text-[#ff6b6b] animate-spin cursor-not-allowed"
-                title="Saving Recording..."
+                title={t('Saving Recording...')}
               >
                 <div className="w-[22px] h-[22px] border-[3px] border-[#ff6b6b] border-t-transparent rounded-full"></div>
               </button>
@@ -218,7 +220,7 @@ export const Controls = ({ onOpenSettings }: { onOpenSettings: () => void }) => 
               <button
                 onClick={startRecording}
                 className="w-9 h-9 rounded-full flex items-center justify-center transition-all text-slate-300 hover:bg-slate-100 hover:text-slate-500"
-                title="Start Recording"
+                title={t('Start Recording')}
               >
                 <Video className="w-[25px] h-[25px] fill-current" strokeWidth={2} />
               </button>
@@ -229,7 +231,7 @@ export const Controls = ({ onOpenSettings }: { onOpenSettings: () => void }) => 
           <button
             onClick={() => setShowStreamingModal(true)}
             className={`w-11 h-11 rounded-full flex items-center justify-center text-white transition-transform ${isStreaming ? 'bg-red-500 hover:bg-red-600 animate-pulse' : 'bg-[#1bc1ff] hover:bg-[#00a9eb] hover:scale-105'}`}
-            title="Configure Stream"
+            title={t('Configure Stream')}
           >
             <Radio className="w-7 h-7" strokeWidth={2.5} />
           </button>
@@ -238,7 +240,7 @@ export const Controls = ({ onOpenSettings }: { onOpenSettings: () => void }) => 
           <button
             onClick={handleTakeSnapshot}
             className="w-9 h-9 rounded-full flex items-center justify-center transition-all text-slate-300 hover:bg-slate-100 hover:text-slate-500 active:scale-95"
-            title="Snapshot"
+            title={t('Snapshot')}
           >
             <Camera className="w-[25px] h-[25px]" strokeWidth={3.5} />
           </button>
@@ -247,7 +249,7 @@ export const Controls = ({ onOpenSettings }: { onOpenSettings: () => void }) => 
 
         {/* Right icons */}
         <div className="flex space-x-2 text-slate-400">
-          <button className="p-1 hover:bg-slate-100 hover:text-slate-600 rounded transition-colors" title="Mute Audio">
+          <button className="p-1 hover:bg-slate-100 hover:text-slate-600 rounded transition-colors" title={t('Mute Audio')}>
             <MicOff className="w-5 h-5" strokeWidth={1.5} />
           </button>
           <button 
@@ -257,7 +259,7 @@ export const Controls = ({ onOpenSettings }: { onOpenSettings: () => void }) => 
               }
             }}
             className="p-1 hover:bg-slate-100 hover:text-slate-600 rounded transition-colors cursor-pointer" 
-            title="Toggle Fullscreen"
+            title={t('Toggle Fullscreen')}
           >
             <Maximize className="w-5 h-5" strokeWidth={2} />
           </button>

@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { PanelContainer, PanelSection } from '../ui/PanelComponents';
 import { VolumeX, Volume2, X, SkipBack, Play, Pause, SkipForward, Repeat, Shuffle, ListPlus, Trash2, Mic, Plus, Music, ChevronDown, ChevronUp, CircleMinus, CirclePlus, AudioLines, Lock, Check, Save, Headphones, Layers } from 'lucide-react';
 import { useAudio } from '../../context/AudioContext';
+import { useLanguage } from '../../context/LanguageContext';
 import { audioEngine } from '../../services/audioEngine';
 import { v4 as uuidv4 } from 'uuid';
 import type { PlaylistItem } from '../../../../../shared/types';
@@ -151,7 +152,8 @@ const PlaylistItemRow: React.FC<{
   isSelected: boolean;
   onPlay: () => void;
   onRemove: (e: React.MouseEvent) => void;
-}> = ({ track, index, isSelected, onPlay, onRemove }) => {
+  removeLabel: string;
+}> = ({ track, index, isSelected, onPlay, onRemove, removeLabel }) => {
   const [isHovered, setIsHovered] = useState(false);
 
   return (
@@ -176,7 +178,7 @@ const PlaylistItemRow: React.FC<{
         <button 
           onClick={onRemove}
           className="opacity-0 group-hover:opacity-100 text-slate-400 hover:text-red-500 p-0.5 transition-opacity"
-          title="Remove"
+          title={removeLabel}
         >
           <X className="w-3.5 h-3.5" />
         </button>
@@ -187,6 +189,7 @@ const PlaylistItemRow: React.FC<{
 
 export const AudioMixer = () => {
   const { state, dispatch } = useAudio();
+  const { t } = useLanguage();
   const currentTrack = state.playlist[state.currentTrackIndex];
   const hasTrack = state.playlist.length > 0 && !!currentTrack;
 
@@ -309,7 +312,7 @@ export const AudioMixer = () => {
     : allPlaybackOptions.find(d => d.id === currentDeviceId) || allPlaybackOptions[0];
 
   const currentPlaybackDeviceName = activeOutputDevice.id === 'default'
-    ? 'Default playback device'
+    ? t('Default playback device')
     : formatAudioDeviceName(activeOutputDevice.name);
 
   const handleSelectPlaybackDevice = (deviceId: string) => {
@@ -628,10 +631,10 @@ export const AudioMixer = () => {
         <div className="px-1 pt-0.5 pb-1">
           <div className="flex items-center gap-2">
             <AudioLines className="w-5 h-5 text-[#4F46E5] dark:text-[#00C4CC] shrink-0" strokeWidth={2} />
-            <h2 className="text-[15.5px] font-bold text-slate-900 dark:text-white">Audio</h2>
+            <h2 className="text-[15.5px] font-bold text-slate-900 dark:text-white">{t('Audio')}</h2>
           </div>
           <p className="text-[11.5px] text-slate-600 dark:text-slate-400 mt-0.5 leading-snug">
-            Manage audio devices, monitoring and playlists.
+            {t('Manage audio devices, monitoring and playlists.')}
           </p>
         </div>
 
@@ -640,7 +643,7 @@ export const AudioMixer = () => {
           <div className="flex items-center justify-between px-3 py-2.5">
             <div className="flex items-center gap-2 min-w-0">
               <Volume2 className="w-4 h-4 text-slate-600 dark:text-slate-300 shrink-0" strokeWidth={1.8} />
-              <span className="text-[12.5px] font-semibold text-slate-700 dark:text-slate-200 truncate">Global Sound</span>
+              <span className="text-[12.5px] font-semibold text-slate-700 dark:text-slate-200 truncate">{t('Global Sound')}</span>
             </div>
             <button
               type="button"
@@ -656,7 +659,7 @@ export const AudioMixer = () => {
           <div className="flex items-center justify-between px-3 py-2.5">
             <div className="flex items-center gap-2 min-w-0">
               <Headphones className="w-4 h-4 text-slate-600 dark:text-slate-300 shrink-0" strokeWidth={1.8} />
-              <span className="text-[12.5px] font-semibold text-slate-700 dark:text-slate-200 truncate">Preset Audio</span>
+              <span className="text-[12.5px] font-semibold text-slate-700 dark:text-slate-200 truncate">{t('Preset Audio')}</span>
             </div>
             <button
               type="button"
@@ -675,10 +678,10 @@ export const AudioMixer = () => {
           <div>
             <div className="flex items-center gap-2">
               <Mic className="w-4 h-4 text-slate-600 dark:text-slate-300 shrink-0" strokeWidth={1.8} />
-              <h3 className="text-[13px] font-semibold text-slate-800 dark:text-slate-100">Audio Inputs</h3>
+              <h3 className="text-[13px] font-semibold text-slate-800 dark:text-slate-100">{t('Audio Inputs')}</h3>
             </div>
             <p className="text-[11.5px] text-slate-600 dark:text-slate-400 mt-0.5 leading-snug">
-              Add and manage your microphone devices.
+              {t('Add and manage your microphone devices.')}
             </p>
           </div>
 
@@ -700,7 +703,7 @@ export const AudioMixer = () => {
                         type="button"
                         onClick={() => dispatch({ type: 'REMOVE_SOURCE', payload: { sourceId: source.id } })}
                         className="w-4 h-4 bg-[#ff4d4f] hover:bg-[#ff7875] rounded-full flex items-center justify-center text-white shrink-0 cursor-pointer transition-colors shadow-xs"
-                        title="Remove microphone"
+                        title={t('Remove microphone')}
                       >
                         <X className="w-2.5 h-2.5 stroke-[3]" />
                       </button>
@@ -713,7 +716,7 @@ export const AudioMixer = () => {
                         type="button"
                         onClick={() => dispatch({ type: 'SET_MUTE', payload: { sourceId: source.id, muted: !source.muted } })}
                         className="text-slate-400 hover:text-slate-600 shrink-0 cursor-pointer"
-                        title={source.muted ? "Unmute" : "Mute"}
+                        title={source.muted ? t('Unmute') : t('Mute')}
                       >
                         {source.muted ? (
                           <VolumeX className="w-3.5 h-3.5 text-red-500" />
@@ -733,7 +736,7 @@ export const AudioMixer = () => {
                         type="button"
                         onClick={() => setExpandedSources(prev => ({ ...prev, [source.id]: !prev[source.id] }))}
                         className="text-slate-400 hover:text-slate-600 shrink-0 cursor-pointer p-0.5"
-                        title={isExpanded ? "Collapse settings" : "Expand settings"}
+                        title={isExpanded ? t('Collapse settings') : t('Expand settings')}
                       >
                         {isExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
                       </button>
@@ -743,7 +746,7 @@ export const AudioMixer = () => {
                       <div className="border-t border-slate-100 dark:border-[#2A2D34] bg-white dark:bg-[#23262B]">
                         <div className="px-2.5 py-2 space-y-1.5">
                           <div className="flex items-center justify-between text-[11px] text-slate-600 dark:text-slate-300">
-                            <span className="font-normal">Sync Offset</span>
+                            <span className="font-normal">{t('Sync Offset')}</span>
                             <div className="flex items-center space-x-0.5">
                               <input 
                                 type="number" 
@@ -803,14 +806,14 @@ export const AudioMixer = () => {
               className="w-full py-2 bg-[#E3F2FD] hover:bg-[#D0E8FC] text-[#0077E6] dark:bg-[#00C4CC]/15 dark:hover:bg-[#00C4CC]/25 dark:text-[#00C4CC] rounded-lg font-medium transition-colors text-[12px] flex items-center justify-center gap-1.5 cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" strokeWidth={2.5} />
-              <span>Add Audio Device (Mic)</span>
+              <span>{t('Add Audio Device (Mic)')}</span>
             </button>
 
             {showAddMicMenu && (
               <div className="absolute left-0 right-0 top-full mt-1.5 w-full bg-[#363638] border border-[#4a4a4c] rounded-xl shadow-2xl p-1 z-50 max-h-[260px] overflow-y-auto scrollbar-thin animate-dropdown-in">
                 {allInputDevices.length === 0 ? (
                   <div className="px-3 py-2 text-[12px] text-zinc-400 text-center whitespace-nowrap select-none">
-                    No microphones found
+                    {t('No microphones found')}
                   </div>
                 ) : (
                   allInputDevices.map(d => {
@@ -823,7 +826,7 @@ export const AudioMixer = () => {
                       return (
                         <div
                           key={d.id}
-                          title="Already added"
+                          title={t('Already added')}
                           className="w-full flex items-center px-2.5 py-1.5 rounded-lg text-left text-[13px] text-zinc-500 cursor-not-allowed select-none bg-transparent opacity-60"
                         >
                           <Check className="w-3.5 h-3.5 text-zinc-500 stroke-[2] shrink-0 mr-1.5" />
@@ -856,7 +859,7 @@ export const AudioMixer = () => {
         <div className="rounded-xl border border-slate-200 dark:border-[#2A2D34] bg-white dark:bg-[#1B1D21] p-3 shadow-xs space-y-2">
           <div className="flex items-center gap-2">
             <Volume2 className="w-4 h-4 text-slate-600 dark:text-slate-300 shrink-0" strokeWidth={1.8} />
-            <h3 className="text-[12.5px] font-semibold text-slate-700 dark:text-slate-200">Audio Playback Device</h3>
+            <h3 className="text-[12.5px] font-semibold text-slate-700 dark:text-slate-200">{t('Audio Playback Device')}</h3>
           </div>
 
           <div className="relative" ref={playbackMenuRef}>
@@ -876,7 +879,7 @@ export const AudioMixer = () => {
             {showPlaybackMenu && (
               <div className="absolute left-0 right-0 top-full mt-1.5 w-full bg-[#363638] border border-[#4a4a4c] rounded-xl shadow-2xl p-1 z-50 max-h-[220px] overflow-y-auto scrollbar-thin animate-dropdown-in">
                 {allPlaybackOptions.map(d => {
-                  const cleanName = d.id === 'default' ? 'Default playback device' : formatAudioDeviceName(d.name);
+                  const cleanName = d.id === 'default' ? t('Default playback device') : formatAudioDeviceName(d.name);
                   const isSelected = activeOutputDevice.id === d.id;
 
                   return (
@@ -906,7 +909,7 @@ export const AudioMixer = () => {
             <div className="flex items-center gap-2 min-w-0">
               <Headphones className="w-4 h-4 text-slate-600 dark:text-slate-300 shrink-0" strokeWidth={1.8} />
               <span className="font-semibold text-slate-700 dark:text-slate-200 select-none text-[12.5px] truncate">
-                Audio Monitoring
+                {t('Audio Monitoring')}
               </span>
             </div>
             <button 
@@ -922,7 +925,7 @@ export const AudioMixer = () => {
             </button>
           </div>
           <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1.5 leading-snug">
-            Listen to the sounds from your microphones in real-time.
+            {t('Listen to the sounds from your microphones in real-time.')}
           </p>
         </div>
 
@@ -931,7 +934,7 @@ export const AudioMixer = () => {
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <ListPlus className="w-4 h-4 text-slate-600 dark:text-slate-300 shrink-0" strokeWidth={1.8} />
-              <h3 className="text-[12.5px] font-semibold text-slate-700 dark:text-slate-200">Audio Playlist</h3>
+              <h3 className="text-[12.5px] font-semibold text-slate-700 dark:text-slate-200">{t('Audio Playlist')}</h3>
             </div>
             <AudioLines className="w-4 h-4 text-[#4F46E5] dark:text-[#00C4CC]" strokeWidth={2} />
           </div>
@@ -943,7 +946,7 @@ export const AudioMixer = () => {
                 <Play className="w-3 h-3 fill-current" />
               </div>
               <MarqueeText 
-                text={cleanTrackName(currentTrack ? currentTrack.name : 'No audio playing')}
+                text={cleanTrackName(currentTrack ? currentTrack.name : t('No audio playing'))}
                 className="text-[12px] font-medium text-slate-700 dark:text-slate-200 flex-1 min-w-0"
                 mode="always"
               />
@@ -998,7 +1001,7 @@ export const AudioMixer = () => {
               onClick={() => dispatch({ type: 'PREV_TRACK' })}
               disabled={state.playlist.length === 0}
               className="w-8 h-8 border border-slate-200 dark:border-[#2F333B] rounded-lg flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-[#252830] disabled:opacity-40 transition-colors cursor-pointer"
-              title="Previous Track"
+              title={t('Previous Track')}
             >
               <SkipBack className="w-3.5 h-3.5" />
             </button>
@@ -1011,7 +1014,7 @@ export const AudioMixer = () => {
               }}
               disabled={state.playlist.length === 0}
               className="w-9 h-9 rounded-full bg-[#0088FF] hover:bg-[#0077E6] dark:bg-[#00C4CC] dark:hover:bg-[#00AEB5] text-white dark:text-[#111315] flex items-center justify-center shadow-sm disabled:opacity-40 transition-all active:scale-95 cursor-pointer shrink-0"
-              title={state.isPlaying ? "Pause" : "Play"}
+              title={state.isPlaying ? t('Pause') : t('Play')}
             >
               {state.isPlaying ? <Pause className="w-4 h-4 fill-current" /> : <Play className="w-4 h-4 fill-current ml-0.5" />}
             </button>
@@ -1020,7 +1023,7 @@ export const AudioMixer = () => {
               onClick={() => dispatch({ type: 'NEXT_TRACK' })}
               disabled={state.playlist.length === 0}
               className="w-8 h-8 border border-slate-200 dark:border-[#2F333B] rounded-lg flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-[#252830] disabled:opacity-40 transition-colors cursor-pointer"
-              title="Next Track"
+              title={t('Next Track')}
             >
               <SkipForward className="w-3.5 h-3.5" />
             </button>
@@ -1032,7 +1035,7 @@ export const AudioMixer = () => {
                   ? 'border-[#0088FF] text-[#0088FF] bg-sky-50 dark:border-[#00C4CC] dark:text-[#00C4CC] dark:bg-cyan-500/10'
                   : 'border-slate-200 dark:border-[#2F333B] text-slate-500 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-[#252830]'
               }`}
-              title={state.isRepeat ? "Repeat: On" : "Repeat: Off"}
+              title={state.isRepeat ? t('Repeat: On') : t('Repeat: Off')}
             >
               <Repeat className="w-3.5 h-3.5" />
             </button>
@@ -1044,7 +1047,7 @@ export const AudioMixer = () => {
                   ? 'border-[#0088FF] text-[#0088FF] bg-sky-50 dark:border-[#00C4CC] dark:text-[#00C4CC] dark:bg-cyan-500/10'
                   : 'border-slate-200 dark:border-[#2F333B] text-slate-500 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-[#252830]'
               }`}
-              title={state.isShuffle ? "Shuffle: On" : "Shuffle: Off"}
+              title={state.isShuffle ? t('Shuffle: On') : t('Shuffle: Off')}
             >
               <Shuffle className="w-3.5 h-3.5" />
             </button>
@@ -1056,7 +1059,7 @@ export const AudioMixer = () => {
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <Layers className="w-4 h-4 text-slate-600 dark:text-slate-300 shrink-0" strokeWidth={1.8} />
-              <h3 className="text-[12.5px] font-semibold text-slate-700 dark:text-slate-200">Playlist Files</h3>
+              <h3 className="text-[12.5px] font-semibold text-slate-700 dark:text-slate-200">{t('Playlist Files')}</h3>
             </div>
 
             <div className="flex items-center space-x-1 text-slate-500 dark:text-slate-400">
@@ -1072,7 +1075,7 @@ export const AudioMixer = () => {
                   className={`p-1 rounded-md transition-colors cursor-pointer select-none ${
                     showAddMenu ? 'text-[#0088FF] bg-sky-50 dark:text-[#00C4CC] dark:bg-cyan-500/10' : 'hover:text-slate-700 hover:bg-slate-100 dark:hover:bg-[#252830]'
                   }`}
-                  title="Add Audio"
+                  title={t('Add Audio Files')}
                 >
                   <ListPlus className="w-4 h-4" />
                 </button>
@@ -1087,7 +1090,7 @@ export const AudioMixer = () => {
                       }}
                       className="w-full text-left px-3 py-1.5 text-[13px] text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-[#2A2D34] hover:text-[#0088FF] rounded-md transition-colors cursor-pointer select-none"
                     >
-                      File
+                      {t('File')}
                     </button>
                     <button
                       type="button"
@@ -1097,7 +1100,7 @@ export const AudioMixer = () => {
                       }}
                       className="w-full text-left px-3 py-1.5 text-[13px] text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-[#2A2D34] hover:text-[#0088FF] rounded-md transition-colors cursor-pointer select-none"
                     >
-                      Folder
+                      {t('Folder')}
                     </button>
                   </div>
                 )}
@@ -1115,7 +1118,7 @@ export const AudioMixer = () => {
                   className={`p-1 rounded-md transition-colors cursor-pointer select-none ${
                     showSaveMenu ? 'text-[#0088FF] bg-sky-50 dark:text-[#00C4CC] dark:bg-cyan-500/10' : 'hover:text-slate-700 hover:bg-slate-100 dark:hover:bg-[#252830]'
                   }`}
-                  title="Playlist Options"
+                  title={t('Save Playlist...')}
                 >
                   <Save className="w-4 h-4" />
                 </button>
@@ -1127,7 +1130,7 @@ export const AudioMixer = () => {
                       onClick={handleLoadPlaylist}
                       className="w-full text-left px-3 py-1.5 text-[13px] text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-[#2A2D34] hover:text-[#0088FF] rounded-md transition-colors cursor-pointer select-none"
                     >
-                      Load Playlist...
+                      {t('Load Playlist...')}
                     </button>
                     <button
                       type="button"
@@ -1135,7 +1138,7 @@ export const AudioMixer = () => {
                       disabled={state.playlist.length === 0}
                       className="w-full text-left px-3 py-1.5 text-[13px] text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-[#2A2D34] hover:text-[#0088FF] rounded-md transition-colors cursor-pointer select-none disabled:opacity-40 disabled:cursor-not-allowed"
                     >
-                      Save Playlist...
+                      {t('Save Playlist...')}
                     </button>
                   </div>
                 )}
@@ -1153,7 +1156,7 @@ export const AudioMixer = () => {
                   className={`p-1 rounded-md transition-colors cursor-pointer select-none ${
                     showDeleteMenu ? 'text-slate-700 bg-slate-100 dark:bg-[#252830]' : 'hover:text-slate-700 hover:bg-slate-100 dark:hover:bg-[#252830]'
                   }`}
-                  title="Delete Options"
+                  title={t('Delete')}
                 >
                   <Trash2 className="w-4 h-4" />
                 </button>
@@ -1168,7 +1171,7 @@ export const AudioMixer = () => {
                       }}
                       className="w-full text-left px-3 py-1.5 text-[13px] text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-[#2A2D34] hover:text-[#0088FF] rounded-md transition-colors cursor-pointer select-none"
                     >
-                      Remove all
+                      {t('Remove all')}
                     </button>
                     <button
                       type="button"
@@ -1182,7 +1185,7 @@ export const AudioMixer = () => {
                       disabled={state.playlist.length === 0}
                       className="w-full text-left px-3 py-1.5 text-[13px] text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-[#2A2D34] hover:text-[#0088FF] rounded-md transition-colors cursor-pointer select-none disabled:opacity-40 disabled:cursor-not-allowed"
                     >
-                      Remove selected
+                      {t('Remove selected')}
                     </button>
                   </div>
                 )}
@@ -1196,15 +1199,15 @@ export const AudioMixer = () => {
               <div className="w-11 h-11 bg-[#DCEEFF] dark:bg-[#00C4CC]/15 rounded-full flex items-center justify-center mb-2">
                 <Music className="w-5 h-5 text-[#0088FF] dark:text-[#00C4CC]" />
               </div>
-              <p className="text-[12.5px] font-semibold text-slate-700 dark:text-slate-200">This playlist is empty.</p>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 mb-3">Add audio files to get started.</p>
+              <p className="text-[12.5px] font-semibold text-slate-700 dark:text-slate-200">{t('This playlist is empty.')}</p>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 mb-3">{t('Add audio files to get started.')}</p>
               <button
                 type="button"
                 onClick={handleAddAudioFiles}
                 className="px-3.5 py-1.5 rounded-lg border border-[#0088FF] dark:border-[#00C4CC] text-[#0088FF] dark:text-[#00C4CC] hover:bg-[#0088FF]/10 text-[12px] font-medium flex items-center gap-1.5 transition-colors cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" strokeWidth={2.5} />
-                <span>Add Audio Files</span>
+                <span>{t('Add Audio Files')}</span>
               </button>
             </div>
           ) : (
@@ -1215,6 +1218,7 @@ export const AudioMixer = () => {
                   track={track}
                   index={idx}
                   isSelected={idx === state.currentTrackIndex}
+                  removeLabel={t('Remove')}
                   onPlay={() => dispatch({ type: 'PLAY_TRACK', payload: { index: idx } })}
                   onRemove={(e) => {
                     e.stopPropagation();

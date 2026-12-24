@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { PanelContainer, PanelSection } from '../ui/PanelComponents';
 import { X, ChevronDown, GripVertical, Plus, Check /*, Edit2 */ } from 'lucide-react';
 import { useScenes } from '../../context/SceneContext';
+import { useLanguage } from '../../context/LanguageContext';
 import type { LowerThirdSource } from '../../../../../shared/types';
 import { v4 as uuidv4 } from 'uuid';
 // import { LowerThirdEditor } from './LowerThirdEditor';
@@ -9,6 +10,7 @@ import { LOWER_THIRD_THEMES, renderThemePreview } from './LowerThirdTemplates';
 
 export const LowerThirdsPanel = () => {
   const { activeScene, dispatch } = useScenes();
+  const { t } = useLanguage();
   const [openDropdownId, setOpenDropdownId] = useState<string | null>(null);
   const dropdownContainerRef = useRef<HTMLDivElement | null>(null);
 
@@ -31,7 +33,7 @@ export const LowerThirdsPanel = () => {
   if (!activeScene) {
     return (
       <PanelContainer>
-        <div className="p-4 text-slate-400 text-[13px]">No scene selected.</div>
+        <div className="p-4 text-slate-400 text-[13px]">{t('No scene selected.')}</div>
       </PanelContainer>
     );
   }
@@ -89,7 +91,7 @@ export const LowerThirdsPanel = () => {
     <PanelContainer>
       <div className="p-2.5 flex flex-col space-y-3" ref={dropdownContainerRef}>
         <h2 className="text-[15.5px] font-bold text-slate-900 dark:text-white px-1 pt-0.5">
-          Lower Thirds
+          {t('Lower Thirds')}
         </h2>
 
         <div className="flex flex-col space-y-3">
@@ -97,7 +99,7 @@ export const LowerThirdsPanel = () => {
             const isDropdownOpen = openDropdownId === lt.id;
             const titleAtLimit = (lt.title || '').length >= 42;
             const subtitleAtLimit = (lt.subtitle || '').length >= 52;
-            const displayLabel = `Lower Third ${index + 1}`;
+            const displayLabel = `${t('Lower Thirds')} ${index + 1}`;
 
             return (
               <div key={lt.id} className="border border-slate-200 dark:border-[#2A2D34] rounded-xl bg-white dark:bg-[#1B1D21] shadow-xs">
@@ -116,7 +118,7 @@ export const LowerThirdsPanel = () => {
                       className={`w-9 h-5 rounded-full relative transition-colors duration-200 cursor-pointer shrink-0 ${
                         lt.visible ? 'bg-[#0088FF] dark:bg-[#00C4CC]' : 'bg-slate-300 dark:bg-slate-600'
                       }`}
-                      title="Toggle Visibility"
+                      title={t('Toggle Visibility')}
                     >
                       <span
                         className={`absolute top-0.5 left-0.5 w-4 h-4 rounded-full bg-white shadow-sm transition-transform duration-200 ${
@@ -128,7 +130,7 @@ export const LowerThirdsPanel = () => {
                       type="button"
                       onClick={() => removeSource(lt.id)}
                       className="w-5 h-5 rounded-full bg-[#ff5f5f] hover:bg-[#ef4444] text-white flex items-center justify-center transition-colors cursor-pointer shrink-0"
-                      title="Delete"
+                      title={t('Delete')}
                     >
                       <X className="w-3 h-3" strokeWidth={2.75} />
                     </button>
@@ -140,7 +142,7 @@ export const LowerThirdsPanel = () => {
                   {/* Title Input */}
                   <div className="flex flex-col">
                     <div className="flex items-center justify-between mb-1">
-                      <label className="text-[12px] font-semibold text-slate-800 dark:text-slate-200">Title</label>
+                      <label className="text-[12px] font-semibold text-slate-800 dark:text-slate-200">{t('Title')}</label>
                       <span className={`text-[11px] font-medium tabular-nums ${titleAtLimit ? 'text-red-500' : 'text-slate-400'}`}>
                         {(lt.title || '').length}/42
                       </span>
@@ -148,7 +150,7 @@ export const LowerThirdsPanel = () => {
                     <input
                       type="text"
                       maxLength={42}
-                      placeholder="Enter title..."
+                      placeholder={t('Enter title...')}
                       className="w-full border border-slate-200 dark:border-[#2F333B] rounded-lg px-2.5 py-1.5 text-[12.5px] text-slate-700 dark:text-slate-200 bg-white dark:bg-[#23262B] focus:outline-none focus:border-[#0088FF] dark:focus:border-[#00C4CC] transition-colors"
                       value={lt.title || ''}
                       onChange={e => updateSource(lt.id, { title: e.target.value })}
@@ -158,7 +160,7 @@ export const LowerThirdsPanel = () => {
                   {/* Subtitle Input */}
                   <div className="flex flex-col">
                     <div className="flex items-center justify-between mb-1">
-                      <label className="text-[12px] font-semibold text-slate-800 dark:text-slate-200">Subtitle</label>
+                      <label className="text-[12px] font-semibold text-slate-800 dark:text-slate-200">{t('Subtitle')}</label>
                       <span className={`text-[11px] font-medium tabular-nums ${subtitleAtLimit ? 'text-red-500' : 'text-slate-400'}`}>
                         {(lt.subtitle || '').length}/52
                       </span>
@@ -166,7 +168,7 @@ export const LowerThirdsPanel = () => {
                     <input
                       type="text"
                       maxLength={52}
-                      placeholder="Enter subtitle..."
+                      placeholder={t('Enter subtitle...')}
                       className="w-full border border-slate-200 dark:border-[#2F333B] rounded-lg px-2.5 py-1.5 text-[12.5px] text-slate-700 dark:text-slate-200 bg-white dark:bg-[#23262B] focus:outline-none focus:border-[#0088FF] dark:focus:border-[#00C4CC] transition-colors"
                       value={lt.subtitle || ''}
                       onChange={e => updateSource(lt.id, { subtitle: e.target.value })}
@@ -175,7 +177,7 @@ export const LowerThirdsPanel = () => {
 
                   {/* Theme Selector Dropdown */}
                   <div className="relative pt-0.5">
-                    <label className="block text-[12px] font-semibold text-slate-800 dark:text-slate-200 mb-1">Style</label>
+                    <label className="block text-[12px] font-semibold text-slate-800 dark:text-slate-200 mb-1">{t('Style')}</label>
                     <button
                       type="button"
                       onClick={() => setOpenDropdownId(isDropdownOpen ? null : lt.id)}
@@ -235,7 +237,7 @@ export const LowerThirdsPanel = () => {
 
           {lowerThirds.length === 0 && (
             <div className="text-center py-6 text-slate-400 text-[12.5px] border-2 border-dashed border-slate-200 dark:border-[#2A2D34] rounded-xl">
-              No lower thirds added yet.
+              {t('No lower thirds added yet.')}
             </div>
           )}
         </div>
@@ -246,7 +248,7 @@ export const LowerThirdsPanel = () => {
           className="w-full py-2.5 bg-[#0099FF] hover:bg-[#0084E0] dark:bg-[#00C4CC] dark:hover:bg-[#00AEB5] text-white dark:text-[#111315] text-[12.5px] font-semibold rounded-xl shadow-sm transition-all active:scale-[0.98] cursor-pointer flex items-center justify-center gap-1.5"
         >
           <Plus className="w-4 h-4" strokeWidth={2.5} />
-          <span>Add a new Lower Third</span>
+          <span>{t('Add a new Lower Third')}</span>
         </button>
       </div>
 
