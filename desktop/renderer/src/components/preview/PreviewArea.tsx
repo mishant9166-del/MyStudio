@@ -145,6 +145,21 @@ const drawEmptyPreviewOverlay = (ctx: CanvasRenderingContext2D, showWatermark: b
   ctx.restore();
 };
 
+const isVideoSource = (source?: { type?: string; filePath?: string } | null) =>
+  !!source && source.type === 'image' && /\.(mp4|webm|mov|m4v|mkv|avi)$/i.test(source.filePath || '');
+
+const formatVideoTime = (sec: number) => {
+  if (!sec || !isFinite(sec)) return '00:00';
+  const total = Math.floor(sec);
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  if (h > 0) {
+    return `${h}:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
+  }
+  return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
+};
+
 // The canvas will now dynamically resize to its physical container dimensions
 
 export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
@@ -173,6 +188,55 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
   const [cursorStyle, setCursorStyle] = useState('default');
   const [isPdfHovered, setIsPdfHovered] = useState(false);
   const [playingSources, setPlayingSources] = useState<Set<string>>(new Set());
+  const [youtubeState, setYoutubeState] = useState<Record<string, { currentTime: number; duration: number; seekStart: number; seekEnd: number; playing: boolean; muted: boolean; volume: number; playbackRate: number; loop: boolean; isLive: boolean; isAtLiveEdge: boolean; adShowing: boolean }>>({});
+  const [editingYtSourceId, setEditingYtSourceId] = useState<string | null>(null);
+  const [editingYtUrl, setEditingYtUrl] = useState('');
+  const [, setVideoTick] = useState(0);
+
+  useEffect(() => {
+    if (!window.electronAPI?.onYouTubeFrame) return;
+    const unsub = window.electronAPI.onYouTubeFrame((sourceId, jpegBytes) => {
+      const blob = new Blob([jpegBytes as any], { type: 'image/jpeg' });
+      createImageBitmap(blob).then(bitmap => {
+        const prev = frameCache.current[sourceId];
+        if (prev && typeof (prev as ImageBitmap).close === 'function') {
+          (prev as ImageBitmap).close();
+        }
+        frameCache.current[sourceId] = bitmap;
+      }).catch(() => {});
+    });
+    return unsub;
+  }, []);
+
+  useEffect(() => {
+    if (!window.electronAPI?.onYouTubeStatus) return;
+    const unsub = window.electronAPI.onYouTubeStatus((sourceId, status) => {
+      setYoutubeState(prev => ({
+        ...prev,
+        [sourceId]: {
+          currentTime: status.currentTime || 0,
+          duration: status.duration || 0,
+          seekStart: status.seekStart || 0,
+          seekEnd: status.seekEnd || status.duration || 0,
+          playing: !status.paused,
+          muted: !!status.muted,
+          volume: typeof status.volume === 'number' ? status.volume : 1,
+          playbackRate: status.playbackRate || 1,
+          loop: !!status.loop,
+          isLive: !!status.isLive,
+          isAtLiveEdge: !!status.isAtLiveEdge,
+          adShowing: !!status.adShowing
+        }
+      }));
+    });
+    return unsub;
+  }, []);
+
+  useEffect(() => {
+    if (!isPdfHovered) return;
+    const id = window.setInterval(() => setVideoTick(t => t + 1), 250);
+    return () => clearInterval(id);
+  }, [isPdfHovered]);
   const [canvasLayout, setCanvasLayout] = useState({ scale: 1, offsetX: 0, offsetY: 0 });
   const [isShutterAnimating, setIsShutterAnimating] = useState(false);
   const dragStart = useRef({ x: 0, y: 0, sourceX: 0, sourceY: 0, sourceWidth: 0, sourceHeight: 0 });
@@ -361,37 +425,69 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
           activeStreams.current.add(source.id);
           window.electronAPI.startPowerPoint(source.id, source.file!).then((windowId: string | null) => {
             if (windowId) {
-              navigator.mediaDevices.getUserMedia({
-                audio: false,
-                video: {
-                  cursor: 'never',
-                  mandatory: {
-                    chromeMediaSource: 'desktop',
-                    chromeMediaSourceId: windowId,
-                    minWidth: 1280, maxWidth: 1920,
-                    minHeight: 720, maxHeight: 1080
-                  }
-                } as any
-              }).then(stream => {
+              const attachStream = (stream: MediaStream) => {
                 const video = document.createElement('video');
                 video.srcObject = stream;
                 video.muted = true;
                 video.play();
                 frameCache.current[source.id] = video;
-              }).catch(console.error);
+              };
+
+              navigator.mediaDevices.getDisplayMedia({
+                audio: false,
+                video: {
+                  cursor: 'never',
+                  width: { ideal: 1920 },
+                  height: { ideal: 1080 }
+                } as any
+              }).then(attachStream).catch(() => {
+                navigator.mediaDevices.getUserMedia({
+                  audio: false,
+                  video: {
+                    mandatory: {
+                      chromeMediaSource: 'desktop',
+                      chromeMediaSourceId: windowId,
+                      minWidth: 1280, maxWidth: 1920,
+                      minHeight: 720, maxHeight: 1080
+                    }
+                  } as any
+                }).then(attachStream).catch(console.error);
+              });
             }
           });
         }
       } else if (source.type === 'image') {
         neededStreams.add(source.id);
         if (!frameCache.current[source.id]) {
+          const isVideo = /\.(mp4|webm|mov|m4v|mkv|avi)$/i.test(source.filePath || '');
           window.electronAPI.readImageFile(source.filePath!).then(dataUrl => {
-            if (dataUrl) {
+            if (!dataUrl) return;
+            if (isVideo) {
+              const video = document.createElement('video');
+              video.src = dataUrl;
+              video.loop = true;
+              video.muted = true;
+              video.playsInline = true;
+              video.onloadeddata = () => {
+                video.play().catch(console.error);
+                frameCache.current[source.id] = video;
+              };
+            } else {
               const img = new Image();
               img.onload = () => { frameCache.current[source.id] = img; };
               img.src = dataUrl;
             }
           });
+        }
+      } else if (source.type === 'youtube') {
+        neededStreams.add(source.id);
+        if (!activeStreams.current.has(source.id)) {
+          activeStreams.current.add(source.id);
+          window.electronAPI.startYouTube?.(source.id, (source as any).url);
+          setYoutubeState(prev => ({
+            ...prev,
+            [source.id]: { currentTime: 0, duration: 0, seekStart: 0, seekEnd: 0, playing: true, muted: false, volume: 1, playbackRate: 1, loop: false, isLive: false, isAtLiveEdge: false, adShowing: false }
+          }));
         }
       } else if (source.type === 'pdf') {
         neededStreams.add(source.id);
@@ -444,6 +540,7 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
         window.electronAPI.removeVideoFrameListener(sourceId);
         window.electronAPI.stopCamera(sourceId).catch(() => {});
         window.electronAPI.stopScreen(sourceId).catch(() => {});
+        window.electronAPI.stopYouTube?.(sourceId).catch(() => {});
         const cached = frameCache.current[sourceId];
         if (cached && (cached as HTMLVideoElement).srcObject) {
           try {
@@ -694,7 +791,7 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
         const w = source.transform.width;
         const h = source.transform.height;
 
-        if (source.type === 'camera' || source.type === 'screen' || source.type === 'image' || source.type === 'pdf' || source.type === 'powerpoint') {
+        if (source.type === 'camera' || source.type === 'screen' || source.type === 'image' || source.type === 'pdf' || source.type === 'powerpoint' || source.type === 'youtube') {
           if (source.cornerRadius && source.cornerRadius > 0) {
             const r = Math.min(w, h) * (source.cornerRadius / 200);
             ctx.beginPath();
@@ -799,6 +896,51 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
                     ctx.fill();
                   }
                 }
+              }
+            } else if (source.type === 'powerpoint') {
+              const zoom = source.zoom || 1;
+              // Trim Windows windowed-slideshow titlebar & outer frame cleanly
+              const sx = Math.max(10, source.crop.left);
+              const sy = Math.max(Math.round(fh * 0.092), source.crop.top);
+              const sw = fw - sx - Math.max(10, source.crop.right);
+              const sh = fh - sy - Math.max(Math.round(fh * 0.022), source.crop.bottom);
+
+              if (sw > 0 && sh > 0) {
+                const fitScale = Math.max(w / sw, h / sh) * zoom;
+                const drawW = sw * fitScale;
+                const drawH = sh * fitScale;
+                const offsetX = (w - drawW) / 2;
+                const offsetY = (h - drawH) / 2;
+
+                ctx.save();
+                ctx.beginPath();
+                ctx.rect(x, y, w, h);
+                ctx.clip();
+                ctx.fillStyle = '#000000';
+                ctx.fillRect(x, y, w, h);
+                ctx.drawImage(frame, sx, sy, sw, sh, x + offsetX, y + offsetY, drawW, drawH);
+                ctx.restore();
+              }
+            } else if (source.type === 'image' || source.type === 'youtube') {
+              const zoom = source.zoom || 1;
+              const sx = Math.max(0, source.crop.left);
+              const sy = Math.max(0, source.crop.top);
+              const sw = fw - sx - Math.max(0, source.crop.right);
+              const sh = fh - sy - Math.max(0, source.crop.bottom);
+
+              if (sw > 0 && sh > 0) {
+                const fitScale = Math.min(w / sw, h / sh) * zoom;
+                const drawW = sw * fitScale;
+                const drawH = sh * fitScale;
+                const offsetX = (w - drawW) / 2;
+                const offsetY = (h - drawH) / 2;
+
+                ctx.save();
+                ctx.beginPath();
+                ctx.rect(x, y, w, h);
+                ctx.clip();
+                ctx.drawImage(frame, sx, sy, sw, sh, x + offsetX, y + offsetY, drawW, drawH);
+                ctx.restore();
               }
             } else {
               const zoom = source.zoom || 1;
@@ -1464,10 +1606,10 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
 
           if (hoveredHandle) {
             newCursor = hoveredHandle.mode;
-            if (selectedSource.type === 'pdf' || selectedSource.type === 'powerpoint') hoveringPdf = true;
+            if (selectedSource.type === 'pdf' || selectedSource.type === 'powerpoint' || selectedSource.type === 'youtube' || isVideoSource(selectedSource)) hoveringPdf = true;
           } else if (x >= sx && x <= sx + sw && y >= sy && y <= sy + sh) {
             newCursor = (selectedSource.type === 'pdf' || selectedSource.type === 'powerpoint') ? 'default' : 'move';
-            if (selectedSource.type === 'pdf' || selectedSource.type === 'powerpoint') hoveringPdf = true;
+            if (selectedSource.type === 'pdf' || selectedSource.type === 'powerpoint' || selectedSource.type === 'youtube' || isVideoSource(selectedSource)) hoveringPdf = true;
           }
         }
       }
@@ -1905,18 +2047,21 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
             className="absolute flex items-center space-x-1.5 select-none z-10 -translate-x-1/2 -translate-y-[calc(100%+16px)]"
             style={{ left: physicalX, top: physicalY }}
             onMouseEnter={() => setIsPdfHovered(true)}
+            onMouseDown={(e) => e.stopPropagation()}
           >
             <button 
+              type="button"
               onClick={() => window.electronAPI.prevPowerPointSlide(selectedSource.id)}
-              className="flex items-center justify-center w-8 h-8 bg-[#424953] text-[#d1d5db] rounded-md hover:bg-[#4a5159] transition-colors"
+              className="flex items-center justify-center w-8 h-8 bg-[#424953] text-[#d1d5db] rounded-md hover:bg-[#4a5159] active:scale-95 transition-all cursor-pointer"
               title="Previous Slide"
             >
               <svg className="w-3.5 h-3.5" fill="currentColor" viewBox="0 0 16 16"><path d="M4 2v12h2.5V2H4zm8 12L6.5 8 12 2v12z"/></svg>
             </button>
             
             <button 
+              type="button"
               onClick={() => togglePlay(selectedSource.id)}
-              className="flex items-center justify-center w-8 h-8 bg-[#424953] text-[#d1d5db] rounded-md hover:bg-[#4a5159] transition-colors"
+              className="flex items-center justify-center w-8 h-8 bg-[#424953] text-[#d1d5db] rounded-md hover:bg-[#4a5159] active:scale-95 transition-all cursor-pointer"
               title={playingSources.has(selectedSource.id) ? "Pause Slideshow" : "Play Slideshow"}
             >
               {playingSources.has(selectedSource.id) ? (
@@ -1927,16 +2072,651 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
             </button>
             
             <button 
+              type="button"
               onClick={() => window.electronAPI.nextPowerPointSlide(selectedSource.id)}
-              className="flex items-center justify-center w-8 h-8 bg-[#424953] text-[#d1d5db] rounded-md hover:bg-[#4a5159] transition-colors"
+              className="flex items-center justify-center w-8 h-8 bg-[#424953] text-[#d1d5db] rounded-md hover:bg-[#4a5159] active:scale-95 transition-all cursor-pointer"
               title="Next Slide"
             >
               <svg className="w-3.5 h-3.5" fill="currentColor" viewBox="0 0 16 16"><path d="M12 2v12H9.5V2H12zM4 2l5.5 6L4 14V2z"/></svg>
             </button>
-            
-            <div className="flex items-center justify-center px-3 h-8 bg-[#424953] rounded-md text-[13px] font-semibold tracking-wide border-none shadow-sm text-white">
-              PowerPoint
+          </div>
+        );
+      })()}
+
+      {/* Video Playback & Editing Floating Overlay */}
+      {selectedSource && isVideoSource(selectedSource) && isPdfHovered && (() => {
+        const videoEl = frameCache.current[selectedSource.id] as HTMLVideoElement | undefined;
+        if (!videoEl || !(videoEl instanceof HTMLVideoElement)) return null;
+
+        const { scale, offsetX, offsetY } = canvasLayout;
+        const cx = selectedSource.transform.x + selectedSource.transform.width / 2;
+        const cy = selectedSource.transform.y + selectedSource.transform.height;
+        const physicalX = cx * scale + offsetX;
+        const physicalY = cy * scale + offsetY;
+        const duration = videoEl.duration || 0;
+        const currentTime = videoEl.currentTime || 0;
+        const speeds = [0.5, 1, 1.5, 2];
+        const currentSpeed = videoEl.playbackRate || 1;
+
+        return (
+          <div
+            className="absolute flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#2c343d]/95 backdrop-blur-md border border-white/10 shadow-xl select-none z-20 -translate-x-1/2 -translate-y-[calc(100%+12px)] text-white"
+            style={{ left: physicalX, top: physicalY }}
+            onMouseEnter={() => setIsPdfHovered(true)}
+            onMouseDown={(e) => e.stopPropagation()}
+          >
+            {/* Play / Pause */}
+            <button
+              type="button"
+              onClick={() => {
+                if (videoEl.paused) videoEl.play().catch(console.error);
+                else videoEl.pause();
+                setVideoTick(t => t + 1);
+              }}
+              className="w-7 h-7 rounded-md bg-[#0088FF] hover:bg-[#0077E6] flex items-center justify-center transition-colors cursor-pointer shrink-0"
+              title={videoEl.paused ? 'Play' : 'Pause'}
+            >
+              {videoEl.paused ? (
+                <svg className="w-3 h-3 ml-0.5" fill="currentColor" viewBox="0 0 16 16"><path d="M4 2l9 6-9 6V2z"/></svg>
+              ) : (
+                <svg className="w-3 h-3" fill="currentColor" viewBox="0 0 16 16"><path d="M4 2h2.5v12H4V2zm5.5 0H12v12H9.5V2z"/></svg>
+              )}
+            </button>
+
+            {/* Restart */}
+            <button
+              type="button"
+              onClick={() => {
+                videoEl.currentTime = 0;
+                setVideoTick(t => t + 1);
+              }}
+              className="w-7 h-7 rounded-md bg-[#424953] hover:bg-[#4e5662] flex items-center justify-center text-slate-200 transition-colors cursor-pointer shrink-0"
+              title="Restart Video"
+            >
+              <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M3 12a9 9 0 1 0 3-6.7L3 8m0-5v5h5"/></svg>
+            </button>
+
+            {/* Seek Bar + Time */}
+            <div className="flex items-center gap-2 px-1">
+              <input
+                type="range"
+                min={0}
+                max={duration || 1}
+                step={0.1}
+                value={Math.min(currentTime, duration || 1)}
+                onChange={(e) => {
+                  videoEl.currentTime = Number(e.target.value);
+                  setVideoTick(t => t + 1);
+                }}
+                className="w-28 h-1 bg-slate-600 rounded-full appearance-none accent-[#00B4FF] cursor-pointer"
+                title="Seek"
+              />
+              <span className="text-[10.5px] font-medium tabular-nums text-slate-200 whitespace-nowrap">
+                {formatVideoTime(currentTime)} / {formatVideoTime(duration)}
+              </span>
             </div>
+
+            <div className="w-px h-4 bg-white/15 mx-0.5" />
+
+            {/* Mute / Volume */}
+            <button
+              type="button"
+              onClick={() => {
+                videoEl.muted = !videoEl.muted;
+                setVideoTick(t => t + 1);
+              }}
+              className={`w-7 h-7 rounded-md flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
+                videoEl.muted ? 'bg-red-500/80 hover:bg-red-500 text-white' : 'bg-[#424953] hover:bg-[#4e5662] text-slate-200'
+              }`}
+              title={videoEl.muted ? 'Unmute' : 'Mute'}
+            >
+              {videoEl.muted ? (
+                <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M11 5L6 9H2v6h4l5 4V5zM23 9l-6 6M17 9l6 6"/></svg>
+              ) : (
+                <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M11 5L6 9H2v6h4l5 4V5zM15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
+              )}
+            </button>
+
+            <input
+              type="range"
+              min={0}
+              max={1}
+              step={0.05}
+              value={videoEl.muted ? 0 : videoEl.volume}
+              onChange={(e) => {
+                const v = Number(e.target.value);
+                videoEl.volume = v;
+                videoEl.muted = v === 0;
+                setVideoTick(t => t + 1);
+              }}
+              className="w-14 h-1 bg-slate-600 rounded-full appearance-none accent-[#00B4FF] cursor-pointer"
+              title="Volume"
+            />
+
+            {/* Playback Speed */}
+            <button
+              type="button"
+              onClick={() => {
+                const idx = speeds.indexOf(currentSpeed);
+                videoEl.playbackRate = speeds[(idx + 1) % speeds.length];
+                setVideoTick(t => t + 1);
+              }}
+              className="px-2 h-7 rounded-md bg-[#424953] hover:bg-[#4e5662] text-[11px] font-semibold tabular-nums cursor-pointer shrink-0"
+              title="Playback Speed"
+            >
+              {currentSpeed}x
+            </button>
+
+            {/* Loop */}
+            <button
+              type="button"
+              onClick={() => {
+                videoEl.loop = !videoEl.loop;
+                setVideoTick(t => t + 1);
+              }}
+              className={`w-7 h-7 rounded-md flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
+                videoEl.loop ? 'bg-[#0088FF] text-white' : 'bg-[#424953] hover:bg-[#4e5662] text-slate-300'
+              }`}
+              title={videoEl.loop ? 'Loop: On' : 'Loop: Off'}
+            >
+              <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M17 2l4 4-4 4M3 11v-1a4 4 0 0 1 4-4h14M7 22l-4-4 4-4M21 13v1a4 4 0 0 1-4 4H3"/></svg>
+            </button>
+
+            <div className="w-px h-4 bg-white/15 mx-0.5" />
+
+            {/* Rotate 90° */}
+            <button
+              type="button"
+              onClick={() => {
+                dispatch({
+                  type: 'UPDATE_SOURCE',
+                  payload: {
+                    sceneId: activeScene!.id,
+                    sourceId: selectedSource.id,
+                    updates: { transform: { ...selectedSource.transform, rotation: (selectedSource.transform.rotation + 90) % 360 } }
+                  }
+                });
+              }}
+              className="w-7 h-7 rounded-md bg-[#424953] hover:bg-[#4e5662] flex items-center justify-center text-slate-200 transition-colors cursor-pointer shrink-0"
+              title="Rotate 90°"
+            >
+              <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M21 12a9 9 0 1 1-3-6.7L21 8m0-5v5h-5"/></svg>
+            </button>
+
+            {/* Flip Horizontal */}
+            <button
+              type="button"
+              onClick={() => {
+                dispatch({
+                  type: 'UPDATE_SOURCE',
+                  payload: {
+                    sceneId: activeScene!.id,
+                    sourceId: selectedSource.id,
+                    updates: { flipX: !selectedSource.flipX }
+                  }
+                });
+              }}
+              className={`w-7 h-7 rounded-md flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
+                selectedSource.flipX ? 'bg-[#0088FF] text-white' : 'bg-[#424953] hover:bg-[#4e5662] text-slate-200'
+              }`}
+              title="Flip Horizontal"
+            >
+              <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M8 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h3m8-18h3a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-3M12 20v2M12 14v2M12 8v2M12 2v2"/></svg>
+            </button>
+
+            {/* Fit to Screen */}
+            <button
+              type="button"
+              onClick={() => {
+                dispatch({
+                  type: 'UPDATE_SOURCE',
+                  payload: {
+                    sceneId: activeScene!.id,
+                    sourceId: selectedSource.id,
+                    updates: {
+                      transform: { x: 0, y: 0, width: 1920, height: 1080, rotation: 0 },
+                      crop: { left: 0, right: 0, top: 0, bottom: 0 },
+                      zoom: 1,
+                      flipX: false,
+                      flipY: false
+                    }
+                  }
+                });
+              }}
+              className="px-2 h-7 rounded-md bg-[#424953] hover:bg-[#4e5662] text-[10.5px] font-medium cursor-pointer shrink-0"
+              title="Fit to Screen & Reset"
+            >
+              Fit
+            </button>
+          </div>
+        );
+      })()}
+
+      {/* YouTube Floating Control Overlay */}
+      {selectedSource && selectedSource.type === 'youtube' && isPdfHovered && (() => {
+        const { scale, offsetX, offsetY } = canvasLayout;
+        const cx = selectedSource.transform.x + selectedSource.transform.width / 2;
+        const cy = selectedSource.transform.y + selectedSource.transform.height;
+        const physicalX = cx * scale + offsetX;
+        const physicalY = cy * scale + offsetY;
+        const yt = youtubeState[selectedSource.id] || {
+          currentTime: 0, duration: 0, seekStart: 0, seekEnd: 0, playing: true, muted: false, volume: 1, playbackRate: 1, loop: false, isLive: false, isAtLiveEdge: false, adShowing: false
+        };
+        const minSeek = yt.isLive ? yt.seekStart : 0;
+        const maxSeek = yt.isLive ? Math.max(minSeek + 1, yt.seekEnd) : Math.max(1, yt.duration);
+        const behindLiveSec = yt.isLive ? Math.max(0, Math.round(yt.seekEnd - yt.currentTime)) : 0;
+        const speeds = [0.5, 1, 1.5, 2];
+
+        return (
+          <div
+            className="absolute flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#2c343d]/95 backdrop-blur-md border border-white/10 shadow-xl select-none z-20 -translate-x-1/2 -translate-y-[calc(100%+12px)] text-white"
+            style={{ left: physicalX, top: physicalY }}
+            onMouseEnter={() => setIsPdfHovered(true)}
+            onMouseDown={(e) => e.stopPropagation()}
+          >
+            {/* Play / Pause */}
+            <button
+              type="button"
+              onClick={() => {
+                const nextPlaying = !yt.playing;
+                window.electronAPI.controlYouTube?.(selectedSource.id, nextPlaying ? 'play' : 'pause');
+                setYoutubeState(prev => ({ ...prev, [selectedSource.id]: { ...yt, playing: nextPlaying } }));
+              }}
+              className="w-7 h-7 rounded-md bg-[#0088FF] hover:bg-[#0077E6] flex items-center justify-center transition-colors cursor-pointer shrink-0"
+              title={yt.playing ? 'Pause' : 'Play'}
+            >
+              {yt.playing ? (
+                <svg className="w-3 h-3" fill="currentColor" viewBox="0 0 16 16"><path d="M4 2h2.5v12H4V2zm5.5 0H12v12H9.5V2z"/></svg>
+              ) : (
+                <svg className="w-3 h-3 ml-0.5" fill="currentColor" viewBox="0 0 16 16"><path d="M4 2l9 6-9 6V2z"/></svg>
+              )}
+            </button>
+
+            {/* Rewind 10s */}
+            <button
+              type="button"
+              onClick={() => window.electronAPI.controlYouTube?.(selectedSource.id, 'seekRelative', -10)}
+              className="w-7 h-7 rounded-md bg-[#424953] hover:bg-[#4e5662] flex items-center justify-center text-slate-200 transition-colors cursor-pointer shrink-0"
+              title="Rewind 10s"
+            >
+              <svg className="w-3.5 h-3.5" fill="currentColor" viewBox="0 0 16 16"><path d="M8.5 3.5L3 8l5.5 4.5v-9zm5 0L8 8l5.5 4.5v-9z"/></svg>
+            </button>
+
+            {/* Forward 10s */}
+            <button
+              type="button"
+              onClick={() => window.electronAPI.controlYouTube?.(selectedSource.id, 'seekRelative', 10)}
+              className="w-7 h-7 rounded-md bg-[#424953] hover:bg-[#4e5662] flex items-center justify-center text-slate-200 transition-colors cursor-pointer shrink-0"
+              title="Forward 10s"
+            >
+              <svg className="w-3.5 h-3.5" fill="currentColor" viewBox="0 0 16 16"><path d="M2.5 3.5L8 8l-5.5 4.5v-9zm5 0L13 8l-5.5 4.5v-9z"/></svg>
+            </button>
+
+            {/* Skip Ad */}
+            {yt.adShowing && (
+              <button
+                type="button"
+                onClick={() => window.electronAPI.controlYouTube?.(selectedSource.id, 'skipAd')}
+                className="flex items-center gap-1 px-2 h-7 rounded-md bg-amber-500 hover:bg-amber-400 text-slate-950 text-[11px] font-semibold transition-colors cursor-pointer shrink-0"
+                title="Skip Ad"
+              >
+                <svg className="w-3 h-3" fill="currentColor" viewBox="0 0 16 16"><path d="M2 3.5v9l6.5-4.5L2 3.5zm7 0v9l6.5-4.5L9 3.5z"/></svg>
+                <span>Skip Ad</span>
+              </button>
+            )}
+
+            {/* Seek Bar + Time + Live Badge */}
+            <div className="flex items-center gap-2 px-1">
+              {yt.isLive && (
+                <button
+                  type="button"
+                  onClick={() => window.electronAPI.controlYouTube?.(selectedSource.id, 'goLive')}
+                  className={`flex items-center gap-1 px-1.5 h-5 rounded text-[10px] font-bold tracking-wide uppercase transition-colors cursor-pointer shrink-0 ${
+                    yt.isAtLiveEdge
+                      ? 'bg-red-600 text-white'
+                      : 'bg-slate-600/80 hover:bg-red-600 text-slate-200 hover:text-white'
+                  }`}
+                  title={yt.isAtLiveEdge ? 'Streaming Live' : 'Jump to Live'}
+                >
+                  <span className={`w-1.5 h-1.5 rounded-full ${yt.isAtLiveEdge ? 'bg-white animate-pulse' : 'bg-red-400'}`} />
+                  <span>{yt.isAtLiveEdge ? 'LIVE' : 'GO LIVE'}</span>
+                </button>
+              )}
+              <input
+                type="range"
+                min={minSeek}
+                max={maxSeek}
+                step={1}
+                value={Math.max(minSeek, Math.min(yt.currentTime, maxSeek))}
+                onChange={(e) => {
+                  const t = Number(e.target.value);
+                  window.electronAPI.controlYouTube?.(selectedSource.id, 'seek', t);
+                  setYoutubeState(prev => ({ ...prev, [selectedSource.id]: { ...yt, currentTime: t } }));
+                }}
+                className="w-24 h-1 bg-slate-600 rounded-full appearance-none accent-[#00B4FF] cursor-pointer"
+                title="Seek"
+              />
+              <span className="text-[10.5px] font-medium tabular-nums text-slate-200 whitespace-nowrap">
+                {yt.isLive
+                  ? (yt.isAtLiveEdge ? formatVideoTime(yt.currentTime) : `-${formatVideoTime(behindLiveSec)}`)
+                  : `${formatVideoTime(yt.currentTime)} / ${formatVideoTime(yt.duration)}`}
+              </span>
+            </div>
+
+            <div className="w-px h-4 bg-white/15 mx-0.5" />
+
+            {/* Mute / Volume */}
+            <button
+              type="button"
+              onClick={() => {
+                const nextMuted = !yt.muted;
+                window.electronAPI.controlYouTube?.(selectedSource.id, nextMuted ? 'mute' : 'unmute');
+                setYoutubeState(prev => ({ ...prev, [selectedSource.id]: { ...yt, muted: nextMuted } }));
+              }}
+              className={`w-7 h-7 rounded-md flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
+                yt.muted ? 'bg-red-500/80 hover:bg-red-500 text-white' : 'bg-[#424953] hover:bg-[#4e5662] text-slate-200'
+              }`}
+              title={yt.muted ? 'Unmute' : 'Mute'}
+            >
+              {yt.muted ? (
+                <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M11 5L6 9H2v6h4l5 4V5zM23 9l-6 6M17 9l6 6"/></svg>
+              ) : (
+                <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M11 5L6 9H2v6h4l5 4V5zM15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
+              )}
+            </button>
+
+            <input
+              type="range"
+              min={0}
+              max={1}
+              step={0.05}
+              value={yt.muted ? 0 : yt.volume}
+              onChange={(e) => {
+                const v = Number(e.target.value);
+                window.electronAPI.controlYouTube?.(selectedSource.id, 'volume', v);
+                setYoutubeState(prev => ({ ...prev, [selectedSource.id]: { ...yt, volume: v, muted: v === 0 } }));
+              }}
+              className="w-12 h-1 bg-slate-600 rounded-full appearance-none accent-[#00B4FF] cursor-pointer"
+              title="Volume"
+            />
+
+            {/* Speed */}
+            <button
+              type="button"
+              onClick={() => {
+                const idx = speeds.indexOf(yt.playbackRate);
+                const nextSpeed = speeds[(idx + 1) % speeds.length];
+                window.electronAPI.controlYouTube?.(selectedSource.id, 'speed', nextSpeed);
+                setYoutubeState(prev => ({ ...prev, [selectedSource.id]: { ...yt, playbackRate: nextSpeed } }));
+              }}
+              className="px-1.5 h-7 rounded-md bg-[#424953] hover:bg-[#4e5662] text-[10.5px] font-semibold tabular-nums cursor-pointer shrink-0"
+              title="Playback Speed"
+            >
+              {yt.playbackRate}x
+            </button>
+
+            {/* Loop */}
+            <button
+              type="button"
+              onClick={() => {
+                const nextLoop = !yt.loop;
+                window.electronAPI.controlYouTube?.(selectedSource.id, 'loop', nextLoop);
+                setYoutubeState(prev => ({ ...prev, [selectedSource.id]: { ...yt, loop: nextLoop } }));
+              }}
+              className={`w-7 h-7 rounded-md flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
+                yt.loop ? 'bg-[#0088FF] text-white' : 'bg-[#424953] hover:bg-[#4e5662] text-slate-300'
+              }`}
+              title={yt.loop ? 'Loop: On' : 'Loop: Off'}
+            >
+              <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M17 2l4 4-4 4M3 11v-1a4 4 0 0 1 4-4h14M7 22l-4-4 4-4M21 13v1a4 4 0 0 1-4 4H3"/></svg>
+            </button>
+
+            <div className="w-px h-4 bg-white/15 mx-0.5" />
+
+            {/* Rotate 90° */}
+            <button
+              type="button"
+              onClick={() => {
+                dispatch({
+                  type: 'UPDATE_SOURCE',
+                  payload: {
+                    sceneId: activeScene!.id,
+                    sourceId: selectedSource.id,
+                    updates: { transform: { ...selectedSource.transform, rotation: (selectedSource.transform.rotation + 90) % 360 } }
+                  }
+                });
+              }}
+              className="w-7 h-7 rounded-md bg-[#424953] hover:bg-[#4e5662] flex items-center justify-center text-slate-200 transition-colors cursor-pointer shrink-0"
+              title="Rotate 90°"
+            >
+              <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M21 12a9 9 0 1 1-3-6.7L21 8m0-5v5h-5"/></svg>
+            </button>
+
+            {/* Flip Horizontal */}
+            <button
+              type="button"
+              onClick={() => {
+                dispatch({
+                  type: 'UPDATE_SOURCE',
+                  payload: {
+                    sceneId: activeScene!.id,
+                    sourceId: selectedSource.id,
+                    updates: { flipX: !selectedSource.flipX }
+                  }
+                });
+              }}
+              className={`w-7 h-7 rounded-md flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
+                selectedSource.flipX ? 'bg-[#0088FF] text-white' : 'bg-[#424953] hover:bg-[#4e5662] text-slate-200'
+              }`}
+              title="Flip Horizontal"
+            >
+              <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M8 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h3m8-18h3a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-3M12 20v2M12 14v2M12 8v2M12 2v2"/></svg>
+            </button>
+
+            {/* Fit */}
+            <button
+              type="button"
+              onClick={() => {
+                dispatch({
+                  type: 'UPDATE_SOURCE',
+                  payload: {
+                    sceneId: activeScene!.id,
+                    sourceId: selectedSource.id,
+                    updates: {
+                      transform: { x: 0, y: 0, width: 1920, height: 1080, rotation: 0 },
+                      crop: { left: 0, right: 0, top: 0, bottom: 0 },
+                      zoom: 1,
+                      flipX: false,
+                      flipY: false
+                    }
+                  }
+                });
+              }}
+              className="px-2 h-7 rounded-md bg-[#424953] hover:bg-[#4e5662] text-[10.5px] font-medium cursor-pointer shrink-0"
+              title="Fit to Screen & Reset"
+            >
+              Fit
+            </button>
+
+            {/* Queue / URL */}
+            <button
+              type="button"
+              onClick={() => {
+                setEditingYtSourceId(selectedSource.id);
+                setEditingYtUrl('');
+              }}
+              className="px-2 h-7 rounded-md bg-red-600/90 hover:bg-red-600 text-[10.5px] font-semibold cursor-pointer shrink-0 flex items-center gap-1"
+              title="YouTube Queue & URL"
+            >
+              <svg className="w-3 h-3" fill="none" stroke="currentColor" strokeWidth="2.2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>
+              <span>Queue{(((selectedSource as any).queue as string[] | undefined)?.length || 1) > 1 ? ` (${((selectedSource as any).queue as string[]).length})` : ''}</span>
+            </button>
+          </div>
+        );
+      })()}
+
+      {/* YouTube Queue Modal */}
+      {editingYtSourceId && activeScene && (() => {
+        const ytSrc = activeScene.sources.find(s => s.id === editingYtSourceId) as any;
+        const currentUrl = ytSrc?.url || '';
+        const queue: string[] = Array.isArray(ytSrc?.queue) && ytSrc.queue.length > 0
+          ? ytSrc.queue
+          : (currentUrl ? [currentUrl] : []);
+
+        const getYtId = (raw: string): string | null => {
+          try {
+            const t = raw.trim();
+            if (/^[a-zA-Z0-9_-]{11}$/.test(t)) return t;
+            const u = new URL(t.startsWith('http') ? t : `https://${t}`);
+            if (u.hostname.includes('youtu.be')) return u.pathname.split('/').filter(Boolean)[0] || null;
+            const v = u.searchParams.get('v');
+            if (v) return v;
+            const p = u.pathname.split('/').filter(Boolean);
+            if (['embed', 'live', 'shorts', 'v'].includes(p[0]) && p[1]) return p[1];
+          } catch {}
+          return null;
+        };
+
+        const playQueueUrl = (targetUrl: string, nextQueue: string[]) => {
+          dispatch({
+            type: 'UPDATE_SOURCE',
+            payload: {
+              sceneId: activeScene.id,
+              sourceId: editingYtSourceId,
+              updates: { url: targetUrl, queue: nextQueue } as any
+            }
+          });
+          window.electronAPI.startYouTube?.(editingYtSourceId, targetUrl);
+        };
+
+        return (
+          <div
+            className="fixed inset-0 bg-black/45 backdrop-blur-[3px] z-[10000] flex items-center justify-center p-4 animate-backdrop-in"
+            onMouseDown={() => setEditingYtSourceId(null)}
+          >
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const nextUrl = editingYtUrl.trim();
+                if (!nextUrl) return;
+                const nextQueue = queue.includes(nextUrl) ? queue : [...queue, nextUrl];
+                dispatch({
+                  type: 'UPDATE_SOURCE',
+                  payload: {
+                    sceneId: activeScene.id,
+                    sourceId: editingYtSourceId,
+                    updates: { queue: nextQueue } as any
+                  }
+                });
+                setEditingYtUrl('');
+              }}
+              onMouseDown={(e) => e.stopPropagation()}
+              className="w-[340px] rounded-xl bg-white dark:bg-[#1B1D21] border border-slate-200/90 dark:border-[#2A2D34] shadow-2xl overflow-hidden animate-modal-in"
+            >
+              {/* Header */}
+              <div className="flex items-center justify-between px-3.5 py-2.5 border-b border-slate-100 dark:border-[#2A2D34] bg-[#f8fafc] dark:bg-[#181A1E]">
+                <div className="flex items-center gap-2">
+                  <span className="w-5 h-5 rounded-md bg-red-500/10 flex items-center justify-center">
+                    <svg className="w-3 h-3 text-red-500" fill="currentColor" viewBox="0 0 24 24"><path d="M23.5 6.2a3 3 0 0 0-2.1-2.1C19.5 3.5 12 3.5 12 3.5s-7.5 0-9.4.6A3 3 0 0 0 .5 6.2 31.4 31.4 0 0 0 0 12a31.4 31.4 0 0 0 .5 5.8 3 3 0 0 0 2.1 2.1c1.9.6 9.4.6 9.4.6s7.5 0 9.4-.6a3 3 0 0 0 2.1-2.1c.5-1.9.5-5.8.5-5.8s0-3.9-.5-5.8zM9.6 15.6V8.4l6.3 3.6-6.3 3.6z"/></svg>
+                  </span>
+                  <h3 className="text-[12.5px] font-semibold text-slate-800 dark:text-slate-100">YouTube Queue</h3>
+                  <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-slate-200/70 dark:bg-[#23262B] text-slate-600 dark:text-slate-400">
+                    {queue.length}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setEditingYtSourceId(null)}
+                  className="w-6 h-6 rounded-md flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 dark:hover:text-slate-200 dark:hover:bg-[#252830] transition-colors cursor-pointer"
+                  title="Close"
+                >
+                  <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
+                </button>
+              </div>
+
+              <div className="p-3 space-y-2.5">
+                {/* Add URL Input with inline + button */}
+                <div className="relative flex items-center">
+                  <input
+                    autoFocus
+                    type="text"
+                    value={editingYtUrl}
+                    onChange={(e) => setEditingYtUrl(e.target.value)}
+                    placeholder="Paste YouTube link & press Enter..."
+                    className="w-full h-8 pl-2.5 pr-8 rounded-lg border border-slate-200 dark:border-[#2F333B] bg-slate-50/70 dark:bg-[#23262B] text-[11.5px] text-slate-800 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:border-slate-400 dark:focus:border-[#00C4CC] transition-colors"
+                  />
+                  <button
+                    type="submit"
+                    disabled={!editingYtUrl.trim()}
+                    className="absolute right-1 w-6 h-6 rounded-md flex items-center justify-center text-slate-500 hover:text-slate-900 hover:bg-slate-200/70 dark:text-slate-300 dark:hover:text-white dark:hover:bg-[#2F333B] disabled:opacity-35 disabled:pointer-events-none transition-colors cursor-pointer"
+                    title="Add to Queue"
+                  >
+                    <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2.2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M12 5v14M5 12h14"/></svg>
+                  </button>
+                </div>
+
+                {/* Queue List with Video Thumbnails */}
+                <div className="max-h-52 overflow-y-auto space-y-1.5 scrollbar-thin">
+                  {queue.map((qUrl, idx) => {
+                    const isPlayingThis = qUrl === currentUrl;
+                    const vid = getYtId(qUrl);
+                    return (
+                      <div
+                        key={`${qUrl}-${idx}`}
+                        onClick={() => playQueueUrl(qUrl, queue)}
+                        className={`group flex items-center gap-2.5 p-1.5 rounded-lg cursor-pointer transition-all border ${
+                          isPlayingThis
+                            ? 'bg-[#EEF0FF] dark:bg-[#23262B] border-[#4F46E5]/30 dark:border-[#00C4CC]/40'
+                            : 'bg-white dark:bg-[#1B1D21] border-slate-200/70 dark:border-[#2A2D34] hover:bg-slate-50 dark:hover:bg-[#23262B]/60'
+                        }`}
+                      >
+                        <div className="relative w-12 h-7 rounded overflow-hidden bg-slate-900 shrink-0">
+                          {vid && (
+                            <img
+                              src={`https://i.ytimg.com/vi/${vid}/mqdefault.jpg`}
+                              alt=""
+                              className="w-full h-full object-cover"
+                            />
+                          )}
+                          {isPlayingThis && (
+                            <span className="absolute bottom-0.5 right-0.5 w-2 h-2 rounded-full bg-[#4F46E5] dark:bg-[#00C4CC] ring-1 ring-white dark:ring-[#1B1D21]" />
+                          )}
+                        </div>
+
+                        <div className="flex-1 min-w-0">
+                          <div className={`text-[11px] truncate ${isPlayingThis ? 'font-semibold text-slate-900 dark:text-white' : 'font-medium text-slate-700 dark:text-slate-200'}`}>
+                            {vid ? `Video ${vid}` : qUrl}
+                          </div>
+                          <div className="text-[10px] text-slate-400 truncate">{qUrl}</div>
+                        </div>
+
+                        {queue.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              const filtered = queue.filter((_, i) => i !== idx);
+                              if (isPlayingThis && filtered[0]) {
+                                playQueueUrl(filtered[0], filtered);
+                              } else {
+                                dispatch({
+                                  type: 'UPDATE_SOURCE',
+                                  payload: { sceneId: activeScene.id, sourceId: editingYtSourceId, updates: { queue: filtered } as any }
+                                });
+                              }
+                            }}
+                            className="opacity-0 group-hover:opacity-100 w-5 h-5 rounded flex items-center justify-center text-slate-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-950/40 transition-all cursor-pointer shrink-0"
+                            title="Remove"
+                          >
+                            <svg className="w-3 h-3" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </form>
           </div>
         );
       })()}

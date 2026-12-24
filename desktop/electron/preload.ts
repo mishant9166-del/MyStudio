@@ -62,6 +62,25 @@ contextBridge.exposeInMainWorld('electronAPI', {
   nextPowerPointSlide: (sourceId: string) => ipcRenderer.invoke('powerpoint:next', sourceId),
   prevPowerPointSlide: (sourceId: string) => ipcRenderer.invoke('powerpoint:prev', sourceId),
 
+  startYouTube: (sourceId: string, url: string) => ipcRenderer.invoke('youtube:start', sourceId, url),
+  stopYouTube: (sourceId: string) => ipcRenderer.invoke('youtube:stop', sourceId),
+  controlYouTube: (sourceId: string, action: string, value?: number | boolean) =>
+    ipcRenderer.invoke('youtube:control', sourceId, action, value),
+  onYouTubeFrame: (callback: (sourceId: string, jpegBytes: Uint8Array) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, sourceId: string, jpegBytes: Uint8Array) => {
+      callback(sourceId, jpegBytes);
+    };
+    ipcRenderer.on('youtube:frame', handler);
+    return () => ipcRenderer.removeListener('youtube:frame', handler);
+  },
+  onYouTubeStatus: (callback: (sourceId: string, status: any) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, sourceId: string, status: any) => {
+      callback(sourceId, status);
+    };
+    ipcRenderer.on('youtube:status', handler);
+    return () => ipcRenderer.removeListener('youtube:status', handler);
+  },
+
   // --- Audio IPC ---
   getAudioInputDevices: async () => {
     let rawList: Array<{ id: string; name: string; isDefault?: boolean }> = [];

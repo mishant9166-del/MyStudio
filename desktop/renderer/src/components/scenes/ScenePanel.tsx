@@ -225,8 +225,8 @@ export const ScenePanel = () => {
             <div 
               key={scene.id}
               onClick={(e) => handleSelect(scene.id, e)}
-              className={`group shrink-0 h-[90px] w-40 rounded cursor-pointer relative overflow-hidden flex flex-col items-center justify-center transition-all ${
-                isActive ? 'bg-zinc-900 border-2 border-[#00B4FF]' : 'bg-white border-2 border-slate-200 hover:border-slate-300'
+              className={`group shrink-0 h-[86px] w-36 rounded-lg cursor-pointer relative overflow-hidden flex flex-col items-center justify-center transition-all duration-150 ${
+                isActive ? 'bg-zinc-900 border-2 border-[#0088FF] dark:border-[#00C4CC] shadow-sm' : 'bg-white dark:bg-[#23262B] border border-slate-200 dark:border-[#2F333B] hover:border-slate-300 dark:hover:border-slate-500'
               }`}
             >
               {/* Dynamic Thumbnail representation based on sources */}
@@ -250,7 +250,7 @@ export const ScenePanel = () => {
               )}
 
               {/* Number Badge */}
-              <div className={`absolute top-0 right-0 text-[10px] font-bold px-1.5 rounded-bl z-20 ${isActive ? 'bg-[#00B4FF] text-white' : 'bg-slate-200 text-slate-500'}`}>
+              <div className={`absolute top-0 right-0 text-[10px] font-bold px-1.5 py-0.5 rounded-bl-md z-20 ${isActive ? 'bg-[#0088FF] dark:bg-[#00C4CC] text-white dark:text-[#111315]' : 'bg-slate-200 dark:bg-[#2F333B] text-slate-600 dark:text-slate-300'}`}>
                 {index + 1}
               </div>
             </div>
@@ -260,9 +260,9 @@ export const ScenePanel = () => {
         {/* Add Preset Button */}
         <div 
           onClick={handleAddScene}
-          className="group shrink-0 h-[90px] w-40 rounded cursor-pointer relative overflow-hidden bg-white/50 border-2 border-dashed border-slate-300 hover:border-[#00B4FF] hover:bg-white flex items-center justify-center transition-colors"
+          className="group shrink-0 h-[86px] w-36 rounded-lg cursor-pointer relative overflow-hidden bg-white/70 dark:bg-[#181A1E] border-2 border-dashed border-slate-300 dark:border-[#2F333B] hover:border-[#0088FF] dark:hover:border-[#00C4CC] hover:bg-white dark:hover:bg-[#23262B] flex items-center justify-center transition-all"
         >
-          <Plus className="w-8 h-8 text-slate-400 group-hover:text-[#00B4FF] transition-colors" />
+          <Plus className="w-6 h-6 text-slate-400 group-hover:text-[#0088FF] dark:group-hover:text-[#00C4CC] transition-colors" />
         </div>
 
       </div>

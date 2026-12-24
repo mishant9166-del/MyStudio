@@ -183,7 +183,7 @@ export function Header({ selectedSourceId, onOpenAuth, user, onOpenSettings, isD
             <path d="M3 7.5C3 5.8 4.4 4.5 6.1 4.5H9.2C10.9 4.5 12.2 5.9 12.2 7.6V14.2C12.2 15.9 10.8 17.2 9.1 17.2H6C4.3 17.2 3 15.8 3 14.1V7.5Z" transform="skewX(-12) translate(2 1)" fill="url(#mystudio-logo-a)" opacity="0.92" />
             <path d="M11.5 6.8C11.5 5.1 12.9 3.8 14.6 3.8H17.7C19.4 3.8 20.7 5.2 20.7 6.9V13.5C20.7 15.2 19.3 16.5 17.6 16.5H14.5C12.8 16.5 11.5 15.1 11.5 13.4V6.8Z" transform="skewX(-12) translate(2 1)" fill="url(#mystudio-logo-b)" />
           </svg>
-          <span className="text-[15px] font-bold text-slate-800 dark:text-slate-100 tracking-[0.02em] flex items-center">
+          <span className="text-[14px] font-bold text-slate-800 dark:text-slate-100 tracking-[0.02em] flex items-center">
             MYSTUDIO
           </span>
         </div>
@@ -200,7 +200,7 @@ export function Header({ selectedSourceId, onOpenAuth, user, onOpenSettings, isD
             onMouseLeave={handleMouseLeave}
           >
             <button style={{ WebkitAppRegion: 'no-drag' } as any} className={`hover:text-slate-600 dark:hover:text-slate-200 transition-colors ${activeDropdown === 'transform' ? 'text-slate-600 dark:text-slate-200' : ''}`} title="Transform">
-              <Crop className="w-[18px] h-[18px]" strokeWidth={1.5} />
+              <Crop className="w-4 h-4" strokeWidth={1.6} />
             </button>
             <Dropdown id="transform" title="TRANSFORM" width="w-56"
               onReset={() => {
@@ -314,7 +314,7 @@ export function Header({ selectedSourceId, onOpenAuth, user, onOpenSettings, isD
             onMouseLeave={handleMouseLeave}
           >
             <button style={{ WebkitAppRegion: 'no-drag' } as any} className={`hover:text-slate-600 dark:hover:text-slate-200 transition-colors ${activeDropdown === 'zoom' ? 'text-slate-600 dark:text-slate-200' : ''}`} title="Zoom">
-              <ZoomIn className="w-[18px] h-[18px]" strokeWidth={1.5} />
+              <ZoomIn className="w-4 h-4" strokeWidth={1.6} />
             </button>
             <Dropdown 
               id="zoom" 
@@ -368,7 +368,7 @@ export function Header({ selectedSourceId, onOpenAuth, user, onOpenSettings, isD
             onMouseLeave={handleMouseLeave}
           >
             <button style={{ WebkitAppRegion: 'no-drag' } as any} className={`hover:text-slate-600 dark:hover:text-slate-200 transition-colors ${activeDropdown === 'color' ? 'text-slate-600 dark:text-slate-200' : ''}`} title="Color Adjustment">
-              <Sun className="w-[18px] h-[18px]" strokeWidth={1.5} />
+              <Sun className="w-4 h-4" strokeWidth={1.6} />
             </button>
             <Dropdown id="color" title="COLOR ADJUSTMENT" width="w-56">
               <div className="space-y-3">
