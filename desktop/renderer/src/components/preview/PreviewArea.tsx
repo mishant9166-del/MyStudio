@@ -613,18 +613,19 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
                   : targetLookupId;
                 if (screenSourceId) {
                   try {
+                    const mandatory: any = {
+                      chromeMediaSource: 'desktop',
+                      chromeMediaSourceId: screenSourceId,
+                      maxWidth: 3840,
+                      maxHeight: 2160
+                    };
+                    if (source.captureMode !== 'window') {
+                      mandatory.minWidth = 1280;
+                      mandatory.minHeight = 720;
+                    }
                     const constraints: any = {
                       audio: false,
-                      video: {
-                        mandatory: {
-                          chromeMediaSource: 'desktop',
-                          chromeMediaSourceId: screenSourceId,
-                          minWidth: 1280,
-                          maxWidth: 3840,
-                          minHeight: 720,
-                          maxHeight: 2160
-                        }
-                      }
+                      video: { mandatory }
                     };
                     stream = await navigator.mediaDevices.getUserMedia(constraints);
                   } catch (e) {
