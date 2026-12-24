@@ -159,8 +159,8 @@ const PlaylistItemRow: React.FC<{
       onClick={onPlay}
       onMouseEnter={() => setIsHovered(true)}
       onMouseLeave={() => setIsHovered(false)}
-      className={`group flex items-center justify-between p-2 rounded cursor-pointer text-xs transition-colors ${
-        isSelected ? 'bg-sky-50 text-[#00B4FF] font-medium' : 'hover:bg-slate-50 text-slate-600'
+      className={`group flex items-center justify-between px-2 py-1.5 rounded-md cursor-pointer text-[11px] transition-colors ${
+        isSelected ? 'bg-sky-50 dark:bg-cyan-500/15 text-[#0088FF] dark:text-[#00C4CC] font-medium' : 'hover:bg-slate-50 dark:hover:bg-[#252830] text-slate-700 dark:text-slate-200'
       }`}
     >
       <div className="flex items-center space-x-2 flex-1 min-w-0 mr-2 overflow-hidden">
@@ -625,60 +625,60 @@ export const AudioMixer = () => {
 
       <div className="p-2.5 space-y-2.5">
         {/* Top Audio Header */}
-        <div className="px-1 pt-0.5 pb-1">
-          <div className="flex items-center gap-2">
-            <AudioLines className="w-5 h-5 text-[#4F46E5] dark:text-[#00C4CC] shrink-0" strokeWidth={2} />
-            <h2 className="text-[15.5px] font-bold text-slate-900 dark:text-white">Audio</h2>
+        <div className="px-0.5 pt-0.5 pb-0.5">
+          <div className="flex items-center gap-1.5">
+            <AudioLines className="w-3.5 h-3.5 text-[#4F46E5] dark:text-[#00C4CC] shrink-0" strokeWidth={2} />
+            <h2 className="text-[12.5px] font-semibold tracking-tight text-slate-900 dark:text-white">Audio</h2>
           </div>
-          <p className="text-[11.5px] text-slate-600 dark:text-slate-400 mt-0.5 leading-snug">
-            Manage audio devices, monitoring and playlists.
+          <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-1 leading-snug">
+            Manage devices, monitoring &amp; playlists.
           </p>
         </div>
 
         {/* 1 & 2. Global Sound + Preset Audio Card */}
-        <div className="rounded-xl border border-slate-200 dark:border-[#2A2D34] bg-white dark:bg-[#1B1D21] divide-y divide-slate-100 dark:divide-[#2A2D34] shadow-xs">
-          <div className="flex items-center justify-between px-3 py-2.5">
+        <div className="rounded-lg border border-slate-200 dark:border-[#2A2D34] bg-white dark:bg-[#1B1D21] divide-y divide-slate-100 dark:divide-[#2A2D34]">
+          <div className="flex items-center justify-between px-2.5 py-2">
             <div className="flex items-center gap-2 min-w-0">
-              <Volume2 className="w-4 h-4 text-slate-600 dark:text-slate-300 shrink-0" strokeWidth={1.8} />
-              <span className="text-[12.5px] font-semibold text-slate-700 dark:text-slate-200 truncate">Global Sound</span>
+              <Volume2 className="w-3 h-3 text-slate-500 dark:text-slate-300 shrink-0" strokeWidth={1.8} />
+              <span className="text-[11px] font-medium text-slate-800 dark:text-slate-100 truncate">Global Sound</span>
             </div>
             <button
               type="button"
               onClick={() => dispatch({ type: 'SET_GLOBAL_SOUND', payload: !state.globalSound })}
-              className={`w-9 h-5 rounded-full relative transition-colors duration-200 cursor-pointer shrink-0 ${
+              className={`w-6 h-3.5 rounded-full relative transition-colors duration-200 cursor-pointer shrink-0 ${
                 state.globalSound ? 'bg-[#0088FF] dark:bg-[#00C4CC]' : 'bg-slate-300 dark:bg-slate-600'
               }`}
             >
-              <span className={`absolute top-0.5 left-0.5 w-4 h-4 rounded-full bg-white shadow-sm transition-transform duration-200 ${state.globalSound ? 'translate-x-4' : 'translate-x-0'}`} />
+              <span className={`absolute top-0.5 left-0.5 w-2.5 h-2.5 rounded-full bg-white shadow-sm transition-transform duration-200 ${state.globalSound ? 'translate-x-2.5' : 'translate-x-0'}`} />
             </button>
           </div>
 
-          <div className="flex items-center justify-between px-3 py-2.5">
+          <div className="flex items-center justify-between px-2.5 py-2">
             <div className="flex items-center gap-2 min-w-0">
-              <Headphones className="w-4 h-4 text-slate-600 dark:text-slate-300 shrink-0" strokeWidth={1.8} />
-              <span className="text-[12.5px] font-semibold text-slate-700 dark:text-slate-200 truncate">Preset Audio</span>
+              <Headphones className="w-3 h-3 text-slate-500 dark:text-slate-300 shrink-0" strokeWidth={1.8} />
+              <span className="text-[11px] font-medium text-slate-800 dark:text-slate-100 truncate">Preset Audio</span>
             </div>
             <button
               type="button"
               onClick={() => dispatch({ type: 'SET_PRESET_AUDIO', payload: !state.presetAudio })}
-              className={`w-9 h-5 rounded-full relative transition-colors duration-200 cursor-pointer shrink-0 ${
+              className={`w-6 h-3.5 rounded-full relative transition-colors duration-200 cursor-pointer shrink-0 ${
                 state.presetAudio ? 'bg-[#0088FF] dark:bg-[#00C4CC]' : 'bg-slate-300 dark:bg-slate-600'
               }`}
             >
-              <span className={`absolute top-0.5 left-0.5 w-4 h-4 rounded-full bg-white shadow-sm transition-transform duration-200 ${state.presetAudio ? 'translate-x-4' : 'translate-x-0'}`} />
+              <span className={`absolute top-0.5 left-0.5 w-2.5 h-2.5 rounded-full bg-white shadow-sm transition-transform duration-200 ${state.presetAudio ? 'translate-x-2.5' : 'translate-x-0'}`} />
             </button>
           </div>
         </div>
 
         {/* 3. Audio Inputs Card */}
-        <div className="rounded-xl border border-slate-200 dark:border-[#2A2D34] bg-white dark:bg-[#1B1D21] p-3 shadow-xs space-y-2.5">
+        <div className="rounded-lg border border-slate-200 dark:border-[#2A2D34] bg-white dark:bg-[#1B1D21] p-2.5 space-y-2">
           <div>
             <div className="flex items-center gap-2">
-              <Mic className="w-4 h-4 text-slate-600 dark:text-slate-300 shrink-0" strokeWidth={1.8} />
-              <h3 className="text-[13px] font-semibold text-slate-800 dark:text-slate-100">Audio Inputs</h3>
+              <Mic className="w-3 h-3 text-slate-500 dark:text-slate-300 shrink-0" strokeWidth={1.8} />
+              <h3 className="text-[11px] font-semibold text-slate-800 dark:text-slate-100">Audio Inputs</h3>
             </div>
-            <p className="text-[11.5px] text-slate-600 dark:text-slate-400 mt-0.5 leading-snug">
-              Add and manage your microphone devices.
+            <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-1 leading-snug">
+              Add and manage microphone devices.
             </p>
           </div>
 
@@ -693,7 +693,7 @@ export const AudioMixer = () => {
                     className="border border-[#bde3f8] dark:border-[#2F333B] rounded-lg bg-white dark:bg-[#23262B] overflow-hidden shadow-xs"
                   >
                     <div className="flex items-center justify-between px-2.5 py-1.5">
-                      <span className="truncate text-slate-700 dark:text-slate-200 font-normal text-[12px]">
+                      <span className="truncate text-slate-800 dark:text-slate-100 font-medium text-[11px]">
                         {formatAudioDeviceName(source.name)}
                       </span>
                       <button 
@@ -800,10 +800,10 @@ export const AudioMixer = () => {
             <button 
               type="button"
               onClick={handleToggleAddMicMenu}
-              className="w-full py-2 bg-[#E3F2FD] hover:bg-[#D0E8FC] text-[#0077E6] dark:bg-[#00C4CC]/15 dark:hover:bg-[#00C4CC]/25 dark:text-[#00C4CC] rounded-lg font-medium transition-colors text-[12px] flex items-center justify-center gap-1.5 cursor-pointer"
+              className="w-full py-0.5 h-6 bg-[#E3F2FD] hover:bg-[#D0E8FC] text-[#0077E6] dark:bg-[#00C4CC]/15 dark:hover:bg-[#00C4CC]/25 dark:text-[#00C4CC] rounded-md font-medium transition-colors text-[10.5px] flex items-center justify-center gap-1 cursor-pointer"
             >
-              <Plus className="w-3.5 h-3.5" strokeWidth={2.5} />
-              <span>Add Audio Device (Mic)</span>
+              <Plus className="w-2.5 h-2.5" strokeWidth={2.5} />
+              <span>Add Mic Device</span>
             </button>
 
             {showAddMicMenu && (
@@ -853,17 +853,17 @@ export const AudioMixer = () => {
         </div>
 
         {/* 4. Audio Playback Device Card */}
-        <div className="rounded-xl border border-slate-200 dark:border-[#2A2D34] bg-white dark:bg-[#1B1D21] p-3 shadow-xs space-y-2">
+        <div className="rounded-lg border border-slate-200 dark:border-[#2A2D34] bg-white dark:bg-[#1B1D21] p-2.5 space-y-2">
           <div className="flex items-center gap-2">
-            <Volume2 className="w-4 h-4 text-slate-600 dark:text-slate-300 shrink-0" strokeWidth={1.8} />
-            <h3 className="text-[12.5px] font-semibold text-slate-700 dark:text-slate-200">Audio Playback Device</h3>
+            <Volume2 className="w-3 h-3 text-slate-500 dark:text-slate-300 shrink-0" strokeWidth={1.8} />
+            <h3 className="text-[11px] font-semibold text-slate-800 dark:text-slate-100">Playback Device</h3>
           </div>
 
           <div className="relative" ref={playbackMenuRef}>
             <button
               type="button"
               onClick={() => setShowPlaybackMenu(prev => !prev)}
-              className={`w-full flex items-center justify-between px-3 py-2 bg-white dark:bg-[#23262B] border rounded-lg text-[12px] transition-colors cursor-pointer select-none ${
+              className={`w-full h-[22px] flex items-center justify-between px-2 bg-white dark:bg-[#23262B] border rounded-md text-[10.5px] transition-colors cursor-pointer select-none ${
                 showPlaybackMenu 
                   ? 'border-[#0088FF] dark:border-[#00C4CC] ring-1 ring-[#0088FF]/20 text-slate-800 dark:text-slate-100' 
                   : 'border-slate-200 dark:border-[#2F333B] hover:border-slate-300 text-slate-700 dark:text-slate-200'
@@ -901,54 +901,54 @@ export const AudioMixer = () => {
         </div>
 
         {/* 5. Audio Monitoring Card */}
-        <div className="rounded-xl border border-slate-200 dark:border-[#2A2D34] bg-white dark:bg-[#1B1D21] p-3 shadow-xs">
+        <div className="rounded-lg border border-slate-200 dark:border-[#2A2D34] bg-white dark:bg-[#1B1D21] p-2.5">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2 min-w-0">
-              <Headphones className="w-4 h-4 text-slate-600 dark:text-slate-300 shrink-0" strokeWidth={1.8} />
-              <span className="font-semibold text-slate-700 dark:text-slate-200 select-none text-[12.5px] truncate">
+              <Headphones className="w-3 h-3 text-slate-500 dark:text-slate-300 shrink-0" strokeWidth={1.8} />
+              <span className="font-semibold text-slate-800 dark:text-slate-100 select-none text-[11px] truncate">
                 Audio Monitoring
               </span>
             </div>
             <button 
               type="button"
               onClick={() => dispatch({ type: 'SET_AUDIO_MONITORING', payload: !state.audioMonitoring })}
-              className={`w-9 h-5 rounded-full relative transition-colors duration-200 focus:outline-none cursor-pointer shrink-0 ${
+              className={`w-6 h-3.5 rounded-full relative transition-colors duration-200 focus:outline-none cursor-pointer shrink-0 ${
                 state.audioMonitoring ? 'bg-[#0088FF] dark:bg-[#00C4CC]' : 'bg-slate-300 dark:bg-slate-600'
               }`}
             >
               <span 
-                className={`absolute top-0.5 left-0.5 w-4 h-4 rounded-full bg-white shadow-sm transition-transform duration-200 ease-in-out ${state.audioMonitoring ? 'translate-x-4' : 'translate-x-0'}`} 
+                className={`absolute top-0.5 left-0.5 w-2.5 h-2.5 rounded-full bg-white shadow-sm transition-transform duration-200 ease-in-out ${state.audioMonitoring ? 'translate-x-2.5' : 'translate-x-0'}`} 
               />
             </button>
           </div>
-          <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1.5 leading-snug">
-            Listen to the sounds from your microphones in real-time.
+          <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-1.5 leading-snug">
+            Listen to microphones in real-time.
           </p>
         </div>
 
         {/* 6. Audio Playlist Card */}
-        <div className="rounded-xl border border-slate-200 dark:border-[#2A2D34] bg-white dark:bg-[#1B1D21] p-3 shadow-xs space-y-2.5">
+        <div className="rounded-lg border border-slate-200 dark:border-[#2A2D34] bg-white dark:bg-[#1B1D21] p-2.5 space-y-2">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
-              <ListPlus className="w-4 h-4 text-slate-600 dark:text-slate-300 shrink-0" strokeWidth={1.8} />
-              <h3 className="text-[12.5px] font-semibold text-slate-700 dark:text-slate-200">Audio Playlist</h3>
+              <ListPlus className="w-3 h-3 text-slate-500 dark:text-slate-300 shrink-0" strokeWidth={1.8} />
+              <h3 className="text-[11px] font-semibold text-slate-800 dark:text-slate-100">Audio Playlist</h3>
             </div>
-            <AudioLines className="w-4 h-4 text-[#4F46E5] dark:text-[#00C4CC]" strokeWidth={2} />
+            <AudioLines className="w-3 h-3 text-[#4F46E5] dark:text-[#00C4CC]" strokeWidth={2} />
           </div>
 
           {/* Current Track Pill */}
-          <div className="flex items-center justify-between gap-2 bg-slate-50 dark:bg-[#23262B] border border-slate-100 dark:border-[#2A2D34] rounded-lg px-2 py-1.5">
-            <div className="flex items-center gap-2 flex-1 min-w-0">
-              <div className="w-6 h-6 rounded-md bg-[#0088FF] dark:bg-[#00C4CC] flex items-center justify-center text-white dark:text-[#111315] shrink-0">
-                <Play className="w-3 h-3 fill-current" />
+          <div className="flex items-center justify-between gap-1.5 bg-slate-50 dark:bg-[#23262B] border border-slate-100 dark:border-[#2A2D34] rounded-md px-1.5 py-1">
+            <div className="flex items-center gap-1.5 flex-1 min-w-0">
+              <div className="w-4 h-4 rounded bg-[#0088FF] dark:bg-[#00C4CC] flex items-center justify-center text-white dark:text-[#111315] shrink-0">
+                <Play className="w-2.5 h-2.5 fill-current" />
               </div>
               <MarqueeText 
                 text={cleanTrackName(currentTrack ? currentTrack.name : 'No audio playing')}
-                className="text-[12px] font-medium text-slate-700 dark:text-slate-200 flex-1 min-w-0"
+                className="text-[11px] font-medium text-slate-700 dark:text-slate-200 flex-1 min-w-0"
                 mode="always"
               />
             </div>
-            <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 tabular-nums shrink-0">
+            <span className="text-[10px] font-medium text-slate-500 dark:text-slate-400 tabular-nums shrink-0">
               {displayTime}
             </span>
           </div>
@@ -993,14 +993,14 @@ export const AudioMixer = () => {
           </div>
 
           {/* Playback Controls */}
-          <div className="flex items-center justify-between pt-1 gap-1.5">
+          <div className="flex items-center justify-center pt-1 gap-2">
             <button 
               onClick={() => dispatch({ type: 'PREV_TRACK' })}
               disabled={state.playlist.length === 0}
-              className="w-8 h-8 border border-slate-200 dark:border-[#2F333B] rounded-lg flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-[#252830] disabled:opacity-40 transition-colors cursor-pointer"
+              className="w-5 h-5 border border-slate-200 dark:border-[#2F333B] rounded flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-[#252830] disabled:opacity-40 transition-colors cursor-pointer"
               title="Previous Track"
             >
-              <SkipBack className="w-3.5 h-3.5" />
+              <SkipBack className="w-2.5 h-2.5" />
             </button>
             
             <button 
@@ -1010,53 +1010,53 @@ export const AudioMixer = () => {
                 else dispatch({ type: 'PLAY_TRACK' });
               }}
               disabled={state.playlist.length === 0}
-              className="w-9 h-9 rounded-full bg-[#0088FF] hover:bg-[#0077E6] dark:bg-[#00C4CC] dark:hover:bg-[#00AEB5] text-white dark:text-[#111315] flex items-center justify-center shadow-sm disabled:opacity-40 transition-all active:scale-95 cursor-pointer shrink-0"
+              className="w-6 h-6 rounded-full bg-[#0088FF] hover:bg-[#0077E6] dark:bg-[#00C4CC] dark:hover:bg-[#00AEB5] text-white dark:text-[#111315] flex items-center justify-center shadow-sm disabled:opacity-40 transition-all active:scale-95 cursor-pointer shrink-0"
               title={state.isPlaying ? "Pause" : "Play"}
             >
-              {state.isPlaying ? <Pause className="w-4 h-4 fill-current" /> : <Play className="w-4 h-4 fill-current ml-0.5" />}
+              {state.isPlaying ? <Pause className="w-2.5 h-2.5 fill-current" /> : <Play className="w-2.5 h-2.5 fill-current ml-0.5" />}
             </button>
 
             <button 
               onClick={() => dispatch({ type: 'NEXT_TRACK' })}
               disabled={state.playlist.length === 0}
-              className="w-8 h-8 border border-slate-200 dark:border-[#2F333B] rounded-lg flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-[#252830] disabled:opacity-40 transition-colors cursor-pointer"
+              className="w-5 h-5 border border-slate-200 dark:border-[#2F333B] rounded flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-[#252830] disabled:opacity-40 transition-colors cursor-pointer"
               title="Next Track"
             >
-              <SkipForward className="w-3.5 h-3.5" />
+              <SkipForward className="w-2.5 h-2.5" />
             </button>
 
             <button 
               onClick={() => dispatch({ type: 'TOGGLE_REPEAT' })}
-              className={`w-8 h-8 border rounded-lg flex items-center justify-center transition-colors cursor-pointer ${
+              className={`w-5 h-5 border rounded flex items-center justify-center transition-colors cursor-pointer ${
                 state.isRepeat
                   ? 'border-[#0088FF] text-[#0088FF] bg-sky-50 dark:border-[#00C4CC] dark:text-[#00C4CC] dark:bg-cyan-500/10'
                   : 'border-slate-200 dark:border-[#2F333B] text-slate-500 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-[#252830]'
               }`}
               title={state.isRepeat ? "Repeat: On" : "Repeat: Off"}
             >
-              <Repeat className="w-3.5 h-3.5" />
+              <Repeat className="w-2.5 h-2.5" />
             </button>
 
             <button 
               onClick={() => dispatch({ type: 'TOGGLE_SHUFFLE' })}
-              className={`w-8 h-8 border rounded-lg flex items-center justify-center transition-colors cursor-pointer ${
+              className={`w-5 h-5 border rounded flex items-center justify-center transition-colors cursor-pointer ${
                 state.isShuffle
                   ? 'border-[#0088FF] text-[#0088FF] bg-sky-50 dark:border-[#00C4CC] dark:text-[#00C4CC] dark:bg-cyan-500/10'
                   : 'border-slate-200 dark:border-[#2F333B] text-slate-500 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-[#252830]'
               }`}
               title={state.isShuffle ? "Shuffle: On" : "Shuffle: Off"}
             >
-              <Shuffle className="w-3.5 h-3.5" />
+              <Shuffle className="w-2.5 h-2.5" />
             </button>
           </div>
         </div>
 
         {/* 7. Playlist Files Card */}
-        <div className="rounded-xl border border-slate-200 dark:border-[#2A2D34] bg-white dark:bg-[#1B1D21] p-3 shadow-xs space-y-2.5">
+        <div className="rounded-lg border border-slate-200 dark:border-[#2A2D34] bg-white dark:bg-[#1B1D21] p-2.5 space-y-2">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
-              <Layers className="w-4 h-4 text-slate-600 dark:text-slate-300 shrink-0" strokeWidth={1.8} />
-              <h3 className="text-[12.5px] font-semibold text-slate-700 dark:text-slate-200">Playlist Files</h3>
+              <Layers className="w-3 h-3 text-slate-500 dark:text-slate-300 shrink-0" strokeWidth={1.8} />
+              <h3 className="text-[11px] font-semibold text-slate-800 dark:text-slate-100">Playlist Files</h3>
             </div>
 
             <div className="flex items-center space-x-1 text-slate-500 dark:text-slate-400">
@@ -1192,18 +1192,18 @@ export const AudioMixer = () => {
 
           {/* Playlist Items or Empty State */}
           {state.playlist.length === 0 ? (
-            <div className="bg-[#F0F7FF] dark:bg-[#23262B] rounded-xl py-5 px-3 flex flex-col items-center justify-center text-center select-none">
-              <div className="w-11 h-11 bg-[#DCEEFF] dark:bg-[#00C4CC]/15 rounded-full flex items-center justify-center mb-2">
-                <Music className="w-5 h-5 text-[#0088FF] dark:text-[#00C4CC]" />
+            <div className="bg-[#F0F7FF] dark:bg-[#23262B] rounded-lg py-4 px-2.5 flex flex-col items-center justify-center text-center select-none">
+              <div className="w-7 h-7 bg-[#DCEEFF] dark:bg-[#00C4CC]/15 rounded-full flex items-center justify-center mb-1.5">
+                <Music className="w-3.5 h-3.5 text-[#0088FF] dark:text-[#00C4CC]" />
               </div>
-              <p className="text-[12.5px] font-semibold text-slate-700 dark:text-slate-200">This playlist is empty.</p>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 mb-3">Add audio files to get started.</p>
+              <p className="text-[11px] font-semibold text-slate-700 dark:text-slate-200">This playlist is empty.</p>
+              <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5 mb-2.5">Add audio files to start.</p>
               <button
                 type="button"
                 onClick={handleAddAudioFiles}
-                className="px-3.5 py-1.5 rounded-lg border border-[#0088FF] dark:border-[#00C4CC] text-[#0088FF] dark:text-[#00C4CC] hover:bg-[#0088FF]/10 text-[12px] font-medium flex items-center gap-1.5 transition-colors cursor-pointer"
+                className="px-2 py-0.5 rounded border border-[#0088FF] dark:border-[#00C4CC] text-[#0088FF] dark:text-[#00C4CC] hover:bg-[#0088FF]/10 text-[10px] font-medium flex items-center gap-1 transition-colors cursor-pointer"
               >
-                <Plus className="w-3.5 h-3.5" strokeWidth={2.5} />
+                <Plus className="w-2.5 h-2.5" strokeWidth={2.5} />
                 <span>Add Audio Files</span>
               </button>
             </div>

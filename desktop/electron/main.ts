@@ -1,8 +1,9 @@
 import { app, BrowserWindow, ipcMain, screen, dialog, desktopCapturer, safeStorage, session } from 'electron';
 import path from 'path';
-import { exec } from 'child_process';
+import { exec, execFile } from 'child_process';
 import fs from 'fs';
 import os from 'os';
+import { pathToFileURL } from 'url';
 
 const isDev = process.env.NODE_ENV === 'development';
 const isMac = process.platform === 'darwin';
@@ -89,6 +90,25 @@ app.whenReady().then(() => {
       return callback(true);
     }
     callback(false);
+  });
+
+  session.defaultSession.setDisplayMediaRequestHandler(async (_request, callback) => {
+    try {
+      if (pendingDisplaySourceId) {
+        const targetId = pendingDisplaySourceId;
+        pendingDisplaySourceId = null;
+        const sources = await desktopCapturer.getSources({ types: ['window', 'screen'] });
+        const matched = sources.find(s => s.id === targetId);
+        if (matched) {
+          return callback({ video: matched });
+        }
+      }
+      const sources = await desktopCapturer.getSources({ types: ['screen'] });
+      callback(sources[0] ? { video: sources[0] } : {});
+    } catch (err) {
+      console.error('setDisplayMediaRequestHandler error:', err);
+      callback({});
+    }
   });
 
   createWindow();
@@ -293,32 +313,72 @@ ipcMain.handle('powerpoint:select', async () => {
   return null;
 });
 
+let pendingDisplaySourceId: string | null = null;
+
+function startOffscreenSlideShow(filePath: string): Promise<void> {
+  const escapedPath = filePath.replace(/'/g, "''");
+  const script = `
+    $ErrorActionPreference = 'Stop'
+    function Invoke-WithRetry($scriptBlock) {
+      for ($i = 0; $i -lt 15; $i++) {
+        try { return & $scriptBlock }
+        catch {
+          if ($_.Exception.HResult -eq -2147418111 -or $_.Exception.Message -match 'RPC_E_CALL_REJECTED') {
+            Start-Sleep -Milliseconds 250
+          } else { throw }
+        }
+      }
+      return & $scriptBlock
+    }
+    $ppt = Invoke-WithRetry {
+      try { [Runtime.InteropServices.Marshal]::GetActiveObject('PowerPoint.Application') }
+      catch { New-Object -ComObject PowerPoint.Application }
+    }
+    Invoke-WithRetry { $ppt.Visible = -1 }
+    try {
+      while ($ppt.SlideShowWindows.Count -gt 0) {
+        $ppt.SlideShowWindows.Item(1).View.Exit()
+      }
+    } catch {}
+    $presentation = Invoke-WithRetry { $ppt.Presentations.Open('${escapedPath}') }
+    $settings = $presentation.SlideShowSettings
+    $settings.ShowType = 2
+    $win = Invoke-WithRetry { $settings.Run() }
+    Start-Sleep -Milliseconds 300
+    Invoke-WithRetry {
+      $win.Width = 960
+      $win.Height = 540
+      $win.Left = 10000
+      $win.Top = 0
+    }
+    try {
+      Invoke-WithRetry { $win.View.PointerType = 3 }
+    } catch {}
+  `;
+  const encoded = Buffer.from(script, 'utf16le').toString('base64');
+  return new Promise((resolve, reject) => {
+    execFile('powershell.exe', ['-NoProfile', '-EncodedCommand', encoded], (err, _stdout, stderr) => {
+      if (err) {
+        console.error('PowerPoint Start Error:', err);
+        if (stderr) console.error('PowerPoint Start Stderr:', stderr);
+        reject(err);
+      } else {
+        resolve();
+      }
+    });
+  });
+}
+
 ipcMain.handle('powerpoint:start', async (event, sourceId: string, filePath: string) => {
   const isWin = process.platform === 'win32';
   const isMac = process.platform === 'darwin';
   
   if (isWin) {
-    const psScript = `
-      $ErrorActionPreference = 'Stop'
-      try {
-        $ppt = [System.Runtime.InteropServices.Marshal]::GetActiveObject('PowerPoint.Application')
-      } catch {
-        $ppt = New-Object -ComObject PowerPoint.Application
-      }
-      $ppt.Visible = -1
-      $presentation = $ppt.Presentations.Open('${filePath.replace(/'/g, "''")}')
-      $presentation.SlideShowSettings.ShowType = 2
-      $slideshow = $presentation.SlideShowSettings.Run()
-      Start-Sleep -Milliseconds 500
-      try {
-        $ppt.ActivePresentation.SlideShowWindow.View.PointerType = 3
-      } catch {}
-    `;
-    const command = `powershell -Command "${psScript.replace(/\n/g, ';')}"`;
-    exec(command, (error, stdout, stderr) => {
-      if (error) console.error("PowerPoint Start Error:", error);
-      if (stderr) console.error("PowerPoint Start Stderr:", stderr);
-    });
+    try {
+      await startOffscreenSlideShow(filePath);
+    } catch (e) {
+      console.error('Failed to start off-screen PowerPoint slideshow:', e);
+    }
   } else if (isMac) {
     // Note: Mac uses POSIX paths or Mac paths, AppleScript might need POSIX file conversion
     const appleScript = `
@@ -331,35 +391,39 @@ ipcMain.handle('powerpoint:start', async (event, sourceId: string, filePath: str
     exec(`osascript -e '${appleScript}'`);
   }
 
-  // Poll for the window for up to 10 seconds
+  // Look up the Slide Show window source after startOffscreenSlideShow resolves
   for (let i = 0; i < 20; i++) {
-    await new Promise(r => setTimeout(r, 500));
     const sources = await desktopCapturer.getSources({ types: ['window'] });
-    
-    // Log all window names so we can debug exactly what PowerPoint is calling itself!
-    if (i === 19) {
-      console.log("All open windows:", sources.map(s => s.name).join(", "));
-    }
 
-    const pptWindow = sources.find(s => 
-      s.name.toLowerCase().includes('powerpoint') || 
-      s.name.toLowerCase().includes('slide show') || 
-      s.name.toLowerCase().includes(path.basename(filePath).toLowerCase()) ||
+    const slideShowWindow = sources.find(s =>
+      s.name.toLowerCase().includes('slide show') ||
       s.name.toLowerCase().includes('diaporama')
     );
+
+    const pptWindow = slideShowWindow || (i === 19 ? sources.find(s =>
+      s.name.toLowerCase().includes('powerpoint') ||
+      s.name.toLowerCase().includes(path.basename(filePath).toLowerCase())
+    ) : undefined);
+
     if (pptWindow) {
       console.log("Found PowerPoint window:", pptWindow.name);
-      // Wait for PowerPoint to actually render its window completely to prevent WebRTC GetFrame errors
-      await new Promise(r => setTimeout(r, 1500));
+      await new Promise(r => setTimeout(r, 800));
+      BrowserWindow.getAllWindows()[0]?.focus();
+      pendingDisplaySourceId = pptWindow.id;
       return pptWindow.id;
     }
+
+    await new Promise(r => setTimeout(r, 500));
   }
   return null;
 });
 
 ipcMain.handle('powerpoint:next', async () => {
   if (process.platform === 'win32') {
-    exec(`powershell -Command "$ppt = [System.Runtime.InteropServices.Marshal]::GetActiveObject('PowerPoint.Application'); $ppt.ActivePresentation.SlideShowWindow.View.Next()"`);
+    const ps = `$ppt = [System.Runtime.InteropServices.Marshal]::GetActiveObject('PowerPoint.Application'); if ($ppt.SlideShowWindows.Count -gt 0) { $ppt.SlideShowWindows.Item(1).View.Next() } elseif ($ppt.ActiveWindow) { $cur = $ppt.ActiveWindow.View.Slide.SlideIndex; $tot = $ppt.ActivePresentation.Slides.Count; if ($cur -lt $tot) { $ppt.ActiveWindow.View.GotoSlide($cur + 1) } }`;
+    exec(`powershell -Command "${ps}"`, (err) => {
+      if (err) console.error('PowerPoint Next Error:', err.message);
+    });
   } else if (process.platform === 'darwin') {
     exec(`osascript -e 'tell application "Microsoft PowerPoint" to go to next slide slide show view of slide show window 1'`);
   }
@@ -367,7 +431,10 @@ ipcMain.handle('powerpoint:next', async () => {
 
 ipcMain.handle('powerpoint:prev', async () => {
   if (process.platform === 'win32') {
-    exec(`powershell -Command "$ppt = [System.Runtime.InteropServices.Marshal]::GetActiveObject('PowerPoint.Application'); $ppt.ActivePresentation.SlideShowWindow.View.Previous()"`);
+    const ps = `$ppt = [System.Runtime.InteropServices.Marshal]::GetActiveObject('PowerPoint.Application'); if ($ppt.SlideShowWindows.Count -gt 0) { $ppt.SlideShowWindows.Item(1).View.Previous() } elseif ($ppt.ActiveWindow) { $cur = $ppt.ActiveWindow.View.Slide.SlideIndex; if ($cur -gt 1) { $ppt.ActiveWindow.View.GotoSlide($cur - 1) } }`;
+    exec(`powershell -Command "${ps}"`, (err) => {
+      if (err) console.error('PowerPoint Prev Error:', err.message);
+    });
   } else if (process.platform === 'darwin') {
     exec(`osascript -e 'tell application "Microsoft PowerPoint" to go to previous slide slide show view of slide show window 1'`);
   }
@@ -375,17 +442,303 @@ ipcMain.handle('powerpoint:prev', async () => {
 
 ipcMain.handle('powerpoint:stop', async () => {
   if (process.platform === 'win32') {
-    exec(`powershell -Command "$ppt = [System.Runtime.InteropServices.Marshal]::GetActiveObject('PowerPoint.Application'); $ppt.ActivePresentation.SlideShowWindow.View.Exit()"`);
+    const ps = `$ppt = [System.Runtime.InteropServices.Marshal]::GetActiveObject('PowerPoint.Application'); if ($ppt.SlideShowWindows.Count -gt 0) { $ppt.SlideShowWindows.Item(1).View.Exit() }`;
+    exec(`powershell -Command "${ps}"`, (err) => {
+      if (err) console.error('PowerPoint Stop Error:', err.message);
+    });
   } else if (process.platform === 'darwin') {
     exec(`osascript -e 'tell application "Microsoft PowerPoint" to exit slide show slide show view of slide show window 1'`);
   }
+});
+
+// --- Offscreen YouTube Player Windows ---
+const youtubeWindows = new Map<string, BrowserWindow>();
+
+function extractYouTubeId(rawUrl: string): string | null {
+  try {
+    const trimmed = rawUrl.trim();
+    if (/^[a-zA-Z0-9_-]{11}$/.test(trimmed)) return trimmed;
+    const url = new URL(trimmed.startsWith('http') ? trimmed : `https://${trimmed}`);
+    if (url.hostname.includes('youtu.be')) {
+      return url.pathname.split('/').filter(Boolean)[0] || null;
+    }
+    const vParam = url.searchParams.get('v');
+    if (vParam) return vParam;
+    const parts = url.pathname.split('/').filter(Boolean);
+    if (['embed', 'live', 'shorts', 'v'].includes(parts[0]) && parts[1]) {
+      return parts[1];
+    }
+  } catch {}
+  return null;
+}
+
+ipcMain.handle('youtube:start', async (event, sourceId: string, rawUrl: string) => {
+  const videoId = extractYouTubeId(rawUrl);
+  if (!videoId) return false;
+
+  const existing = youtubeWindows.get(sourceId);
+  if (existing && !existing.isDestroyed()) {
+    existing.close();
+  }
+
+  const ytWin = new BrowserWindow({
+    width: 1920,
+    height: 1080,
+    show: false,
+    webPreferences: {
+      offscreen: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+      autoplayPolicy: 'no-user-gesture-required',
+      backgroundThrottling: false
+    }
+  });
+
+  youtubeWindows.set(sourceId, ytWin);
+  ytWin.webContents.setFrameRate(30);
+  ytWin.webContents.setBackgroundThrottling(false);
+
+  let lastSent = 0;
+  ytWin.webContents.on('paint', (_paintEvent, _dirty, image) => {
+    const now = Date.now();
+    if (now - lastSent < 33) return;
+    lastSent = now;
+    if (!event.sender.isDestroyed()) {
+      const jpeg = image.toJPEG(90);
+      event.sender.send('youtube:frame', sourceId, jpeg);
+    }
+  });
+
+  let wasAdShowing = false;
+  let lastMainTime = 0;
+  let recoveryAttempts = 0;
+  let lastRecoveryAt = 0;
+
+  const statusTimer = setInterval(() => {
+    if (ytWin.isDestroyed() || event.sender.isDestroyed()) return;
+    ytWin.webContents.executeJavaScript(`
+      (() => {
+        const player = document.getElementById('movie_player');
+        const adShowing = !!(player && (player.classList.contains('ad-showing') || player.classList.contains('ad-interrupting')));
+        const skipBtn = document.querySelector('.ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-ad-skip-button-slot button');
+        if (skipBtn && typeof skipBtn.click === 'function') {
+          try { skipBtn.click(); } catch {}
+        }
+
+        const errorEl = document.querySelector('.ytp-error');
+        const hasError = !!(errorEl && getComputedStyle(errorEl).display !== 'none');
+
+        const v = document.querySelector('video');
+        if (!v) return hasError ? { hasError: true, adShowing } : null;
+
+        const videoError = !!v.error;
+        const liveBadge = document.querySelector('.ytp-live-badge');
+        const isLive = !!(
+          player?.classList.contains('ytp-live') ||
+          (liveBadge && getComputedStyle(liveBadge).display !== 'none')
+        );
+        const hasSeekable = v.seekable && v.seekable.length > 0;
+        const seekStart = hasSeekable ? v.seekable.start(0) : 0;
+        const rawEnd = hasSeekable ? v.seekable.end(v.seekable.length - 1) : (Number.isFinite(v.duration) ? v.duration : 0);
+        const seekEnd = Number.isFinite(rawEnd) ? rawEnd : 0;
+        const isAtLiveEdge = isLive && (
+          Boolean(liveBadge && (liveBadge.hasAttribute('disabled') || liveBadge.getAttribute('aria-disabled') === 'true')) ||
+          (seekEnd > 0 && (seekEnd - v.currentTime) < 15)
+        );
+        return {
+          currentTime: Number.isFinite(v.currentTime) ? v.currentTime : 0,
+          duration: Number.isFinite(v.duration) ? v.duration : 0,
+          seekStart: Number.isFinite(seekStart) ? seekStart : 0,
+          seekEnd,
+          paused: !!v.paused,
+          muted: !!v.muted,
+          volume: typeof v.volume === 'number' ? v.volume : 1,
+          playbackRate: typeof v.playbackRate === 'number' ? v.playbackRate : 1,
+          loop: !!v.loop,
+          isLive,
+          isAtLiveEdge,
+          adShowing,
+          hasError: hasError || videoError
+        };
+      })();
+    `).then(status => {
+      if (!status || ytWin.isDestroyed()) return;
+
+      if (status.adShowing) {
+        wasAdShowing = true;
+      } else {
+        if (wasAdShowing) {
+          wasAdShowing = false;
+          // Ad just finished — ensure main video resumes playing
+          ytWin.webContents.executeJavaScript(`
+            (() => {
+              const v = document.querySelector('video');
+              if (v && v.paused) v.play().catch(() => {});
+            })();
+          `).catch(() => {});
+        }
+        if (!status.hasError && !status.isLive && status.currentTime > 0) {
+          lastMainTime = status.currentTime;
+        }
+      }
+
+      if (status.hasError && recoveryAttempts < 3 && Date.now() - lastRecoveryAt > 3000) {
+        recoveryAttempts += 1;
+        lastRecoveryAt = Date.now();
+        const resumeParam = !status.isLive && lastMainTime > 2 ? `&t=${Math.floor(lastMainTime)}s` : '';
+        ytWin.loadURL(`https://www.youtube.com/watch?v=${videoId}${resumeParam}`).catch(() => {});
+        return;
+      }
+
+      if (!status.hasError && status.currentTime > 0 && !event.sender.isDestroyed()) {
+        event.sender.send('youtube:status', sourceId, status);
+      }
+    }).catch(() => {});
+  }, 500);
+
+  ytWin.on('closed', () => {
+    clearInterval(statusTimer);
+    if (youtubeWindows.get(sourceId) === ytWin) {
+      youtubeWindows.delete(sourceId);
+    }
+  });
+
+  ytWin.webContents.setUserAgent(
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+  );
+
+  const injectPlayerCss = () => {
+    ytWin.webContents.insertCSS(`
+      html, body {
+        margin: 0 !important;
+        padding: 0 !important;
+        overflow: hidden !important;
+        background: #000 !important;
+      }
+      #masthead-container, #secondary, #secondary-inner, #below, #chat, #chat-container,
+      ytd-live-chat-frame, #panels, ytd-merch-shelf-renderer,
+      .ytp-chrome-top, .ytp-chrome-bottom, .ytp-gradient-top, .ytp-gradient-bottom,
+      .ytp-watermark, .ytp-pause-overlay, .ytp-ce-element {
+        display: none !important;
+        opacity: 0 !important;
+        pointer-events: none !important;
+      }
+      #movie_player, .html5-video-player, video.html5-main-video {
+        position: fixed !important;
+        top: 0 !important;
+        left: 0 !important;
+        width: 100vw !important;
+        height: 100vh !important;
+        max-width: 100vw !important;
+        max-height: 100vh !important;
+        z-index: 999999 !important;
+        background: #000 !important;
+        object-fit: contain !important;
+      }
+    `).catch(() => {});
+    ytWin.webContents.executeJavaScript(`
+      (() => {
+        const v = document.querySelector('video');
+        if (v && v.paused) v.play().catch(() => {});
+        const player = document.getElementById('movie_player');
+        if (player) {
+          try {
+            const levels = player.getAvailableQualityLevels ? player.getAvailableQualityLevels() : [];
+            const best = (levels && levels.length > 0 && levels[0] !== 'auto') ? levels[0] : 'hd1080';
+            if (player.setPlaybackQualityRange) player.setPlaybackQualityRange(best, best);
+            if (player.setPlaybackQuality) player.setPlaybackQuality(best);
+          } catch {}
+        }
+      })();
+    `).catch(() => {});
+  };
+
+  ytWin.webContents.on('dom-ready', injectPlayerCss);
+  ytWin.webContents.on('did-finish-load', injectPlayerCss);
+
+  const watchUrl = `https://www.youtube.com/watch?v=${videoId}`;
+  await ytWin.loadURL(watchUrl).catch(err => console.error('YouTube loadURL error:', err));
+
+  return true;
+});
+
+ipcMain.handle('youtube:control', async (_event, sourceId: string, action: string, value?: number | boolean) => {
+  const ytWin = youtubeWindows.get(sourceId);
+  if (!ytWin || ytWin.isDestroyed()) return;
+
+  const numVal = typeof value === 'number' ? value : 0;
+  const boolVal = Boolean(value);
+
+  const scriptMap: Record<string, string> = {
+    play: `document.querySelector('video')?.play();`,
+    pause: `document.querySelector('video')?.pause();`,
+    mute: `(() => { const v = document.querySelector('video'); if (v) v.muted = true; })()`,
+    unmute: `(() => { const v = document.querySelector('video'); if (v) v.muted = false; })()`,
+    restart: `(() => { const v = document.querySelector('video'); if (v) { v.currentTime = 0; v.play(); } })()`,
+    seek: `(() => {
+      const v = document.querySelector('video');
+      if (!v) return;
+      const minT = (v.seekable && v.seekable.length > 0) ? v.seekable.start(0) : 0;
+      const maxT = (v.seekable && v.seekable.length > 0) ? Math.max(minT, v.seekable.end(v.seekable.length - 1) - 1) : (Number.isFinite(v.duration) ? v.duration : ${numVal});
+      v.currentTime = Math.max(minT, Math.min(maxT, ${numVal}));
+    })()`,
+    seekRelative: `(() => {
+      const v = document.querySelector('video');
+      if (!v) return;
+      const minT = (v.seekable && v.seekable.length > 0) ? v.seekable.start(0) : 0;
+      const maxT = (v.seekable && v.seekable.length > 0) ? Math.max(minT, v.seekable.end(v.seekable.length - 1) - 1) : (Number.isFinite(v.duration) ? v.duration : 0);
+      v.currentTime = Math.max(minT, Math.min(maxT, (v.currentTime || 0) + ${numVal}));
+    })()`,
+    volume: `(() => { const v = document.querySelector('video'); if (v) { v.volume = ${Math.max(0, Math.min(1, numVal))}; v.muted = ${numVal === 0}; } })()`,
+    speed: `(() => { const v = document.querySelector('video'); if (v) v.playbackRate = ${numVal || 1}; })()`,
+    loop: `(() => { const v = document.querySelector('video'); if (v) v.loop = ${boolVal}; })()`,
+    goLive: `(() => {
+      const b = document.querySelector('.ytp-live-badge');
+      if (b && typeof b.click === 'function') b.click();
+      const v = document.querySelector('video');
+      if (v) {
+        const maxT = (v.seekable && v.seekable.length > 0) ? v.seekable.end(v.seekable.length - 1) : (Number.isFinite(v.duration) ? v.duration : 0);
+        if (maxT > 0) v.currentTime = Math.max(0, maxT - 1);
+        v.play().catch(() => {});
+      }
+    })()`,
+    skipAd: `(() => {
+      const skipBtn = document.querySelector('.ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-ad-skip-button-slot button');
+      if (skipBtn && typeof skipBtn.click === 'function') {
+        try { skipBtn.click(); } catch {}
+      }
+      const player = document.getElementById('movie_player');
+      const isAd = !!(player && (player.classList.contains('ad-showing') || player.classList.contains('ad-interrupting')));
+      if (isAd) {
+        const v = document.querySelector('video');
+        if (v && Number.isFinite(v.duration) && v.duration > 0) {
+          v.currentTime = Math.max(0, v.duration - 0.05);
+          v.play().catch(() => {});
+        }
+      }
+    })()`
+  };
+  const code = scriptMap[action];
+  if (code) {
+    ytWin.webContents.executeJavaScript(code).catch(() => {});
+  }
+});
+
+ipcMain.handle('youtube:stop', async (_event, sourceId: string) => {
+  const ytWin = youtubeWindows.get(sourceId);
+  if (ytWin && !ytWin.isDestroyed()) {
+    ytWin.close();
+  }
+  youtubeWindows.delete(sourceId);
 });
 
 ipcMain.handle('image:select', async () => {
   const result = await dialog.showOpenDialog({
     properties: ['openFile'],
     filters: [
-      { name: 'Images', extensions: ['jpg', 'png', 'gif', 'webp'] }
+      { name: 'Images & Videos', extensions: ['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'svg', 'mp4', 'webm', 'mov', 'm4v', 'mkv', 'avi'] },
+      { name: 'Images', extensions: ['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'svg'] },
+      { name: 'Videos', extensions: ['mp4', 'webm', 'mov', 'm4v', 'mkv', 'avi'] }
     ]
   });
   if (!result.canceled && result.filePaths.length > 0) {
@@ -418,8 +771,11 @@ ipcMain.handle('document:read', async (event, filePath: string) => {
 
 ipcMain.handle('image:read', async (event, filePath: string) => {
   try {
-    const buffer = fs.readFileSync(filePath);
     const ext = path.extname(filePath).toLowerCase().substring(1);
+    if (['mp4', 'webm', 'mov', 'm4v', 'mkv', 'avi'].includes(ext)) {
+      return pathToFileURL(filePath).href;
+    }
+    const buffer = fs.readFileSync(filePath);
     const mimeType = ext === 'jpg' ? 'jpeg' : ext;
     return `data:image/${mimeType};base64,${buffer.toString('base64')}`;
   } catch (e) {

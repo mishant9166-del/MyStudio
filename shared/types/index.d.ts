@@ -32,7 +32,7 @@ export interface Crop {
 // --------------------------------------------------------
 // SOURCES
 // --------------------------------------------------------
-export type SourceType = 'camera' | 'screen' | 'image' | 'text' | 'pdf' | 'powerpoint' | 'lower-third' | 'time' | 'draw' | 'blur';
+export type SourceType = 'camera' | 'screen' | 'image' | 'text' | 'pdf' | 'powerpoint' | 'youtube' | 'lower-third' | 'time' | 'draw' | 'blur';
 
 export interface BaseSource {
   id: string;
@@ -76,6 +76,12 @@ export interface PdfSource extends BaseSource {
 export interface PowerPointSource extends BaseSource {
   type: 'powerpoint';
   file?: string;
+}
+
+export interface YouTubeSource extends BaseSource {
+  type: 'youtube';
+  url: string;
+  videoId: string;
 }
 
 export interface TextSource extends BaseSource {
@@ -189,7 +195,7 @@ export interface TimeSource extends BaseSource {
   isRunning?: boolean;
 }
 
-export type SceneSource = CameraSource | ScreenSource | ImageSource | TextSource | PdfSource | PowerPointSource | LowerThirdSource | TimeSource | DrawSource | BlurSource;
+export type SceneSource = CameraSource | ScreenSource | ImageSource | TextSource | PdfSource | PowerPointSource | YouTubeSource | LowerThirdSource | TimeSource | DrawSource | BlurSource;
 
 // --------------------------------------------------------
 // SCENES
@@ -240,6 +246,12 @@ declare global {
       stopPowerPoint: (sourceId: string) => Promise<void>;
       nextPowerPointSlide: (sourceId: string) => Promise<void>;
       prevPowerPointSlide: (sourceId: string) => Promise<void>;
+
+      startYouTube?: (sourceId: string, url: string) => Promise<boolean>;
+      stopYouTube?: (sourceId: string) => Promise<void>;
+      controlYouTube?: (sourceId: string, action: 'play' | 'pause' | 'mute' | 'unmute' | 'restart' | 'seek' | 'seekRelative' | 'volume' | 'speed' | 'loop' | 'goLive', value?: number | boolean) => Promise<void>;
+      onYouTubeFrame?: (callback: (sourceId: string, jpegBytes: Uint8Array) => void) => () => void;
+      onYouTubeStatus?: (callback: (sourceId: string, status: { currentTime: number; duration: number; seekStart: number; seekEnd: number; paused: boolean; muted: boolean; volume: number; playbackRate: number; loop: boolean; isLive: boolean; isAtLiveEdge: boolean }) => void) => () => void;
       
       // Audio IPC
       getAudioInputDevices: () => Promise<AudioDevice[]>;
