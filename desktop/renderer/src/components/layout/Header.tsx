@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect } from 'react';
 import { Crop, ZoomIn, Sun, Moon, RotateCcw, RotateCw, FlipHorizontal, FlipVertical, RefreshCw, ChevronDown, Plus, Minus } from 'lucide-react';
 import { useScenes } from '../../context/SceneContext';
+import { useLanguage } from '../../context/LanguageContext';
 
 const SmoothSlider = ({ value, min, max, onChange, className, style }: any) => {
   const [localValue, setLocalValue] = useState(value);
@@ -56,10 +57,11 @@ const isMac = typeof window !== 'undefined' && (
   navigator.userAgent?.includes('Mac')
 );
 
-export function Header({ selectedSourceId, onOpenAuth, user, onOpenSettings, isDarkMode, onToggleTheme }: { selectedSourceId?: string | null, onOpenAuth?: (mode: 'login' | 'signup') => void, user?: { name: string } | null, onOpenSettings?: (tab?: string) => void, isDarkMode?: boolean, onToggleTheme?: () => void }) {
+export function Header({ selectedSourceId, onOpenAuth, user, isBlocked = false, onOpenSettings, isDarkMode, onToggleTheme }: { selectedSourceId?: string | null, onOpenAuth?: (mode: 'login' | 'signup') => void, user?: { name: string } | null, isBlocked?: boolean, onOpenSettings?: (tab?: string) => void, isDarkMode?: boolean, onToggleTheme?: () => void }) {
   const [activeDropdown, setActiveDropdown] = useState<string | null>(null);
   const timeoutRef = useRef<number | null>(null);
   const { state, dispatch } = useScenes();
+  const { t } = useLanguage();
 
   const activeScene = state.scenes.find(s => s.id === state.activeSceneId);
   const selectedSource = activeScene?.sources.find(s => s.id === selectedSourceId);
@@ -157,13 +159,13 @@ export function Header({ selectedSourceId, onOpenAuth, user, onOpenSettings, isD
           {/* Main Menu Dropdown */}
           <Dropdown id="main-menu" width="w-48" align="left">
             <div className="flex flex-col space-y-0.5 text-sm">
-              <button className="w-full text-left px-3 py-2 hover:bg-[#404b53] rounded transition-colors text-slate-200">Save Project</button>
-              <button className="w-full text-left px-3 py-2 hover:bg-[#404b53] rounded transition-colors text-slate-200">Open Project</button>
+              <button className="w-full text-left px-3 py-2 hover:bg-[#404b53] rounded transition-colors text-slate-200">{t('Save Project')}</button>
+              <button className="w-full text-left px-3 py-2 hover:bg-[#404b53] rounded transition-colors text-slate-200">{t('Open Project')}</button>
               <button className="w-full flex items-center justify-between px-3 py-2 hover:bg-[#404b53] rounded transition-colors text-slate-200">
-                <span>Show Guests</span>
+                <span>{t('Show Guests')}</span>
                 <span className="bg-[#ff8c00] text-white text-[10px] font-bold px-1.5 py-0.5 rounded-sm">NEW</span>
               </button>
-              <button className="w-full text-left px-3 py-2 hover:bg-[#404b53] rounded transition-colors text-slate-200">Exit MYSTUDIO</button>
+              <button className="w-full text-left px-3 py-2 hover:bg-[#404b53] rounded transition-colors text-slate-200">{t('Exit MYSTUDIO')}</button>
             </div>
           </Dropdown>
         </div>
@@ -199,10 +201,10 @@ export function Header({ selectedSourceId, onOpenAuth, user, onOpenSettings, isD
             onMouseEnter={() => handleMouseEnter('transform')}
             onMouseLeave={handleMouseLeave}
           >
-            <button style={{ WebkitAppRegion: 'no-drag' } as any} className={`hover:text-slate-600 dark:hover:text-slate-200 transition-colors ${activeDropdown === 'transform' ? 'text-slate-600 dark:text-slate-200' : ''}`} title="Transform">
+            <button style={{ WebkitAppRegion: 'no-drag' } as any} className={`hover:text-slate-600 dark:hover:text-slate-200 transition-colors ${activeDropdown === 'transform' ? 'text-slate-600 dark:text-slate-200' : ''}`} title={t('Transform')}>
               <Crop className="w-4 h-4" strokeWidth={1.6} />
             </button>
-            <Dropdown id="transform" title="TRANSFORM" width="w-56"
+            <Dropdown id="transform" title={t('TRANSFORM')} width="w-56"
               onReset={() => {
                 if (activeScene && selectedSource) {
                   dispatch({ 
@@ -224,7 +226,7 @@ export function Header({ selectedSourceId, onOpenAuth, user, onOpenSettings, isD
             >
               <div className="space-y-4">
                 <button className="w-full flex items-center justify-between bg-[#404b53] hover:bg-[#4b5760] transition-colors rounded px-2.5 py-1.5 text-xs text-slate-200">
-                  <span>Fit (default)</span>
+                  <span>{t('Fit (default)')}</span>
                   <ChevronDown className="w-3 h-3" />
                 </button>
                 <div className="flex items-center space-x-1">
@@ -235,7 +237,7 @@ export function Header({ selectedSourceId, onOpenAuth, user, onOpenSettings, isD
                         dispatch({ type: 'UPDATE_SOURCE', payload: { sceneId: activeScene.id, sourceId: selectedSource.id, updates: { transform: { ...selectedSource.transform, rotation: newRotation } } } });
                       }
                     }}
-                    className="flex-1 bg-[#404b53] hover:bg-[#4b5760] rounded py-1.5 flex justify-center text-slate-300" title="Rotate Left"
+                    className="flex-1 bg-[#404b53] hover:bg-[#4b5760] rounded py-1.5 flex justify-center text-slate-300" title={t('Rotate Left')}
                   >
                     <RotateCcw className="w-3.5 h-3.5" />
                   </button>
@@ -246,7 +248,7 @@ export function Header({ selectedSourceId, onOpenAuth, user, onOpenSettings, isD
                         dispatch({ type: 'UPDATE_SOURCE', payload: { sceneId: activeScene.id, sourceId: selectedSource.id, updates: { transform: { ...selectedSource.transform, rotation: newRotation } } } });
                       }
                     }}
-                    className="flex-1 bg-[#404b53] hover:bg-[#4b5760] rounded py-1.5 flex justify-center text-slate-300" title="Rotate Right"
+                    className="flex-1 bg-[#404b53] hover:bg-[#4b5760] rounded py-1.5 flex justify-center text-slate-300" title={t('Rotate Right')}
                   >
                     <RotateCw className="w-3.5 h-3.5" />
                   </button>
@@ -256,7 +258,7 @@ export function Header({ selectedSourceId, onOpenAuth, user, onOpenSettings, isD
                         dispatch({ type: 'UPDATE_SOURCE', payload: { sceneId: activeScene.id, sourceId: selectedSource.id, updates: { flipX: !selectedSource.flipX } } });
                       }
                     }}
-                    className={`flex-1 hover:bg-[#4b5760] rounded py-1.5 flex justify-center transition-colors ${selectedSource?.flipX ? 'bg-[#0ea5e9] text-white' : 'bg-[#404b53] text-slate-300'}`} title="Flip Horizontal"
+                    className={`flex-1 hover:bg-[#4b5760] rounded py-1.5 flex justify-center transition-colors ${selectedSource?.flipX ? 'bg-[#0ea5e9] text-white' : 'bg-[#404b53] text-slate-300'}`} title={t('Flip Horizontal')}
                   >
                     <FlipHorizontal className="w-3.5 h-3.5" />
                   </button>
@@ -266,14 +268,14 @@ export function Header({ selectedSourceId, onOpenAuth, user, onOpenSettings, isD
                         dispatch({ type: 'UPDATE_SOURCE', payload: { sceneId: activeScene.id, sourceId: selectedSource.id, updates: { flipY: !selectedSource.flipY } } });
                       }
                     }}
-                    className={`flex-1 hover:bg-[#4b5760] rounded py-1.5 flex justify-center transition-colors ${selectedSource?.flipY ? 'bg-[#0ea5e9] text-white' : 'bg-[#404b53] text-slate-300'}`} title="Flip Vertical"
+                    className={`flex-1 hover:bg-[#4b5760] rounded py-1.5 flex justify-center transition-colors ${selectedSource?.flipY ? 'bg-[#0ea5e9] text-white' : 'bg-[#404b53] text-slate-300'}`} title={t('Flip Vertical')}
                   >
                     <FlipVertical className="w-3.5 h-3.5" />
                   </button>
                 </div>
                 <div className="space-y-1">
                   <div className="flex justify-between text-[11px] text-slate-300">
-                    <span>Corner Radius</span>
+                    <span>{t('Corner Radius')}</span>
                     <span className="bg-[#404b53] px-1.5 rounded">{selectedSource?.cornerRadius || 0}%</span>
                   </div>
                   <SmoothSlider 
@@ -289,7 +291,7 @@ export function Header({ selectedSourceId, onOpenAuth, user, onOpenSettings, isD
                 </div>
                 <div className="space-y-1">
                   <div className="flex justify-between text-[11px] text-slate-300">
-                    <span>Opacity</span>
+                    <span>{t('Opacity')}</span>
                     <span className="bg-[#404b53] px-1.5 rounded">{Math.round((selectedSource?.opacity ?? 1) * 100)}%</span>
                   </div>
                   <SmoothSlider 
@@ -313,12 +315,12 @@ export function Header({ selectedSourceId, onOpenAuth, user, onOpenSettings, isD
             onMouseEnter={() => handleMouseEnter('zoom')}
             onMouseLeave={handleMouseLeave}
           >
-            <button style={{ WebkitAppRegion: 'no-drag' } as any} className={`hover:text-slate-600 dark:hover:text-slate-200 transition-colors ${activeDropdown === 'zoom' ? 'text-slate-600 dark:text-slate-200' : ''}`} title="Zoom">
+            <button style={{ WebkitAppRegion: 'no-drag' } as any} className={`hover:text-slate-600 dark:hover:text-slate-200 transition-colors ${activeDropdown === 'zoom' ? 'text-slate-600 dark:text-slate-200' : ''}`} title={t('Zoom')}>
               <ZoomIn className="w-4 h-4" strokeWidth={1.6} />
             </button>
             <Dropdown 
               id="zoom" 
-              title="ZOOM" 
+              title={t('ZOOM')} 
               width="w-56"
               onReset={() => {
                 if (activeScene && selectedSource) {
@@ -367,10 +369,10 @@ export function Header({ selectedSourceId, onOpenAuth, user, onOpenSettings, isD
             onMouseEnter={() => handleMouseEnter('color')}
             onMouseLeave={handleMouseLeave}
           >
-            <button style={{ WebkitAppRegion: 'no-drag' } as any} className={`hover:text-slate-600 dark:hover:text-slate-200 transition-colors ${activeDropdown === 'color' ? 'text-slate-600 dark:text-slate-200' : ''}`} title="Color Adjustment">
+            <button style={{ WebkitAppRegion: 'no-drag' } as any} className={`hover:text-slate-600 dark:hover:text-slate-200 transition-colors ${activeDropdown === 'color' ? 'text-slate-600 dark:text-slate-200' : ''}`} title={t('Color Adjustment')}>
               <Sun className="w-4 h-4" strokeWidth={1.6} />
             </button>
-            <Dropdown id="color" title="COLOR ADJUSTMENT" width="w-56">
+            <Dropdown id="color" title={t('COLOR ADJUSTMENT')} width="w-56">
               <div className="space-y-3">
                 {[
                   { icon: <Sun className="w-3 h-3 text-slate-300" />, val: 0 },
@@ -447,7 +449,7 @@ export function Header({ selectedSourceId, onOpenAuth, user, onOpenSettings, isD
                         }
                       }}
                       className={`py-1.5 hover:bg-[#404b53] cursor-pointer transition-colors ${state.resolution === res ? 'text-white bg-[#404b53]' : 'text-slate-300 hover:text-white'}`}
-                    >{res}</div>
+                    >{res === 'Customize...' ? t('Customize...') : res}</div>
                   ))}
                 </div>
               </div>
@@ -461,7 +463,7 @@ export function Header({ selectedSourceId, onOpenAuth, user, onOpenSettings, isD
             onClick={onToggleTheme}
             style={{ WebkitAppRegion: 'no-drag' } as any}
             className="w-7 h-7 rounded-md flex items-center justify-center text-slate-500 hover:text-slate-800 hover:bg-slate-100 dark:text-slate-400 dark:hover:text-[#00C4CC] dark:hover:bg-[#252830] transition-colors cursor-pointer"
-            title={isDarkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+            title={isDarkMode ? t('Switch to Light Mode') : t('Switch to Dark Mode')}
           >
             {isDarkMode ? (
               <Sun className="w-4 h-4" strokeWidth={1.8} />
@@ -477,31 +479,31 @@ export function Header({ selectedSourceId, onOpenAuth, user, onOpenSettings, isD
             if (!user) onOpenAuth?.('login');
             else onOpenSettings?.('account');
           }}
-          className={`flex items-center px-4 h-full ${isMac ? 'mr-2' : 'mr-[140px]'} transition-colors hover:bg-slate-50 dark:hover:bg-[#252830] cursor-pointer`}
+          title={user ? `${user.name}${isBlocked ? ` (${t('Blocked')})` : ''}` : t('Sign In')}
+          className={`flex items-center ${user ? 'px-3' : 'px-4'} h-full ${isMac ? 'mr-2' : 'mr-[140px]'} transition-colors hover:bg-slate-50 dark:hover:bg-[#252830] cursor-pointer`}
           style={{ WebkitAppRegion: 'no-drag' } as any}
         >
-          <div className="relative mr-2.5 flex items-center justify-center">
+          <div className={`relative ${user ? '' : 'mr-2'} flex items-center justify-center`}>
             {user ? (
-              <div className={`w-[22px] h-[22px] rounded-full bg-gradient-to-br ${
-                [
-                  'from-[#20c0f3] to-[#00d084]', // Cyan to Green
-                  'from-red-400 to-red-600',      // Red
-                  'from-amber-400 to-orange-500', // Amber to Orange
-                  'from-violet-400 to-purple-500',// Violet to Purple
-                  'from-blue-400 to-indigo-500',  // Blue to Indigo
-                  'from-emerald-400 to-teal-500'  // Emerald to Teal
-                ][(user.name.charCodeAt(0) || 0) % 6]
-              } text-white flex items-center justify-center text-[12px] font-bold shadow-sm`}>
-                {user.name.charAt(0).toUpperCase()}
+              <div className="w-[24px] h-[24px] rounded-full bg-gradient-to-br from-[#3B82F6] to-[#4F46E5] text-white flex items-center justify-center text-[12px] font-bold shadow-sm">
+                {user.name.trim().charAt(0).toUpperCase()}
               </div>
             ) : (
               <svg className="w-5 h-5 text-slate-400" fill="currentColor" viewBox="0 0 20 20"><path fillRule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-6-3a2 2 0 11-4 0 2 2 0 014 0zm-2 4a5 5 0 00-4.546 2.916A5.986 5.986 0 0010 16a5.986 5.986 0 004.546-2.084A5 5 0 0010 11z" clipRule="evenodd" /></svg>
             )}
-            {user && <div className="absolute -top-0.5 -right-0.5 w-[9px] h-[9px] bg-[#10b981] border-[1.5px] border-white rounded-full z-10"></div>}
+            {user && (
+              <div
+                className={`absolute -top-0.5 -right-0.5 w-[9px] h-[9px] ${
+                  isBlocked ? 'bg-red-500' : 'bg-[#10b981]'
+                } border-[1.5px] border-white rounded-full z-10`}
+              />
+            )}
           </div>
-          <span className={`text-[11.5px] font-semibold tracking-[0.02em] uppercase ${user ? 'text-slate-700 dark:text-slate-100' : 'text-slate-600 dark:text-slate-300'}`}>
-            {user ? user.name : 'Sign In'}
-          </span>
+          {!user && (
+            <span className="text-[11.5px] font-semibold tracking-[0.02em] uppercase text-slate-600 dark:text-slate-300">
+              {t('Sign In')}
+            </span>
+          )}
         </button>
       </div>
     </>
