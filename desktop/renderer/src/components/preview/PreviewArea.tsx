@@ -189,8 +189,12 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
   const [isPdfHovered, setIsPdfHovered] = useState(false);
   const [playingSources, setPlayingSources] = useState<Set<string>>(new Set());
   const [youtubeState, setYoutubeState] = useState<Record<string, { currentTime: number; duration: number; seekStart: number; seekEnd: number; playing: boolean; muted: boolean; volume: number; playbackRate: number; loop: boolean; isLive: boolean; isAtLiveEdge: boolean; adShowing: boolean }>>({});
+  const [webState, setWebState] = useState<Record<string, { url: string; title: string; canGoBack: boolean; canGoForward: boolean; muted: boolean; loading: boolean }>>({});
   const [editingYtSourceId, setEditingYtSourceId] = useState<string | null>(null);
   const [editingYtUrl, setEditingYtUrl] = useState('');
+  const [editingWebSourceId, setEditingWebSourceId] = useState<string | null>(null);
+  const [editingWebUrl, setEditingWebUrl] = useState('');
+  const [interactingWebId, setInteractingWebId] = useState<string | null>(null);
   const [, setVideoTick] = useState(0);
 
   useEffect(() => {
@@ -204,6 +208,39 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
         }
         frameCache.current[sourceId] = bitmap;
       }).catch(() => {});
+    });
+    return unsub;
+  }, []);
+
+  useEffect(() => {
+    if (!window.electronAPI?.onWebFrame) return;
+    const unsub = window.electronAPI.onWebFrame((sourceId, frameBytes) => {
+      const blob = new Blob([frameBytes as any], { type: 'image/png' });
+      createImageBitmap(blob).then(bitmap => {
+        const prev = frameCache.current[sourceId];
+        if (prev && typeof (prev as ImageBitmap).close === 'function') {
+          (prev as ImageBitmap).close();
+        }
+        frameCache.current[sourceId] = bitmap;
+      }).catch(() => {});
+    });
+    return unsub;
+  }, []);
+
+  useEffect(() => {
+    if (!window.electronAPI?.onWebStatus) return;
+    const unsub = window.electronAPI.onWebStatus((sourceId, status) => {
+      setWebState(prev => ({
+        ...prev,
+        [sourceId]: {
+          url: status.url || '',
+          title: status.title || '',
+          canGoBack: !!status.canGoBack,
+          canGoForward: !!status.canGoForward,
+          muted: !!status.muted,
+          loading: !!status.loading
+        }
+      }));
     });
     return unsub;
   }, []);
@@ -233,10 +270,51 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
   }, []);
 
   useEffect(() => {
+    if (!window.electronAPI?.onWebFrame) return;
+    const unsub = window.electronAPI.onWebFrame((sourceId, frameBytes) => {
+      const blob = new Blob([frameBytes as any], { type: 'image/png' });
+      createImageBitmap(blob).then(bitmap => {
+        const prev = frameCache.current[sourceId];
+        if (prev && typeof (prev as ImageBitmap).close === 'function') {
+          (prev as ImageBitmap).close();
+        }
+        frameCache.current[sourceId] = bitmap;
+      }).catch(() => {});
+    });
+    return unsub;
+  }, []);
+
+  useEffect(() => {
+    if (!window.electronAPI?.onWebStatus) return;
+    const unsub = window.electronAPI.onWebStatus((sourceId, status) => {
+      setWebState(prev => ({
+        ...prev,
+        [sourceId]: {
+          url: status.url || '',
+          title: status.title || '',
+          canGoBack: !!status.canGoBack,
+          canGoForward: !!status.canGoForward,
+          muted: !!status.muted,
+          loading: !!status.loading
+        }
+      }));
+    });
+    return unsub;
+  }, []);
+
+  useEffect(() => {
     if (!isPdfHovered) return;
     const id = window.setInterval(() => setVideoTick(t => t + 1), 250);
     return () => clearInterval(id);
   }, [isPdfHovered]);
+
+  useEffect(() => {
+    if (!interactingWebId) return;
+    const src = activeScene?.sources.find(s => s.id === selectedSourceId);
+    if (!src || src.id !== interactingWebId || src.type !== 'web') {
+      setInteractingWebId(null);
+    }
+  }, [interactingWebId, selectedSourceId, activeScene]);
   const [canvasLayout, setCanvasLayout] = useState({ scale: 1, offsetX: 0, offsetY: 0 });
   const [isShutterAnimating, setIsShutterAnimating] = useState(false);
   const dragStart = useRef({ x: 0, y: 0, sourceX: 0, sourceY: 0, sourceWidth: 0, sourceHeight: 0 });
@@ -361,7 +439,11 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
         neededStreams.add(source.id);
         if (!activeStreams.current.has(source.id)) {
           activeStreams.current.add(source.id);
-          window.electronAPI.startScreen(source.displayId, source.id).then(async started => {
+          const isWindowOrArea = source.captureMode === 'window' || source.captureMode === 'area';
+          const startNative = isWindowOrArea
+            ? Promise.resolve(false)
+            : window.electronAPI.startScreen(source.displayId, source.id);
+          startNative.then(async started => {
             if (started) {
               window.electronAPI.onVideoFrame(source.id, async (buffer, width, height) => {
                 const rgba = new Uint8ClampedArray(buffer.length);
@@ -379,9 +461,12 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
               // WebRTC screen fallback (macOS or Windows when native C++ engine is absent)
               try {
                 let stream: MediaStream | null = null;
+                const targetLookupId = source.captureMode === 'window' && source.windowSourceId
+                  ? source.windowSourceId
+                  : source.displayId;
                 const screenSourceId = window.electronAPI.getScreenSourceId
-                  ? await window.electronAPI.getScreenSourceId(source.displayId)
-                  : null;
+                  ? await window.electronAPI.getScreenSourceId(targetLookupId)
+                  : targetLookupId;
                 if (screenSourceId) {
                   try {
                     const constraints: any = {
@@ -489,6 +574,16 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
             [source.id]: { currentTime: 0, duration: 0, seekStart: 0, seekEnd: 0, playing: true, muted: false, volume: 1, playbackRate: 1, loop: false, isLive: false, isAtLiveEdge: false, adShowing: false }
           }));
         }
+      } else if (source.type === 'web') {
+        neededStreams.add(source.id);
+        if (!activeStreams.current.has(source.id)) {
+          activeStreams.current.add(source.id);
+          window.electronAPI.startWeb?.(source.id, (source as any).url);
+          setWebState(prev => ({
+            ...prev,
+            [source.id]: { url: (source as any).url || '', title: '', canGoBack: false, canGoForward: false, muted: false, loading: true }
+          }));
+        }
       } else if (source.type === 'pdf') {
         neededStreams.add(source.id);
         const zoom = source.zoom || 1;
@@ -541,6 +636,7 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
         window.electronAPI.stopCamera(sourceId).catch(() => {});
         window.electronAPI.stopScreen(sourceId).catch(() => {});
         window.electronAPI.stopYouTube?.(sourceId).catch(() => {});
+        window.electronAPI.stopWeb?.(sourceId).catch(() => {});
         const cached = frameCache.current[sourceId];
         if (cached && (cached as HTMLVideoElement).srcObject) {
           try {
@@ -791,7 +887,7 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
         const w = source.transform.width;
         const h = source.transform.height;
 
-        if (source.type === 'camera' || source.type === 'screen' || source.type === 'image' || source.type === 'pdf' || source.type === 'powerpoint' || source.type === 'youtube') {
+        if (source.type === 'camera' || source.type === 'screen' || source.type === 'image' || source.type === 'pdf' || source.type === 'powerpoint' || source.type === 'youtube' || source.type === 'web') {
           if (source.cornerRadius && source.cornerRadius > 0) {
             const r = Math.min(w, h) * (source.cornerRadius / 200);
             ctx.beginPath();
@@ -921,12 +1017,18 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
                 ctx.drawImage(frame, sx, sy, sw, sh, x + offsetX, y + offsetY, drawW, drawH);
                 ctx.restore();
               }
-            } else if (source.type === 'image' || source.type === 'youtube') {
+            } else if (source.type === 'image' || source.type === 'youtube' || source.type === 'web' || (source.type === 'screen' && (source.areaNorm || source.captureMode === 'window'))) {
               const zoom = source.zoom || 1;
-              const sx = Math.max(0, source.crop.left);
-              const sy = Math.max(0, source.crop.top);
-              const sw = fw - sx - Math.max(0, source.crop.right);
-              const sh = fh - sy - Math.max(0, source.crop.bottom);
+              const area = source.type === 'screen' ? source.areaNorm : undefined;
+              const baseSx = area ? area.x * fw : 0;
+              const baseSy = area ? area.y * fh : 0;
+              const baseSw = area ? area.w * fw : fw;
+              const baseSh = area ? area.h * fh : fh;
+
+              const sx = Math.max(0, baseSx + source.crop.left);
+              const sy = Math.max(0, baseSy + source.crop.top);
+              const sw = baseSw - Math.max(0, source.crop.left) - Math.max(0, source.crop.right);
+              const sh = baseSh - Math.max(0, source.crop.top) - Math.max(0, source.crop.bottom);
 
               if (sw > 0 && sh > 0) {
                 const fitScale = Math.min(w / sw, h / sh) * zoom;
@@ -939,6 +1041,10 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
                 ctx.beginPath();
                 ctx.rect(x, y, w, h);
                 ctx.clip();
+                if (source.type === 'web' && !(source as any).transparent) {
+                  ctx.fillStyle = '#ffffff';
+                  ctx.fillRect(x + offsetX, y + offsetY, drawW, drawH);
+                }
                 ctx.drawImage(frame, sx, sy, sw, sh, x + offsetX, y + offsetY, drawW, drawH);
                 ctx.restore();
               }
@@ -1606,10 +1712,10 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
 
           if (hoveredHandle) {
             newCursor = hoveredHandle.mode;
-            if (selectedSource.type === 'pdf' || selectedSource.type === 'powerpoint' || selectedSource.type === 'youtube' || isVideoSource(selectedSource)) hoveringPdf = true;
+            if (selectedSource.type === 'pdf' || selectedSource.type === 'powerpoint' || selectedSource.type === 'youtube' || selectedSource.type === 'web' || selectedSource.type === 'screen' || isVideoSource(selectedSource)) hoveringPdf = true;
           } else if (x >= sx && x <= sx + sw && y >= sy && y <= sy + sh) {
             newCursor = (selectedSource.type === 'pdf' || selectedSource.type === 'powerpoint') ? 'default' : 'move';
-            if (selectedSource.type === 'pdf' || selectedSource.type === 'powerpoint' || selectedSource.type === 'youtube' || isVideoSource(selectedSource)) hoveringPdf = true;
+            if (selectedSource.type === 'pdf' || selectedSource.type === 'powerpoint' || selectedSource.type === 'youtube' || selectedSource.type === 'web' || selectedSource.type === 'screen' || isVideoSource(selectedSource)) hoveringPdf = true;
           }
         }
       }
@@ -1945,6 +2051,143 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
         onMouseDown={handleMouseDown}
         onDoubleClick={handleDoubleClick}
       />
+
+      {/* Web Source Interact Mode Overlay */}
+      {selectedSource && selectedSource.type === 'web' && interactingWebId === selectedSource.id && (() => {
+        const getNormCoords = (clientX: number, clientY: number) => {
+          const canvas = canvasRef.current;
+          if (!canvas) return null;
+          const rect = canvas.getBoundingClientRect();
+          const scaleX = rect.width / 1920;
+          const scaleY = rect.height / 1080;
+          const scale = Math.min(scaleX, scaleY);
+          const offsetX = (rect.width - 1920 * scale) / 2;
+          const offsetY = (rect.height - 1080 * scale) / 2;
+          let cx = (clientX - rect.left - offsetX) / scale;
+          let cy = (clientY - rect.top - offsetY) / scale;
+
+          const t = selectedSource.transform;
+          const centerX = t.x + t.width / 2;
+          const centerY = t.y + t.height / 2;
+          if (t.rotation) {
+            const rad = (-t.rotation * Math.PI) / 180;
+            const dx = cx - centerX;
+            const dy = cy - centerY;
+            cx = centerX + dx * Math.cos(rad) - dy * Math.sin(rad);
+            cy = centerY + dx * Math.sin(rad) + dy * Math.cos(rad);
+          }
+          if (selectedSource.flipX) cx = centerX - (cx - centerX);
+          if (selectedSource.flipY) cy = centerY - (cy - centerY);
+
+          const nx = (cx - t.x) / Math.max(1, t.width);
+          const ny = (cy - t.y) / Math.max(1, t.height);
+          if (nx < 0 || nx > 1 || ny < 0 || ny > 1) return null;
+          return { nx, ny };
+        };
+
+        const mapBtn = (b: number): 'left' | 'middle' | 'right' =>
+          b === 1 ? 'middle' : b === 2 ? 'right' : 'left';
+
+        const getMods = (e: React.KeyboardEvent): string[] => {
+          const mods: string[] = [];
+          if (e.shiftKey) mods.push('shift');
+          if (e.ctrlKey) mods.push('control');
+          if (e.altKey) mods.push('alt');
+          if (e.metaKey) mods.push('meta');
+          return mods;
+        };
+
+        return (
+          <div
+            tabIndex={0}
+            autoFocus
+            className="absolute inset-0 z-10 outline-none cursor-auto"
+            onMouseEnter={() => setIsPdfHovered(true)}
+            onContextMenu={(e) => e.preventDefault()}
+            onMouseMove={(e) => {
+              const pt = getNormCoords(e.clientX, e.clientY);
+              if (pt) window.electronAPI.sendWebInput?.(selectedSource.id, { type: 'mouseMove', nx: pt.nx, ny: pt.ny });
+            }}
+            onMouseDown={(e) => {
+              e.stopPropagation();
+              e.currentTarget.focus();
+              const pt = getNormCoords(e.clientX, e.clientY);
+              if (!pt) {
+                setInteractingWebId(null);
+                return;
+              }
+              window.electronAPI.sendWebInput?.(selectedSource.id, {
+                type: 'mouseDown',
+                nx: pt.nx,
+                ny: pt.ny,
+                button: mapBtn(e.button),
+                clickCount: e.detail || 1
+              });
+            }}
+            onMouseUp={(e) => {
+              e.stopPropagation();
+              const pt = getNormCoords(e.clientX, e.clientY);
+              if (pt) {
+                window.electronAPI.sendWebInput?.(selectedSource.id, {
+                  type: 'mouseUp',
+                  nx: pt.nx,
+                  ny: pt.ny,
+                  button: mapBtn(e.button),
+                  clickCount: 1
+                });
+              }
+            }}
+            onWheel={(e) => {
+              e.stopPropagation();
+              const pt = getNormCoords(e.clientX, e.clientY);
+              if (pt) {
+                window.electronAPI.sendWebInput?.(selectedSource.id, {
+                  type: 'mouseWheel',
+                  nx: pt.nx,
+                  ny: pt.ny,
+                  deltaX: -Math.round(e.deltaX),
+                  deltaY: -Math.round(e.deltaY)
+                });
+              }
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                e.preventDefault();
+                setInteractingWebId(null);
+                return;
+              }
+              e.preventDefault();
+              e.stopPropagation();
+              const mods = getMods(e);
+              window.electronAPI.sendWebInput?.(selectedSource.id, {
+                type: 'keyDown',
+                keyCode: e.key,
+                modifiers: mods
+              });
+              if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+                window.electronAPI.sendWebInput?.(selectedSource.id, {
+                  type: 'char',
+                  keyCode: e.key,
+                  modifiers: mods
+                });
+              }
+            }}
+            onKeyUp={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              window.electronAPI.sendWebInput?.(selectedSource.id, {
+                type: 'keyUp',
+                keyCode: e.key,
+                modifiers: getMods(e)
+              });
+            }}
+          >
+            <div className="absolute top-3 left-1/2 -translate-x-1/2 px-2.5 py-1 rounded-full bg-[#0088FF]/90 text-white text-[11px] font-medium shadow-md pointer-events-none select-none">
+              Interacting with webpage • Press Esc to exit
+            </div>
+          </div>
+        );
+      })()}
       
       {/* Shutter Animation Overlay - Perfectly bound to the video letterbox area */}
       {isShutterAnimating && (() => {
@@ -2551,6 +2794,399 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
               <svg className="w-3 h-3" fill="none" stroke="currentColor" strokeWidth="2.2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>
               <span>Queue{(((selectedSource as any).queue as string[] | undefined)?.length || 1) > 1 ? ` (${((selectedSource as any).queue as string[]).length})` : ''}</span>
             </button>
+          </div>
+        );
+      })()}
+
+      {/* Web Source Floating Control Overlay */}
+      {selectedSource && selectedSource.type === 'web' && isPdfHovered && (() => {
+        const { scale, offsetX, offsetY } = canvasLayout;
+        const cx = selectedSource.transform.x + selectedSource.transform.width / 2;
+        const cy = selectedSource.transform.y + selectedSource.transform.height;
+        const physicalX = cx * scale + offsetX;
+        const physicalY = cy * scale + offsetY;
+        const web = webState[selectedSource.id] || {
+          url: (selectedSource as any).url || '', title: '', canGoBack: false, canGoForward: false, muted: false, loading: false
+        };
+
+        return (
+          <div
+            className="absolute flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#2c343d]/95 backdrop-blur-md border border-white/10 shadow-xl select-none z-20 -translate-x-1/2 -translate-y-[calc(100%+12px)] text-white"
+            style={{ left: physicalX, top: physicalY }}
+            onMouseEnter={() => setIsPdfHovered(true)}
+            onMouseDown={(e) => e.stopPropagation()}
+          >
+            {/* Interact Toggle */}
+            <button
+              type="button"
+              onClick={() => setInteractingWebId(prev => prev === selectedSource.id ? null : selectedSource.id)}
+              className={`flex items-center gap-1 px-2 h-7 rounded-md text-[10.5px] font-semibold transition-colors cursor-pointer shrink-0 ${
+                interactingWebId === selectedSource.id
+                  ? 'bg-[#0088FF] text-white'
+                  : 'bg-[#424953] hover:bg-[#4e5662] text-slate-200'
+              }`}
+              title={interactingWebId === selectedSource.id ? 'Exit Interact Mode (Esc)' : 'Interact with Webpage (Click, Scroll, Type)'}
+            >
+              <svg className="w-3 h-3" fill="none" stroke="currentColor" strokeWidth="2.2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M3 3l7.07 16.97 2.51-7.39 7.39-2.51L3 3z"/></svg>
+              <span>Interact</span>
+            </button>
+
+            <div className="w-px h-4 bg-white/15 mx-0.5" />
+
+            {/* Back */}
+            <button
+              type="button"
+              disabled={!web.canGoBack}
+              onClick={() => window.electronAPI.controlWeb?.(selectedSource.id, 'back')}
+              className="w-7 h-7 rounded-md bg-[#424953] hover:bg-[#4e5662] disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center text-slate-200 transition-colors cursor-pointer shrink-0"
+              title="Back"
+            >
+              <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2.2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M15 19l-7-7 7-7"/></svg>
+            </button>
+
+            {/* Forward */}
+            <button
+              type="button"
+              disabled={!web.canGoForward}
+              onClick={() => window.electronAPI.controlWeb?.(selectedSource.id, 'forward')}
+              className="w-7 h-7 rounded-md bg-[#424953] hover:bg-[#4e5662] disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center text-slate-200 transition-colors cursor-pointer shrink-0"
+              title="Forward"
+            >
+              <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2.2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7"/></svg>
+            </button>
+
+            {/* Reload */}
+            <button
+              type="button"
+              onClick={() => window.electronAPI.controlWeb?.(selectedSource.id, 'reload')}
+              className="w-7 h-7 rounded-md bg-[#424953] hover:bg-[#4e5662] flex items-center justify-center text-slate-200 transition-colors cursor-pointer shrink-0"
+              title="Reload Page"
+            >
+              <svg className={`w-3.5 h-3.5 ${web.loading ? 'animate-spin' : ''}`} fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
+            </button>
+
+            {/* Mute / Unmute */}
+            <button
+              type="button"
+              onClick={() => {
+                const nextMuted = !web.muted;
+                window.electronAPI.controlWeb?.(selectedSource.id, nextMuted ? 'mute' : 'unmute');
+                setWebState(prev => ({ ...prev, [selectedSource.id]: { ...web, muted: nextMuted } }));
+              }}
+              className={`w-7 h-7 rounded-md flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
+                web.muted ? 'bg-red-500/80 hover:bg-red-500 text-white' : 'bg-[#424953] hover:bg-[#4e5662] text-slate-200'
+              }`}
+              title={web.muted ? 'Unmute Tab' : 'Mute Tab'}
+            >
+              {web.muted ? (
+                <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M11 5L6 9H2v6h4l5 4V5zM23 9l-6 6M17 9l6 6"/></svg>
+              ) : (
+                <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M11 5L6 9H2v6h4l5 4V5zM15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
+              )}
+            </button>
+
+            <div className="w-px h-4 bg-white/15 mx-0.5" />
+
+            {/* Rotate 90° */}
+            <button
+              type="button"
+              onClick={() => {
+                dispatch({
+                  type: 'UPDATE_SOURCE',
+                  payload: {
+                    sceneId: activeScene!.id,
+                    sourceId: selectedSource.id,
+                    updates: { transform: { ...selectedSource.transform, rotation: (selectedSource.transform.rotation + 90) % 360 } }
+                  }
+                });
+              }}
+              className="w-7 h-7 rounded-md bg-[#424953] hover:bg-[#4e5662] flex items-center justify-center text-slate-200 transition-colors cursor-pointer shrink-0"
+              title="Rotate 90°"
+            >
+              <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M21 12a9 9 0 1 1-3-6.7L21 8m0-5v5h-5"/></svg>
+            </button>
+
+            {/* Flip Horizontal */}
+            <button
+              type="button"
+              onClick={() => {
+                dispatch({
+                  type: 'UPDATE_SOURCE',
+                  payload: {
+                    sceneId: activeScene!.id,
+                    sourceId: selectedSource.id,
+                    updates: { flipX: !selectedSource.flipX }
+                  }
+                });
+              }}
+              className={`w-7 h-7 rounded-md flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
+                selectedSource.flipX ? 'bg-[#0088FF] text-white' : 'bg-[#424953] hover:bg-[#4e5662] text-slate-200'
+              }`}
+              title="Flip Horizontal"
+            >
+              <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M8 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h3m8-18h3a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-3M12 20v2M12 14v2M12 8v2M12 2v2"/></svg>
+            </button>
+
+            {/* Transparent Background Toggle */}
+            <button
+              type="button"
+              onClick={() => {
+                dispatch({
+                  type: 'UPDATE_SOURCE',
+                  payload: {
+                    sceneId: activeScene!.id,
+                    sourceId: selectedSource.id,
+                    updates: { transparent: !(selectedSource as any).transparent } as any
+                  }
+                });
+              }}
+              className={`px-2 h-7 rounded-md text-[10.5px] font-medium transition-colors cursor-pointer shrink-0 ${
+                (selectedSource as any).transparent ? 'bg-[#0088FF] text-white' : 'bg-[#424953] hover:bg-[#4e5662] text-slate-200'
+              }`}
+              title={(selectedSource as any).transparent ? 'Transparent Overlay: On' : 'Transparent Overlay: Off (White BG)'}
+            >
+              {(selectedSource as any).transparent ? 'Alpha' : 'White'}
+            </button>
+
+            {/* Fit */}
+            <button
+              type="button"
+              onClick={() => {
+                dispatch({
+                  type: 'UPDATE_SOURCE',
+                  payload: {
+                    sceneId: activeScene!.id,
+                    sourceId: selectedSource.id,
+                    updates: {
+                      transform: { x: 0, y: 0, width: 1920, height: 1080, rotation: 0 },
+                      crop: { left: 0, right: 0, top: 0, bottom: 0 },
+                      zoom: 1,
+                      flipX: false,
+                      flipY: false
+                    }
+                  }
+                });
+              }}
+              className="px-2 h-7 rounded-md bg-[#424953] hover:bg-[#4e5662] text-[10.5px] font-medium cursor-pointer shrink-0"
+              title="Fit to Screen & Reset"
+            >
+              Fit
+            </button>
+
+            {/* Change URL */}
+            <button
+              type="button"
+              onClick={() => {
+                setEditingWebSourceId(selectedSource.id);
+                setEditingWebUrl(web.url || (selectedSource as any).url || '');
+              }}
+              className="px-2 h-7 rounded-md bg-[#0088FF] hover:bg-[#0077E6] text-[10.5px] font-semibold cursor-pointer shrink-0 flex items-center gap-1"
+              title="Change Web URL"
+            >
+              <span>URL</span>
+            </button>
+          </div>
+        );
+      })()}
+
+      {/* Desktop / Screen Floating Control Overlay */}
+      {selectedSource && selectedSource.type === 'screen' && isPdfHovered && (() => {
+        const { scale, offsetX, offsetY } = canvasLayout;
+        const cx = selectedSource.transform.x + selectedSource.transform.width / 2;
+        const cy = selectedSource.transform.y + selectedSource.transform.height;
+        const physicalX = cx * scale + offsetX;
+        const physicalY = cy * scale + offsetY;
+
+        return (
+          <div
+            className="absolute flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#2c343d]/95 backdrop-blur-md border border-white/10 shadow-xl select-none z-20 -translate-x-1/2 -translate-y-[calc(100%+12px)] text-white"
+            style={{ left: physicalX, top: physicalY }}
+            onMouseEnter={() => setIsPdfHovered(true)}
+            onMouseDown={(e) => e.stopPropagation()}
+          >
+            {/* Select Custom Area */}
+            {selectedSource.captureMode !== 'window' && (
+              <button
+                type="button"
+                onClick={async () => {
+                  const res = await window.electronAPI.selectScreenArea?.();
+                  if (!res) return;
+                  dispatch({
+                    type: 'UPDATE_SOURCE',
+                    payload: {
+                      sceneId: activeScene!.id,
+                      sourceId: selectedSource.id,
+                      updates: {
+                        captureMode: 'area',
+                        displayId: res.displayId,
+                        areaNorm: res.areaNorm,
+                        name: `Custom Area (${res.widthPx}×${res.heightPx})`
+                      }
+                    }
+                  });
+                }}
+                className={`px-2 h-7 rounded-md text-[10.5px] font-semibold transition-colors cursor-pointer shrink-0 ${
+                  selectedSource.captureMode === 'area' ? 'bg-[#0088FF] text-white' : 'bg-[#424953] hover:bg-[#4e5662] text-slate-200'
+                }`}
+                title="Select Custom Screen Area"
+              >
+                Select Area
+              </button>
+            )}
+
+            {/* Back to Full Display */}
+            {selectedSource.captureMode === 'area' && (
+              <button
+                type="button"
+                onClick={() => {
+                  dispatch({
+                    type: 'UPDATE_SOURCE',
+                    payload: {
+                      sceneId: activeScene!.id,
+                      sourceId: selectedSource.id,
+                      updates: {
+                        captureMode: 'display',
+                        areaNorm: undefined,
+                        name: 'Full Display'
+                      }
+                    }
+                  });
+                }}
+                className="px-2 h-7 rounded-md bg-[#424953] hover:bg-[#4e5662] text-[10.5px] font-medium cursor-pointer shrink-0"
+                title="Switch to Full Display"
+              >
+                Full Screen
+              </button>
+            )}
+
+            {/* Rotate 90° */}
+            <button
+              type="button"
+              onClick={() => {
+                dispatch({
+                  type: 'UPDATE_SOURCE',
+                  payload: {
+                    sceneId: activeScene!.id,
+                    sourceId: selectedSource.id,
+                    updates: { transform: { ...selectedSource.transform, rotation: (selectedSource.transform.rotation + 90) % 360 } }
+                  }
+                });
+              }}
+              className="w-7 h-7 rounded-md bg-[#424953] hover:bg-[#4e5662] flex items-center justify-center text-slate-200 transition-colors cursor-pointer shrink-0"
+              title="Rotate 90°"
+            >
+              <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M21 12a9 9 0 1 1-3-6.7L21 8m0-5v5h-5"/></svg>
+            </button>
+
+            {/* Flip Horizontal */}
+            <button
+              type="button"
+              onClick={() => {
+                dispatch({
+                  type: 'UPDATE_SOURCE',
+                  payload: {
+                    sceneId: activeScene!.id,
+                    sourceId: selectedSource.id,
+                    updates: { flipX: !selectedSource.flipX }
+                  }
+                });
+              }}
+              className={`w-7 h-7 rounded-md flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
+                selectedSource.flipX ? 'bg-[#0088FF] text-white' : 'bg-[#424953] hover:bg-[#4e5662] text-slate-200'
+              }`}
+              title="Flip Horizontal"
+            >
+              <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M8 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h3m8-18h3a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-3M12 20v2M12 14v2M12 8v2M12 2v2"/></svg>
+            </button>
+
+            {/* Fit */}
+            <button
+              type="button"
+              onClick={() => {
+                dispatch({
+                  type: 'UPDATE_SOURCE',
+                  payload: {
+                    sceneId: activeScene!.id,
+                    sourceId: selectedSource.id,
+                    updates: {
+                      transform: { x: 0, y: 0, width: 1920, height: 1080, rotation: 0 },
+                      crop: { left: 0, right: 0, top: 0, bottom: 0 },
+                      zoom: 1,
+                      flipX: false,
+                      flipY: false
+                    }
+                  }
+                });
+              }}
+              className="px-2 h-7 rounded-md bg-[#424953] hover:bg-[#4e5662] text-[10.5px] font-medium cursor-pointer shrink-0"
+              title="Fit to Screen & Reset"
+            >
+              Fit
+            </button>
+          </div>
+        );
+      })()}
+
+      {/* Change Web URL Modal */}
+      {editingWebSourceId && activeScene && (() => {
+        const handleSaveWebUrl = (e: React.FormEvent) => {
+          e.preventDefault();
+          const trimmed = editingWebUrl.trim();
+          if (!trimmed) return;
+          const withScheme = /^[a-zA-Z][a-zA-Z\d+\-.]*:\/\//.test(trimmed) ? trimmed : `https://${trimmed}`;
+          try {
+            const parsed = new URL(withScheme);
+            if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return;
+            const finalUrl = parsed.toString();
+            window.electronAPI.controlWeb?.(editingWebSourceId, 'navigate', finalUrl);
+            dispatch({
+              type: 'UPDATE_SOURCE',
+              payload: {
+                sceneId: activeScene.id,
+                sourceId: editingWebSourceId,
+                updates: { url: finalUrl, name: parsed.hostname || 'Web Source' } as any
+              }
+            });
+            setEditingWebSourceId(null);
+            setEditingWebUrl('');
+          } catch {}
+        };
+
+        return (
+          <div
+            className="fixed inset-0 bg-black/50 backdrop-blur-[2px] z-[10000] flex items-center justify-center p-4"
+            onMouseDown={() => setEditingWebSourceId(null)}
+          >
+            <form
+              onSubmit={handleSaveWebUrl}
+              onMouseDown={(e) => e.stopPropagation()}
+              className="w-[340px] rounded-xl bg-white dark:bg-[#1B1D21] border border-slate-200 dark:border-[#2A2D34] shadow-2xl p-4 space-y-3"
+            >
+              <h3 className="text-[13px] font-semibold text-slate-900 dark:text-white">Change Web Source URL</h3>
+              <input
+                autoFocus
+                type="text"
+                value={editingWebUrl}
+                onChange={(e) => setEditingWebUrl(e.target.value)}
+                placeholder="https://example.com"
+                className="w-full h-8 px-2.5 rounded-lg border border-slate-200 dark:border-[#2F333B] bg-white dark:bg-[#23262B] text-[12px] text-slate-800 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:border-[#0088FF] dark:focus:border-[#00C4CC]"
+              />
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingWebSourceId(null)}
+                  className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-[#2F333B] text-[11.5px] font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-[#252830] cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-3.5 py-1.5 rounded-lg bg-[#0088FF] hover:bg-[#0077E6] dark:bg-[#00C4CC] dark:hover:bg-[#00AEB5] text-white dark:text-[#111315] text-[11.5px] font-semibold cursor-pointer"
+                >
+                  Load URL
+                </button>
+              </div>
+            </form>
           </div>
         );
       })()}

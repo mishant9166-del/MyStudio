@@ -183,6 +183,9 @@ ipcMain.handle('display:list', async () => {
 });
 
 ipcMain.handle('screen:get-source-id', async (event, displayId: string) => {
+  if (displayId && displayId.startsWith('window:')) {
+    return displayId;
+  }
   try {
     const sources = await desktopCapturer.getSources({ 
       types: ['screen'],
@@ -199,6 +202,178 @@ ipcMain.handle('screen:get-source-id', async (event, displayId: string) => {
     console.error('Error getting desktopCapturer source id:', err);
     return null;
   }
+});
+
+ipcMain.handle('screen:list-windows', async () => {
+  try {
+    const sources = await desktopCapturer.getSources({
+      types: ['window'],
+      thumbnailSize: { width: 0, height: 0 },
+      fetchWindowIcons: false
+    });
+    const ignored = new Set(['Program Manager', 'MSCTFIME UI', 'Default IME', 'MYSTUDIO', 'MyStudio']);
+    return sources
+      .filter(s => s.name && s.name.trim().length > 0 && !ignored.has(s.name.trim()))
+      .map(s => ({ id: s.id, name: s.name }));
+  } catch (err) {
+    console.error('Error listing windows:', err);
+    return [];
+  }
+});
+
+ipcMain.handle('screen:select-area', async () => {
+  const targetDisplay = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+  const { x: dx, y: dy, width: dw, height: dh } = targetDisplay.bounds;
+
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (val: any) => {
+      if (settled) return;
+      settled = true;
+      resolve(val);
+    };
+
+    const areaWin = new BrowserWindow({
+      x: dx,
+      y: dy,
+      width: dw,
+      height: dh,
+      frame: false,
+      transparent: true,
+      alwaysOnTop: true,
+      skipTaskbar: true,
+      resizable: false,
+      movable: false,
+      hasShadow: false,
+      enableLargerThanScreen: true,
+      webPreferences: {
+        contextIsolation: true,
+        nodeIntegration: false
+      }
+    });
+
+    areaWin.setAlwaysOnTop(true, 'screen-saver');
+
+    const html = `<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<style>
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    overflow: hidden; background: rgba(0, 0, 0, 0.35);
+    cursor: crosshair; user-select: none; font-family: system-ui, -apple-system, sans-serif;
+  }
+  #hint {
+    position: fixed; top: 20px; left: 50%; transform: translateX(-50%);
+    background: rgba(15, 23, 42, 0.9); color: #fff;
+    padding: 8px 16px; border-radius: 999px; font-size: 13px; font-weight: 500;
+    border: 1px solid rgba(255,255,255,0.18); pointer-events: none;
+  }
+  #box {
+    position: fixed; display: none;
+    border: 2px solid #0088FF;
+    box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.45);
+    background: transparent; pointer-events: none;
+  }
+  #dims {
+    position: absolute; bottom: -26px; left: 0;
+    background: #0088FF; color: #fff; font-size: 11px; font-weight: 600;
+    padding: 2px 7px; border-radius: 4px; white-space: nowrap;
+  }
+</style>
+</head>
+<body>
+  <div id="hint">Drag to select capture area • Press Esc to cancel</div>
+  <div id="box"><div id="dims"></div></div>
+  <script>
+    const box = document.getElementById('box');
+    const dims = document.getElementById('dims');
+    const hint = document.getElementById('hint');
+    let startX = 0, startY = 0, dragging = false;
+
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') document.title = '__CANCEL__';
+    });
+    window.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      document.title = '__CANCEL__';
+    });
+    window.addEventListener('mousedown', (e) => {
+      if (e.button !== 0) return;
+      dragging = true;
+      startX = e.clientX;
+      startY = e.clientY;
+      hint.style.display = 'none';
+      box.style.display = 'block';
+      box.style.left = startX + 'px';
+      box.style.top = startY + 'px';
+      box.style.width = '0px';
+      box.style.height = '0px';
+    });
+    window.addEventListener('mousemove', (e) => {
+      if (!dragging) return;
+      const x = Math.min(startX, e.clientX);
+      const y = Math.min(startY, e.clientY);
+      const w = Math.abs(e.clientX - startX);
+      const h = Math.abs(e.clientY - startY);
+      box.style.left = x + 'px';
+      box.style.top = y + 'px';
+      box.style.width = w + 'px';
+      box.style.height = h + 'px';
+      dims.textContent = Math.round(w) + ' × ' + Math.round(h);
+    });
+    window.addEventListener('mouseup', (e) => {
+      if (!dragging) return;
+      dragging = false;
+      const x = Math.min(startX, e.clientX);
+      const y = Math.min(startY, e.clientY);
+      const w = Math.abs(e.clientX - startX);
+      const h = Math.abs(e.clientY - startY);
+      if (w < 16 || h < 16) {
+        document.title = '__CANCEL__';
+        return;
+      }
+      document.title = '__AREA__:' + JSON.stringify({
+        x: x / window.innerWidth,
+        y: y / window.innerHeight,
+        w: w / window.innerWidth,
+        h: h / window.innerHeight,
+        widthPx: Math.round(w),
+        heightPx: Math.round(h)
+      });
+    });
+  </script>
+</body>
+</html>`;
+
+    areaWin.webContents.on('page-title-updated', (_e, title) => {
+      if (title === '__CANCEL__') {
+        if (!areaWin.isDestroyed()) areaWin.close();
+        finish(null);
+      } else if (title.startsWith('__AREA__:')) {
+        try {
+          const parsed = JSON.parse(title.slice('__AREA__:'.length));
+          if (!areaWin.isDestroyed()) areaWin.close();
+          finish({
+            displayId: targetDisplay.id.toString(),
+            areaNorm: { x: parsed.x, y: parsed.y, w: parsed.w, h: parsed.h },
+            widthPx: parsed.widthPx,
+            heightPx: parsed.heightPx
+          });
+        } catch {
+          if (!areaWin.isDestroyed()) areaWin.close();
+          finish(null);
+        }
+      }
+    });
+
+    areaWin.on('closed', () => finish(null));
+    areaWin.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`).catch(() => {
+      if (!areaWin.isDestroyed()) areaWin.close();
+      finish(null);
+    });
+  });
 });
 
 // Capture Router to share physical streams
@@ -730,6 +905,228 @@ ipcMain.handle('youtube:stop', async (_event, sourceId: string) => {
     ytWin.close();
   }
   youtubeWindows.delete(sourceId);
+});
+
+const webWindows = new Map<string, BrowserWindow>();
+
+function normalizeWebUrl(rawUrl: string): string | null {
+  const trimmed = (rawUrl || '').trim();
+  if (!trimmed) return null;
+  const withScheme = /^[a-zA-Z][a-zA-Z\d+\-.]*:\/\//.test(trimmed) ? trimmed : `https://${trimmed}`;
+  try {
+    const parsed = new URL(withScheme);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
+ipcMain.handle('web:start', async (event, sourceId: string, rawUrl: string) => {
+  const targetUrl = normalizeWebUrl(rawUrl);
+  if (!targetUrl) return false;
+
+  const existing = webWindows.get(sourceId);
+  if (existing && !existing.isDestroyed()) {
+    existing.close();
+  }
+
+  const webWin = new BrowserWindow({
+    width: 1920,
+    height: 1080,
+    enableLargerThanScreen: true,
+    show: false,
+    transparent: true,
+    webPreferences: {
+      offscreen: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+      autoplayPolicy: 'no-user-gesture-required',
+      backgroundThrottling: false
+    }
+  });
+
+  webWindows.set(sourceId, webWin);
+  webWin.webContents.setFrameRate(30);
+  webWin.webContents.setBackgroundThrottling(false);
+  webWin.webContents.setUserAgent(
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+  );
+
+  let lastSent = 0;
+  let pendingPng: Buffer | null = null;
+  let pendingTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const sendPng = (png: Buffer) => {
+    if (webWin.isDestroyed() || event.sender.isDestroyed()) return;
+    lastSent = Date.now();
+    event.sender.send('web:frame', sourceId, png);
+  };
+
+  webWin.webContents.on('paint', (_paintEvent, _dirty, image) => {
+    const png = image.toPNG();
+    const elapsed = Date.now() - lastSent;
+    if (elapsed >= 33) {
+      if (pendingTimer) {
+        clearTimeout(pendingTimer);
+        pendingTimer = null;
+      }
+      pendingPng = null;
+      sendPng(png);
+    } else {
+      pendingPng = png;
+      if (!pendingTimer) {
+        pendingTimer = setTimeout(() => {
+          pendingTimer = null;
+          if (pendingPng) {
+            const toSend = pendingPng;
+            pendingPng = null;
+            sendPng(toSend);
+          }
+        }, Math.max(1, 33 - elapsed));
+      }
+    }
+  });
+
+  const emitStatus = (loadingOverride?: boolean, errorMsg?: string) => {
+    if (webWin.isDestroyed() || event.sender.isDestroyed()) return;
+    const wc = webWin.webContents;
+    event.sender.send('web:status', sourceId, {
+      url: wc.getURL() || targetUrl,
+      title: wc.getTitle() || '',
+      canGoBack: wc.canGoBack(),
+      canGoForward: wc.canGoForward(),
+      muted: wc.isAudioMuted(),
+      loading: typeof loadingOverride === 'boolean' ? loadingOverride : wc.isLoading(),
+      ...(errorMsg ? { error: errorMsg } : {})
+    });
+  };
+
+  webWin.webContents.on('did-start-loading', () => emitStatus(true));
+  webWin.webContents.on('did-stop-loading', () => {
+    emitStatus(false);
+    if (!webWin.isDestroyed()) {
+      webWin.webContents.capturePage().then(img => {
+        if (!img.isEmpty()) sendPng(img.toPNG());
+      }).catch(() => {});
+    }
+  });
+  webWin.webContents.on('did-fail-load', (_e, errorCode, errorDescription, _validatedUrl, isMainFrame) => {
+    if (isMainFrame && errorCode !== -3) {
+      emitStatus(false, `${errorDescription} (${errorCode})`);
+    }
+  });
+  webWin.webContents.on('did-navigate', () => emitStatus());
+  webWin.webContents.on('did-navigate-in-page', () => emitStatus());
+  webWin.webContents.on('page-title-updated', () => emitStatus());
+
+  webWin.on('closed', () => {
+    if (pendingTimer) {
+      clearTimeout(pendingTimer);
+      pendingTimer = null;
+    }
+    pendingPng = null;
+    if (webWindows.get(sourceId) === webWin) {
+      webWindows.delete(sourceId);
+    }
+  });
+
+  await webWin.loadURL(targetUrl).catch(err => console.error('Web loadURL error:', err));
+  emitStatus(false);
+  return true;
+});
+
+ipcMain.handle('web:control', async (event, sourceId: string, action: string, value?: string | boolean) => {
+  const webWin = webWindows.get(sourceId);
+  if (!webWin || webWin.isDestroyed()) return;
+  const wc = webWin.webContents;
+
+  if (action === 'reload') {
+    wc.reload();
+  } else if (action === 'back') {
+    if (wc.canGoBack()) wc.goBack();
+  } else if (action === 'forward') {
+    if (wc.canGoForward()) wc.goForward();
+  } else if (action === 'mute') {
+    wc.setAudioMuted(true);
+  } else if (action === 'unmute') {
+    wc.setAudioMuted(false);
+  } else if (action === 'navigate' && typeof value === 'string') {
+    const nextUrl = normalizeWebUrl(value);
+    if (nextUrl) {
+      await wc.loadURL(nextUrl).catch(err => console.error('Web navigate error:', err));
+    }
+  }
+
+  if (!event.sender.isDestroyed()) {
+    event.sender.send('web:status', sourceId, {
+      url: wc.getURL(),
+      title: wc.getTitle(),
+      canGoBack: wc.canGoBack(),
+      canGoForward: wc.canGoForward(),
+      muted: wc.isAudioMuted(),
+      loading: wc.isLoading()
+    });
+  }
+});
+
+ipcMain.handle('web:stop', async (_event, sourceId: string) => {
+  const webWin = webWindows.get(sourceId);
+  if (webWin && !webWin.isDestroyed()) {
+    webWin.close();
+  }
+  webWindows.delete(sourceId);
+});
+
+ipcMain.handle('web:input', async (_event, sourceId: string, input: {
+  type: string;
+  nx?: number;
+  ny?: number;
+  button?: 'left' | 'right' | 'middle';
+  clickCount?: number;
+  deltaX?: number;
+  deltaY?: number;
+  keyCode?: string;
+  modifiers?: string[];
+}) => {
+  const webWin = webWindows.get(sourceId);
+  if (!webWin || webWin.isDestroyed() || !input || !input.type) return;
+  const wc = webWin.webContents;
+  const [cw, ch] = webWin.getContentSize();
+  const x = Math.max(0, Math.min(cw - 1, Math.round((input.nx ?? 0) * cw)));
+  const y = Math.max(0, Math.min(ch - 1, Math.round((input.ny ?? 0) * ch)));
+
+  try {
+    if (input.type === 'mouseDown' || input.type === 'keyDown') {
+      wc.focus();
+    }
+    if (input.type === 'mouseMove') {
+      wc.sendInputEvent({ type: 'mouseMove', x, y });
+    } else if (input.type === 'mouseDown' || input.type === 'mouseUp') {
+      wc.sendInputEvent({
+        type: input.type,
+        x,
+        y,
+        button: input.button || 'left',
+        clickCount: input.clickCount || 1
+      });
+    } else if (input.type === 'mouseWheel') {
+      wc.sendInputEvent({
+        type: 'mouseWheel',
+        x,
+        y,
+        deltaX: input.deltaX || 0,
+        deltaY: input.deltaY || 0,
+        canScroll: true
+      });
+    } else if ((input.type === 'keyDown' || input.type === 'keyUp' || input.type === 'char') && input.keyCode) {
+      wc.sendInputEvent({
+        type: input.type as any,
+        keyCode: input.keyCode,
+        modifiers: (input.modifiers || []) as any
+      });
+    }
+  } catch {}
 });
 
 ipcMain.handle('image:select', async () => {
