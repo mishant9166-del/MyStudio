@@ -6,6 +6,7 @@ import { drawLowerThird } from '../effects/LowerThirdRenderer';
 import { drawTimeOverlays, activeTimeOverlayBounds } from '../time/TimeRenderer';
 import {
   GENERAL_SETTINGS_EVENT,
+  hydrateGeneralSettings,
   loadGeneralSettings,
   type GeneralSettingsState,
 } from '../../utils/generalSettings';
@@ -455,18 +456,10 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
       });
     };
 
-    const initial = loadGeneralSettings();
-    generalSettingsRef.current = initial;
-    (window as any).electronAPI?.setGeneralSettings?.({
-      asyncFrame: initial.asyncFrame,
-      keepSources: initial.keepSources,
-      overlayMode: initial.overlayMode,
-      showLogo: initial.showLogo,
-      betaDevice: initial.betaDevice,
-      hwAccelMode: initial.hwAccelMode,
-      hwBufferMode: initial.hwBufferMode,
-      videoDevice: initial.videoDevice,
-    });
+    hydrateGeneralSettings().then((loaded) => {
+      generalSettingsRef.current = loaded;
+      syncMediaTracksForVisibility();
+    }).catch(() => {});
 
     const handleSettingsChanged = (e: Event) => {
       const detail = (e as CustomEvent<GeneralSettingsState>).detail;

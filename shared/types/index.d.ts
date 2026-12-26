@@ -290,6 +290,20 @@ declare global {
       
       // App Utils
       openExternal: (url: string) => Promise<void>;
+      getGeneralSettings?: () => Promise<any>;
+      setGeneralSettings?: (settings: any) => Promise<any>;
+      getPersistedSession?: () => Promise<{
+        user?: { name: string; email?: string; phone?: string; user_id?: string } | null;
+        theme?: 'light' | 'dark';
+        language?: string;
+        deviceId?: string;
+      }>;
+      savePersistedSession?: (patch: {
+        user?: { name: string; email?: string; phone?: string; user_id?: string } | null;
+        theme?: 'light' | 'dark';
+        language?: string;
+        deviceId?: string;
+      }) => Promise<any>;
 
       // Recording IPC
       hasNativeEngine?: () => Promise<boolean>;
@@ -311,8 +325,20 @@ declare global {
       stopStreaming: () => Promise<void>;
 
       // Virtual Camera IPC
-      startVirtualCamera: () => Promise<boolean>;
-      stopVirtualCamera: () => Promise<void>;
+      getVirtualCameraStatus?: () => Promise<{
+        platform: string;
+        nativeDriverInstalled: boolean;
+        betaModeEnabled: boolean;
+        ready: boolean;
+        activeCameraIds: string[];
+        streamBaseUrl: string | null;
+        detail: string;
+      }>;
+      startVirtualCamera: (cameraId?: string) => Promise<boolean | { success: boolean; mode?: string; streamUrl?: string | null; reason?: string }>;
+      stopVirtualCamera: (cameraId?: string) => Promise<void>;
+      setVirtualCameraName?: (name: string) => Promise<boolean>;
+      pushVirtualCameraFrame?: (jpegBytes: Uint8Array) => void;
+      pushVirtualCameraRawFrame?: (rgbaBytes: Uint8Array, width: number, height: number) => void;
 
       // Filters IPC
       updateSourceFilters: (sourceId: string, filters: any[]) => Promise<void>;

@@ -2,6 +2,7 @@ import { app, BrowserWindow, ipcMain, screen, dialog, desktopCapturer, safeStora
 import path from 'path';
 import { exec, execFile, spawn, type ChildProcess } from 'child_process';
 import fs from 'fs';
+import http from 'http';
 import net from 'net';
 import os from 'os';
 import { pathToFileURL } from 'url';
@@ -22,6 +23,7 @@ interface GeneralRuntimeSettings {
   hwAccelMode: string;
   hwBufferMode: string;
   videoDevice: string;
+  virtualCameras?: Array<{ id: string; name: string; builtIn?: boolean }>;
 }
 
 const GENERAL_SETTINGS_FILE = path.join(app.getPath('userData'), 'general-settings.json');
@@ -109,6 +111,11 @@ function createOverlayMiniWindow() {
   const overlayWin = new BrowserWindow({
     width,
     height,
+    minWidth: width,
+    maxWidth: width,
+    minHeight: height,
+    maxHeight: height,
+    useContentSize: true,
     x,
     y,
     show: false,
@@ -118,14 +125,22 @@ function createOverlayMiniWindow() {
     resizable: false,
     minimizable: false,
     maximizable: false,
+    fullscreenable: false,
     skipTaskbar: true,
     hasShadow: true,
+    ...(isMac ? { type: 'panel' as const } : {}),
     webPreferences: {
       nodeIntegration: false,
       contextIsolation: true,
       sandbox: true,
     },
   });
+
+  if (isMac) {
+    overlayWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+    overlayWin.setAlwaysOnTop(true, 'floating');
+  }
+  overlayWin.setBounds({ x, y, width, height });
 
   const html = `<!doctype html>
 <html>
@@ -374,6 +389,7 @@ app.whenReady().then(() => {
 });
 
 app.on('will-quit', () => {
+  stopVcamLoopbackServer();
   if (adminServerProcess && !adminServerProcess.killed) {
     adminServerProcess.kill();
     adminServerProcess = null;
@@ -1909,6 +1925,46 @@ ipcMain.handle('app:get-graphics-info', async () => {
   };
 });
 
+const PERSISTED_SESSION_FILE = path.join(app.getPath('userData'), 'app-session.json');
+
+interface PersistedAppSession {
+  user?: { name: string; email?: string; phone?: string; user_id?: string } | null;
+  theme?: 'light' | 'dark';
+  language?: string;
+  deviceId?: string;
+}
+
+function readPersistedAppSession(): PersistedAppSession {
+  try {
+    if (fs.existsSync(PERSISTED_SESSION_FILE)) {
+      return JSON.parse(fs.readFileSync(PERSISTED_SESSION_FILE, 'utf8')) || {};
+    }
+  } catch {}
+  return {};
+}
+
+function writePersistedAppSession(next: PersistedAppSession): void {
+  try {
+    fs.mkdirSync(path.dirname(PERSISTED_SESSION_FILE), { recursive: true });
+    fs.writeFileSync(PERSISTED_SESSION_FILE, JSON.stringify(next, null, 2), 'utf8');
+  } catch {}
+}
+
+ipcMain.handle('app:get-persisted-session', async () => {
+  return readPersistedAppSession();
+});
+
+ipcMain.handle('app:save-persisted-session', async (_event, patch: Partial<PersistedAppSession>) => {
+  const current = readPersistedAppSession();
+  const next = { ...current, ...patch };
+  writePersistedAppSession(next);
+  return next;
+});
+
+ipcMain.handle('app:get-general-settings', async () => {
+  return generalSettings;
+});
+
 ipcMain.handle('app:relaunch', async () => {
   app.relaunch();
   app.exit(0);
@@ -2267,19 +2323,225 @@ ipcMain.handle('streaming:stop', async () => {
 // --------------------------------------------------------
 // VIRTUAL CAMERA IPC HANDLERS
 // --------------------------------------------------------
-ipcMain.handle('vcam:start', async () => {
-  if (nativeEngine && nativeEngine.startVirtualCamera) {
-    return nativeEngine.startVirtualCamera();
+const activeVirtualCameraIds = new Set<string>();
+let cachedNativeVcamDriver: boolean | null = null;
+let vcamHttpServer: http.Server | null = null;
+let vcamHttpPort: number | null = null;
+const vcamClients = new Set<http.ServerResponse>();
+let latestVcamJpegFrame: Buffer | null = null;
+
+async function detectNativeVirtualCameraDriver(): Promise<boolean> {
+  if (cachedNativeVcamDriver !== null) return cachedNativeVcamDriver;
+  if (!nativeEngine || !nativeEngine.startVirtualCamera) {
+    cachedNativeVcamDriver = false;
+    return false;
   }
+
+  if (process.platform === 'win32') {
+    const regFound = await new Promise<boolean>((resolve) => {
+      exec('reg query "HKCR\\CLSID" /s /f "VideoStudioVirtualCam" /d', { timeout: 2500 }, (err, stdout) => {
+        resolve(!err && Boolean(stdout && stdout.includes('VideoStudioVirtualCam')));
+      });
+    });
+    cachedNativeVcamDriver = regFound;
+    return regFound;
+  }
+
+  if (isMac) {
+    const dalInstalled =
+      fs.existsSync('/Library/CoreMediaIO/Plug-Ins/DAL/MyStudioCamera.plugin') ||
+      fs.existsSync('/Library/CoreMediaIO/Plug-Ins/DAL/VideoStudioCamera.plugin');
+    if (dalInstalled) {
+      cachedNativeVcamDriver = true;
+      return true;
+    }
+    const extInstalled = await new Promise<boolean>((resolve) => {
+      exec('system_profiler SPCameraDataType', { timeout: 2500 }, (err, stdout) => {
+        resolve(!err && /MyStudio|VideoStudio/i.test(stdout || ''));
+      });
+    });
+    cachedNativeVcamDriver = extInstalled;
+    return extInstalled;
+  }
+
+  cachedNativeVcamDriver = false;
   return false;
+}
+
+function stopVcamLoopbackServer() {
+  for (const res of vcamClients) {
+    try { res.end(); } catch {}
+  }
+  vcamClients.clear();
+  latestVcamJpegFrame = null;
+  if (vcamHttpServer) {
+    try { vcamHttpServer.close(); } catch {}
+    vcamHttpServer = null;
+    vcamHttpPort = null;
+  }
+}
+
+async function ensureVcamLoopbackServer(): Promise<number | null> {
+  if (vcamHttpServer && vcamHttpPort) return vcamHttpPort;
+
+  const startOnPort = (port: number) =>
+    new Promise<number>((resolve, reject) => {
+      const srv = http.createServer((req, res) => {
+        const reqUrl = req.url || '/';
+        if (reqUrl.startsWith('/vcam/')) {
+          res.writeHead(200, {
+            'Content-Type': 'multipart/x-mixed-replace; boundary=mystudioframe',
+            'Cache-Control': 'no-cache, no-store, must-revalidate',
+            'Pragma': 'no-cache',
+            'Connection': 'keep-alive',
+            'Access-Control-Allow-Origin': '*',
+          });
+          vcamClients.add(res);
+          if (latestVcamJpegFrame) {
+            try {
+              res.write(`--mystudioframe\r\nContent-Type: image/jpeg\r\nContent-Length: ${latestVcamJpegFrame.length}\r\n\r\n`);
+              res.write(latestVcamJpegFrame);
+              res.write('\r\n');
+            } catch {}
+          }
+          req.on('close', () => {
+            vcamClients.delete(res);
+          });
+          return;
+        }
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({
+          status: 'active',
+          activeCameraIds: Array.from(activeVirtualCameraIds),
+        }));
+      });
+
+      srv.once('error', (err) => reject(err));
+      srv.listen(port, '127.0.0.1', () => {
+        const addr = srv.address();
+        const boundPort = typeof addr === 'object' && addr ? addr.port : port;
+        vcamHttpServer = srv;
+        vcamHttpPort = boundPort;
+        resolve(boundPort);
+      });
+    });
+
+  try {
+    return await startOnPort(17420);
+  } catch {
+    try {
+      return await startOnPort(0);
+    } catch {
+      return null;
+    }
+  }
+}
+
+ipcMain.handle('vcam:get-status', async () => {
+  const nativeDriverInstalled = await detectNativeVirtualCameraDriver();
+  const betaModeEnabled = Boolean(generalSettings.betaDevice);
+  const ready = true;
+  const streamBaseUrl = vcamHttpPort ? `http://127.0.0.1:${vcamHttpPort}/vcam` : null;
+  const detail = nativeDriverInstalled
+    ? 'Native virtual camera driver ready'
+    : 'Local virtual camera stream ready';
+
+  return {
+    platform: process.platform,
+    nativeDriverInstalled,
+    betaModeEnabled,
+    ready,
+    activeCameraIds: Array.from(activeVirtualCameraIds),
+    streamBaseUrl,
+    detail,
+  };
 });
 
-ipcMain.handle('vcam:stop', async () => {
-  if (nativeEngine && nativeEngine.stopVirtualCamera) {
-    nativeEngine.stopVirtualCamera();
-    return true;
+ipcMain.handle('vcam:start', async (_event, cameraId = 'vcam-1') => {
+  const configuredName = generalSettings.virtualCameras?.find(c => c.id === cameraId)?.name
+    || generalSettings.virtualCameras?.[0]?.name
+    || 'MyStudio Virtual Webcam';
+  if (nativeEngine && nativeEngine.setVirtualCameraName) {
+    try { nativeEngine.setVirtualCameraName(configuredName); } catch {}
   }
-  return false;
+
+  let nativeStarted = false;
+  if (nativeEngine && nativeEngine.startVirtualCamera) {
+    try { nativeStarted = Boolean(nativeEngine.startVirtualCamera()); } catch {}
+  }
+
+  const nativeDriverInstalled = await detectNativeVirtualCameraDriver();
+  const port = await ensureVcamLoopbackServer();
+
+  if (nativeStarted || port) {
+    activeVirtualCameraIds.add(cameraId);
+    return {
+      success: true,
+      mode: nativeDriverInstalled ? 'native' : 'bridge',
+      streamUrl: port ? `http://127.0.0.1:${port}/vcam/${encodeURIComponent(cameraId)}.mjpg` : null,
+    };
+  }
+
+  return {
+    success: false,
+    mode: 'unavailable',
+    reason: 'Failed to start Virtual Camera.',
+  };
+});
+
+ipcMain.handle('vcam:rename', async (_event, name: string) => {
+  if (nativeEngine && nativeEngine.setVirtualCameraName && typeof name === 'string') {
+    try { nativeEngine.setVirtualCameraName(name); } catch {}
+  }
+  return true;
+});
+
+ipcMain.handle('vcam:stop', async (_event, cameraId?: string) => {
+  if (cameraId) {
+    activeVirtualCameraIds.delete(cameraId);
+  } else {
+    activeVirtualCameraIds.clear();
+  }
+
+  if (activeVirtualCameraIds.size === 0) {
+    if (nativeEngine && nativeEngine.stopVirtualCamera) {
+      try { nativeEngine.stopVirtualCamera(); } catch {}
+    }
+    stopVcamLoopbackServer();
+  }
+  return true;
+});
+
+ipcMain.on('vcam:push-raw-frame', (_event, rgbaBytes: Uint8Array, width: number, height: number) => {
+  if (activeVirtualCameraIds.size === 0 || !rgbaBytes || width <= 0 || height <= 0) return;
+  if (nativeEngine && nativeEngine.pushVirtualCameraFrame) {
+    try {
+      const buf = Buffer.isBuffer(rgbaBytes) ? rgbaBytes : Buffer.from(rgbaBytes);
+      nativeEngine.pushVirtualCameraFrame(buf, width, height);
+    } catch {}
+  }
+});
+
+ipcMain.on('vcam:push-frame', (_event, jpegBytes: Uint8Array) => {
+  if (activeVirtualCameraIds.size === 0 || !jpegBytes || jpegBytes.length === 0) return;
+  const buf = Buffer.isBuffer(jpegBytes) ? jpegBytes : Buffer.from(jpegBytes);
+  latestVcamJpegFrame = buf;
+  if (vcamClients.size === 0) return;
+
+  const header = `--mystudioframe\r\nContent-Type: image/jpeg\r\nContent-Length: ${buf.length}\r\n\r\n`;
+  for (const res of vcamClients) {
+    if (res.writableEnded || res.destroyed) {
+      vcamClients.delete(res);
+      continue;
+    }
+    try {
+      res.write(header);
+      res.write(buf);
+      res.write('\r\n');
+    } catch {
+      vcamClients.delete(res);
+    }
+  }
 });
 
 // --------------------------------------------------------
