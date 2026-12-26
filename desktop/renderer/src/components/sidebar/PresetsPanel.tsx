@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { PanelContainer } from '../ui/PanelComponents';
 import { 
   Plus, MapPin, Pencil, MoreHorizontal, XCircle, Lock, Unlock,
-  Image as ImageIcon, FileText, Video, Monitor, Type, PlaySquare
+  Image as ImageIcon, FileText, Video, Monitor, Type, PlaySquare, Link2
 } from 'lucide-react';
 import { useScenes } from '../../context/SceneContext';
 import { useLanguage } from '../../context/LanguageContext';
@@ -19,6 +19,7 @@ const getSourceIcon = (type: string) => {
     case 'image': return <ImageIcon className="w-3.5 h-3.5 mr-2 text-green-500" />;
     case 'pdf': return <FileText className="w-3.5 h-3.5 mr-2 text-red-500" />;
     case 'youtube': return <PlaySquare className="w-3.5 h-3.5 mr-2 text-red-600" />;
+    case 'web': return <Link2 className="w-3.5 h-3.5 mr-2 text-[#0066FF]" />;
     case 'text': return <Type className="w-3.5 h-3.5 mr-2 text-purple-500" />;
     default: return <MapPin className="w-3.5 h-3.5 mr-2 text-[#00B4FF]" strokeWidth={2.5} />;
   }

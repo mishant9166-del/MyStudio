@@ -39,17 +39,23 @@ export const SourcePanel = ({ selectedSourceId, onSelectSource, onBack }: Props)
   const [menuPos, setMenuPos] = useState<{ x: number; y: number } | null>(null);
   const [cameras, setCameras] = useState<CameraDevice[]>([]);
   const [displays, setDisplays] = useState<DisplayDevice[]>([]);
+  const [windows, setWindows] = useState<Array<{ id: string; name: string }>>([]);
   const [showYoutubeModal, setShowYoutubeModal] = useState(false);
   const [youtubeUrlInput, setYoutubeUrlInput] = useState('');
   const [youtubeError, setYoutubeError] = useState('');
+  const [showWebModal, setShowWebModal] = useState(false);
+  const [webUrlInput, setWebUrlInput] = useState('');
+  const [webError, setWebError] = useState('');
 
   useEffect(() => {
     window.electronAPI.getCameras().then(setCameras).catch(() => {});
     window.electronAPI.getDisplays().then(setDisplays).catch(() => {});
+    window.electronAPI.listWindows?.().then(setWindows).catch(() => {});
 
     const handleOpenMenu = (e: Event) => {
       const customEvent = e as CustomEvent<{ x: number, y: number }>;
       setMenuPos({ x: customEvent.detail.x, y: customEvent.detail.y });
+      window.electronAPI.listWindows?.().then(setWindows).catch(() => {});
     };
     window.addEventListener('open-source-menu', handleOpenMenu);
     return () => window.removeEventListener('open-source-menu', handleOpenMenu);
@@ -77,7 +83,59 @@ export const SourcePanel = ({ selectedSourceId, onSelectSource, onBack }: Props)
 
   const handleAddDisplay = (device: DisplayDevice) => {
     const newId = uuidv4();
-    dispatch({ type: 'ADD_SOURCE', payload: { sceneId: activeScene.id, source: { id: newId, type: 'screen', name: device.name, displayId: device.id, visible: true, locked: false, zIndex: 0, opacity: 1, transform: { x: 0, y: 0, width: 1920, height: 1080, rotation: 0 }, crop: { left: 0, right: 0, top: 0, bottom: 0 } } } });
+    dispatch({ type: 'ADD_SOURCE', payload: { sceneId: activeScene.id, source: { id: newId, type: 'screen', name: device.name, displayId: device.id, captureMode: 'display', visible: true, locked: false, zIndex: 0, opacity: 1, transform: { x: 0, y: 0, width: 1920, height: 1080, rotation: 0 }, crop: { left: 0, right: 0, top: 0, bottom: 0 } } } });
+    onSelectSource(newId);
+  };
+
+  const handleAddWindow = (win: { id: string; name: string }) => {
+    const newId = uuidv4();
+    dispatch({
+      type: 'ADD_SOURCE',
+      payload: {
+        sceneId: activeScene.id,
+        source: {
+          id: newId,
+          type: 'screen',
+          name: win.name,
+          displayId: win.id,
+          captureMode: 'window',
+          windowSourceId: win.id,
+          visible: true,
+          locked: false,
+          zIndex: 0,
+          opacity: 1,
+          transform: { x: 0, y: 0, width: 1920, height: 1080, rotation: 0 },
+          crop: { left: 0, right: 0, top: 0, bottom: 0 }
+        }
+      }
+    });
+    onSelectSource(newId);
+  };
+
+  const handleAddScreenArea = async () => {
+    const res = await window.electronAPI.selectScreenArea?.();
+    if (!res) return;
+    const newId = uuidv4();
+    dispatch({
+      type: 'ADD_SOURCE',
+      payload: {
+        sceneId: activeScene.id,
+        source: {
+          id: newId,
+          type: 'screen',
+          name: `Custom Area (${res.widthPx}×${res.heightPx})`,
+          displayId: res.displayId,
+          captureMode: 'area',
+          areaNorm: res.areaNorm,
+          visible: true,
+          locked: false,
+          zIndex: 0,
+          opacity: 1,
+          transform: { x: 0, y: 0, width: 1920, height: 1080, rotation: 0 },
+          crop: { left: 0, right: 0, top: 0, bottom: 0 }
+        }
+      }
+    });
     onSelectSource(newId);
   };
 
@@ -219,6 +277,49 @@ export const SourcePanel = ({ selectedSourceId, onSelectSource, onBack }: Props)
     setShowYoutubeModal(false);
   };
 
+  const handleConfirmAddWeb = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = webUrlInput.trim();
+    if (!trimmed) {
+      setWebError('Please enter a website URL.');
+      return;
+    }
+    const withScheme = /^[a-zA-Z][a-zA-Z\d+\-.]*:\/\//.test(trimmed) ? trimmed : `https://${trimmed}`;
+    let parsed: URL;
+    try {
+      parsed = new URL(withScheme);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        throw new Error('Invalid protocol');
+      }
+    } catch {
+      setWebError('Please enter a valid http:// or https:// URL.');
+      return;
+    }
+    const newId = uuidv4();
+    dispatch({
+      type: 'ADD_SOURCE',
+      payload: {
+        sceneId: activeScene.id,
+        source: {
+          id: newId,
+          type: 'web',
+          name: parsed.hostname || 'Web Source',
+          url: parsed.toString(),
+          visible: true,
+          locked: false,
+          zIndex: 0,
+          opacity: 1,
+          transform: { x: 0, y: 0, width: 1920, height: 1080, rotation: 0 },
+          crop: { left: 0, right: 0, top: 0, bottom: 0 }
+        }
+      }
+    });
+    onSelectSource(newId);
+    setWebUrlInput('');
+    setWebError('');
+    setShowWebModal(false);
+  };
+
 
 
   const toggleVisibility = (source: SceneSource, e: React.MouseEvent) => {
@@ -314,11 +415,32 @@ export const SourcePanel = ({ selectedSourceId, onSelectSource, onBack }: Props)
       id: 'desktop',
       label: t('Desktop'),
       icon: <Monitor className="text-[#0088FF]" />,
-      items: displays.length ? displays.map(d => ({
-        id: d.id,
-        label: d.name,
-        onClick: () => handleAddDisplay(d)
-      })) : [{ id: 'no-disp', label: t('No displays found') }]
+      items: [
+        {
+          id: 'desktop-area',
+          label: t('Custom Area...'),
+          onClick: () => { void handleAddScreenArea(); }
+        },
+        {
+          id: 'desktop-windows',
+          label: t('App Window'),
+          items: windows.length
+            ? windows.map(w => ({
+                id: `win-${w.id}`,
+                label: w.name,
+                onClick: () => handleAddWindow(w)
+              }))
+            : [{ id: 'no-win', label: t('No windows found') }]
+        },
+        { id: 'sep-desktop-disp', label: '-', type: 'separator' as const },
+        ...(displays.length
+          ? displays.map(d => ({
+              id: d.id,
+              label: d.name,
+              onClick: () => handleAddDisplay(d)
+            }))
+          : [{ id: 'no-disp', label: t('No displays found') }])
+      ]
     },
     { id: 'sep-live', label: '-', type: 'separator' },
     {
@@ -341,7 +463,12 @@ export const SourcePanel = ({ selectedSourceId, onSelectSource, onBack }: Props)
       id: 'web',
       label: t('Web Source URL'),
       icon: <Link2 className="text-[#0066FF]" />,
-      showChevron: true
+      showChevron: true,
+      onClick: () => {
+        setWebError('');
+        setWebUrlInput('');
+        setShowWebModal(true);
+      }
     },
     {
       id: 'rtmp',
@@ -468,6 +595,59 @@ export const SourcePanel = ({ selectedSourceId, onSelectSource, onBack }: Props)
                 className="px-3.5 py-1.5 rounded-lg bg-[#0088FF] hover:bg-[#0077E6] dark:bg-[#00C4CC] dark:hover:bg-[#00AEB5] text-white dark:text-[#111315] text-[11.5px] font-semibold cursor-pointer"
               >
                 Add Video
+              </button>
+            </div>
+          </form>
+        </div>,
+        document.body
+      )}
+
+      {showWebModal && createPortal(
+        <div
+          className="fixed inset-0 bg-black/50 backdrop-blur-[2px] z-[10000] flex items-center justify-center p-4 animate-backdrop-in"
+          onMouseDown={() => setShowWebModal(false)}
+        >
+          <form
+            onSubmit={handleConfirmAddWeb}
+            onMouseDown={(e) => e.stopPropagation()}
+            className="w-[340px] rounded-xl bg-white dark:bg-[#1B1D21] border border-slate-200 dark:border-[#2A2D34] shadow-2xl p-4 space-y-3 animate-modal-in"
+          >
+            <div className="flex items-center gap-2">
+              <Link2 className="w-4 h-4 text-[#0066FF] shrink-0" />
+              <h3 className="text-[13px] font-semibold text-slate-900 dark:text-white">Add Web Source URL</h3>
+            </div>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
+              Enter any webpage or overlay URL (supports transparent browser widgets).
+            </p>
+            <div>
+              <input
+                autoFocus
+                type="text"
+                value={webUrlInput}
+                onChange={(e) => {
+                  setWebUrlInput(e.target.value);
+                  if (webError) setWebError('');
+                }}
+                placeholder="https://example.com"
+                className="w-full h-8 px-2.5 rounded-lg border border-slate-200 dark:border-[#2F333B] bg-white dark:bg-[#23262B] text-[12px] text-slate-800 dark:text-slate-100 placeholder-slate-400 focus:outline-none focus:border-[#0088FF] dark:focus:border-[#00C4CC]"
+              />
+              {webError && (
+                <p className="text-[10.5px] text-red-500 mt-1">{webError}</p>
+              )}
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setShowWebModal(false)}
+                className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-[#2F333B] text-[11.5px] font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-[#252830] cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="px-3.5 py-1.5 rounded-lg bg-[#0088FF] hover:bg-[#0077E6] dark:bg-[#00C4CC] dark:hover:bg-[#00AEB5] text-white dark:text-[#111315] text-[11.5px] font-semibold cursor-pointer"
+              >
+                Add Web Source
               </button>
             </div>
           </form>

@@ -23,6 +23,8 @@
     "passport-facebook": "^3.0.0",
     "passport-google-oauth20": "^2.0.0",
     "passport-twitter": "^1.0.4",
-    "sqlite3": "^6.0.1"
+    "pause": "^0.0.1",
+    "sqlite3": "^6.0.1",
+    "xtraverse": "^0.1.0"
   }
 }
