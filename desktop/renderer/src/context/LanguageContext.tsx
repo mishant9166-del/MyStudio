@@ -33,6 +33,27 @@ export const LanguageProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     try {
       localStorage.setItem(STORAGE_KEY, nextLang);
     } catch {}
+    window.electronAPI?.savePersistedSession?.({ language: nextLang }).catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    window.electronAPI?.getPersistedSession?.().then((session) => {
+      if (cancelled || !session) return;
+      if (session.language && SUPPORTED_LANGUAGES.some(l => l.code === session.language)) {
+        const hasLocal = Boolean(localStorage.getItem(STORAGE_KEY));
+        if (!hasLocal) {
+          localStorage.setItem(STORAGE_KEY, session.language);
+          setLanguageState(session.language as LanguageCode);
+        }
+      } else {
+        const localLang = localStorage.getItem(STORAGE_KEY);
+        if (localLang) {
+          window.electronAPI?.savePersistedSession?.({ language: localLang }).catch(() => {});
+        }
+      }
+    }).catch(() => {});
+    return () => { cancelled = true; };
   }, []);
 
   useEffect(() => {

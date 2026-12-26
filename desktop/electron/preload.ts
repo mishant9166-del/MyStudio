@@ -233,8 +233,13 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // ----------------------------------------------------
   // VIRTUAL CAMERA
   // ----------------------------------------------------
-  startVirtualCamera: () => ipcRenderer.invoke('vcam:start'),
-  stopVirtualCamera: () => ipcRenderer.invoke('vcam:stop'),
+  getVirtualCameraStatus: () => ipcRenderer.invoke('vcam:get-status'),
+  startVirtualCamera: (cameraId?: string) => ipcRenderer.invoke('vcam:start', cameraId),
+  stopVirtualCamera: (cameraId?: string) => ipcRenderer.invoke('vcam:stop', cameraId),
+  setVirtualCameraName: (name: string) => ipcRenderer.invoke('vcam:rename', name),
+  pushVirtualCameraFrame: (jpegBytes: Uint8Array) => ipcRenderer.send('vcam:push-frame', jpegBytes),
+  pushVirtualCameraRawFrame: (rgbaBytes: Uint8Array, width: number, height: number) =>
+    ipcRenderer.send('vcam:push-raw-frame', rgbaBytes, width, height),
 
   // ----------------------------------------------------
   // FILTERS
@@ -278,7 +283,16 @@ contextBridge.exposeInMainWorld('electronAPI', {
     hwAccelMode?: string;
     hwBufferMode?: string;
     videoDevice?: string;
+    virtualCameras?: Array<{ id: string; name: string; builtIn?: boolean }>;
   }) => ipcRenderer.invoke('app:set-general-settings', settings),
+  getGeneralSettings: () => ipcRenderer.invoke('app:get-general-settings'),
+  getPersistedSession: () => ipcRenderer.invoke('app:get-persisted-session'),
+  savePersistedSession: (patch: {
+    user?: { name: string; email?: string; phone?: string; user_id?: string } | null;
+    theme?: 'light' | 'dark';
+    language?: string;
+    deviceId?: string;
+  }) => ipcRenderer.invoke('app:save-persisted-session', patch),
   getGraphicsInfo: () => ipcRenderer.invoke('app:get-graphics-info'),
   relaunchApp: () => ipcRenderer.invoke('app:relaunch'),
   onWindowVisibilityChange: (callback: (isHidden: boolean) => void) => {

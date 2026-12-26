@@ -60,6 +60,7 @@ function App() {
   useEffect(() => {
     document.documentElement.classList.toggle('dark', isDarkMode);
     localStorage.setItem('mystudio_theme', isDarkMode ? 'dark' : 'light');
+    window.electronAPI?.savePersistedSession?.({ theme: isDarkMode ? 'dark' : 'light' }).catch(() => {});
   }, [isDarkMode]);
 
 
@@ -77,6 +78,38 @@ function App() {
   const [accountLicense, setAccountLicense] = useState<AccountLicenseInfo | null>(null);
   const activeUserIdRef = useRef<string | undefined>(user?.user_id);
 
+  // Hydrate persisted auth user, theme, and device ID from Electron disk storage on startup
+  useEffect(() => {
+    let cancelled = false;
+    window.electronAPI?.getPersistedSession?.().then((session) => {
+      if (cancelled || !session) return;
+      if (session.deviceId && !localStorage.getItem('device_id')) {
+        localStorage.setItem('device_id', session.deviceId);
+      } else if (!session.deviceId) {
+        window.electronAPI?.savePersistedSession?.({ deviceId: getOrCreateDeviceId() }).catch(() => {});
+      }
+
+      if (session.theme && !localStorage.getItem('mystudio_theme')) {
+        setIsDarkMode(session.theme === 'dark');
+      }
+
+      if (session.user && !localStorage.getItem('mystudio_user')) {
+        activeUserIdRef.current = session.user.user_id;
+        localStorage.setItem('mystudio_user', JSON.stringify(session.user));
+        setUser(session.user);
+      } else if (session.user === undefined) {
+        const localRaw = localStorage.getItem('mystudio_user');
+        if (localRaw) {
+          try {
+            const parsed = JSON.parse(localRaw);
+            window.electronAPI?.savePersistedSession?.({ user: parsed }).catch(() => {});
+          } catch {}
+        }
+      }
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
+
   const handleSetUser = (newUser: { name: string, email?: string, phone?: string, user_id?: string } | null) => {
     activeUserIdRef.current = newUser?.user_id;
     setUser(newUser);
@@ -86,6 +119,7 @@ function App() {
     } else {
       localStorage.removeItem('mystudio_user');
     }
+    window.electronAPI?.savePersistedSession?.({ user: newUser }).catch(() => {});
   };
 
   const refreshAccountStatus = useCallback(async () => {
@@ -122,6 +156,7 @@ function App() {
           }
           const updated = { ...prev, name: nextName, email: nextEmail, phone: nextPhone };
           localStorage.setItem('mystudio_user', JSON.stringify(updated));
+          window.electronAPI?.savePersistedSession?.({ user: updated }).catch(() => {});
           return updated;
         });
       }

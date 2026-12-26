@@ -450,6 +450,29 @@ Napi::Value StopVirtualCamera(const Napi::CallbackInfo& info) {
     return env.Null();
 }
 
+Napi::Value PushVirtualCameraFrame(const Napi::CallbackInfo& info) {
+    Napi::Env env = info.Env();
+    if (info.Length() < 3 || !info[0].IsTypedArray()) {
+        return Napi::Boolean::New(env, false);
+    }
+    auto arr = info[0].As<Napi::Uint8Array>();
+    int width = info[1].As<Napi::Number>().Int32Value();
+    int height = info[2].As<Napi::Number>().Int32Value();
+    if (width <= 0 || height <= 0 || arr.ByteLength() < static_cast<size_t>(width) * height * 4) {
+        return Napi::Boolean::New(env, false);
+    }
+    vs_engine::VirtualCameraEngine::getInstance().pushFrameRGBA(arr.Data(), width, height);
+    return Napi::Boolean::New(env, true);
+}
+
+Napi::Value SetVirtualCameraName(const Napi::CallbackInfo& info) {
+    Napi::Env env = info.Env();
+    if (info.Length() >= 1 && info[0].IsString()) {
+        vs_engine::VirtualCameraEngine::getInstance().setCameraName(info[0].As<Napi::String>().Utf8Value());
+    }
+    return env.Null();
+}
+
 Napi::Object Init(Napi::Env env, Napi::Object exports) {
     exports.Set(Napi::String::New(env, "getCameras"), Napi::Function::New(env, GetCameras));
     exports.Set(Napi::String::New(env, "startCamera"), Napi::Function::New(env, StartCamera));
@@ -478,6 +501,8 @@ Napi::Object Init(Napi::Env env, Napi::Object exports) {
     
     exports.Set(Napi::String::New(env, "startVirtualCamera"), Napi::Function::New(env, StartVirtualCamera));
     exports.Set(Napi::String::New(env, "stopVirtualCamera"), Napi::Function::New(env, StopVirtualCamera));
+    exports.Set(Napi::String::New(env, "pushVirtualCameraFrame"), Napi::Function::New(env, PushVirtualCameraFrame));
+    exports.Set(Napi::String::New(env, "setVirtualCameraName"), Napi::Function::New(env, SetVirtualCameraName));
     
     return exports;
 }

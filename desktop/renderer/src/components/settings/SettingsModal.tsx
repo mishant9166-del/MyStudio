@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { startBrowserOAuth, type OAuthProvider } from '../../services/oauthService';
 import { useLanguage } from '../../context/LanguageContext';
+import { useVirtualCamera } from '../../context/VirtualCameraContext';
 import { SUPPORTED_LANGUAGES, type LanguageCode } from '../../i18n/translations';
 import {
   loadGeneralSettings,
@@ -10,7 +11,7 @@ import {
 import { 
   X, Info, HelpCircle, User, Award, Image as ImageIcon, Video, Camera, 
   Volume2, Globe, Gamepad2, Monitor, Radio, Server, Cctv, PersonStanding, 
-  Keyboard, AppWindow, CheckCircle2, Plus, Search, RefreshCw, LogOut
+  Keyboard, AppWindow, Plus, Search, RefreshCw, LogOut, Pencil
 } from 'lucide-react';
 
 interface LicenseStatusInfo {
@@ -308,6 +309,16 @@ export const SettingsModal = ({ onClose, onOpenAuth, initialTab = 'general', use
 
   // Persisted General Settings state
   const [generalSettings, setGeneralSettings] = useState<GeneralSettingsState>(() => loadGeneralSettings());
+  const {
+    cameras: virtualCameras,
+    activeCameraIds,
+    isToggling: isVcamToggling,
+    lastError: vcamError,
+    toggleVirtualCamera,
+    renameVirtualCamera,
+  } = useVirtualCamera();
+  const [editingVcamId, setEditingVcamId] = useState<string | null>(null);
+  const [editingVcamName, setEditingVcamName] = useState('');
   const [graphicsInfo, setGraphicsInfo] = useState<{
     platform: string;
     activeStatusLabel: string;
@@ -336,7 +347,7 @@ export const SettingsModal = ({ onClose, onOpenAuth, initialTab = 'general', use
     });
   };
 
-  const toggle = (key: 'asyncFrame' | 'keepSources' | 'overlayMode' | 'showLogo' | 'betaDevice') => {
+  const toggle = (key: 'asyncFrame' | 'keepSources' | 'overlayMode' | 'showLogo') => {
     updateGeneralSetting(key, !generalSettings[key]);
   };
 
@@ -558,14 +569,16 @@ export const SettingsModal = ({ onClose, onOpenAuth, initialTab = 'general', use
                   ))}
                 </select>
                 {graphicsRestartNeeded && (
-                  <div className="mt-2.5 flex items-center justify-between gap-3 rounded-lg border border-sky-200 bg-sky-50/70 px-3 py-2 text-[11.5px] text-slate-700">
+                  <div className="mt-2.5 flex items-center gap-2 text-[11.5px] text-slate-500">
+                    <span className="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0" />
                     <span>{t('Restart required to apply graphics changes')}</span>
                     <button
                       type="button"
                       onClick={() => (window as any).electronAPI?.relaunchApp?.()}
-                      className="shrink-0 rounded-md bg-[#00a9eb] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[#0092cc] transition-colors cursor-pointer"
+                      className="inline-flex items-center gap-1 font-medium text-[#00a9eb] hover:text-[#0092cc] transition-colors cursor-pointer ml-0.5"
                     >
-                      {t('Restart Now')}
+                      <RefreshCw className="w-3 h-3" strokeWidth={2.2} />
+                      <span>{t('Restart Now')}</span>
                     </button>
                   </div>
                 )}
@@ -576,27 +589,89 @@ export const SettingsModal = ({ onClose, onOpenAuth, initialTab = 'general', use
               {/* Virtual Webcams */}
               <div>
                 <label className="block text-[11.5px] font-medium text-slate-500 mb-3">{t('Virtual Webcams')}</label>
-                
-                <div className="border border-[#00a9eb] rounded-lg px-3.5 py-2.5 flex justify-between items-center bg-white shadow-xs mb-3.5">
-                  <span className="text-slate-700 text-[12px] font-normal tracking-[0.01em]">{t('MyStudio Virtual Webcam')}</span>
-                  <div className="flex items-center space-x-1.5 text-[#00a9eb]">
-                    <span className="text-[11.5px] font-medium">{t('Ready')}</span>
-                    <CheckCircle2 className="w-4 h-4" />
-                  </div>
-                </div>
 
-                <button className="flex items-center space-x-1.5 text-[#00a9eb] hover:text-[#0092cc] text-[12px] font-medium mb-4 cursor-pointer">
-                  <Plus className="w-3.5 h-3.5" strokeWidth={2.5} />
-                  <span>{t('Create New Virtual Camera')}</span>
-                </button>
+                {(() => {
+                  const cam = virtualCameras[0] || { id: 'vcam-1', name: 'MyStudio Virtual Webcam', builtIn: true };
+                  const isActive = activeCameraIds.includes(cam.id);
+                  const isEditing = editingVcamId === cam.id;
 
-                <label className="flex items-center space-x-3 cursor-pointer group">
-                  <div className={`w-7 h-4 rounded-full relative transition-colors shrink-0 ${generalSettings.betaDevice ? 'bg-[#00a9eb]' : 'bg-slate-300'}`}>
-                    <div className={`absolute top-0.5 left-0.5 bg-white w-3 h-3 rounded-full shadow-xs transition-transform ${generalSettings.betaDevice ? 'translate-x-3' : 'translate-x-0'}`}></div>
-                  </div>
-                  <span className="text-[12px] font-normal tracking-[0.01em] text-slate-600 group-hover:text-slate-900 leading-relaxed">{t('Enable MyStudio Video Device (Beta)')}</span>
-                  <input type="checkbox" className="hidden" checked={generalSettings.betaDevice} onChange={() => toggle('betaDevice')} />
-                </label>
+                  return (
+                    <div
+                      className={`group rounded-lg px-3.5 py-2.5 flex justify-between items-center bg-white shadow-xs transition-colors border ${
+                        isActive ? 'border-[#00a9eb]' : 'border-slate-300'
+                      }`}
+                    >
+                      <div className="flex items-center space-x-2 min-w-0 flex-1 pr-3">
+                        {isEditing ? (
+                          <input
+                            type="text"
+                            autoFocus
+                            value={editingVcamName}
+                            onChange={(e) => setEditingVcamName(e.target.value)}
+                            onBlur={() => {
+                              renameVirtualCamera(cam.id, editingVcamName);
+                              setEditingVcamId(null);
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                renameVirtualCamera(cam.id, editingVcamName);
+                                setEditingVcamId(null);
+                              } else if (e.key === 'Escape') {
+                                setEditingVcamId(null);
+                              }
+                            }}
+                            className="w-full max-w-[260px] bg-white border border-[#00a9eb] rounded px-2 py-0.5 text-[12px] text-slate-700 outline-none"
+                          />
+                        ) : (
+                          <>
+                            <span
+                              onDoubleClick={() => {
+                                setEditingVcamId(cam.id);
+                                setEditingVcamName(cam.name);
+                              }}
+                              className="text-slate-700 text-[12px] font-normal tracking-[0.01em] truncate cursor-text"
+                              title={t('Rename Virtual Camera')}
+                            >
+                              {cam.name === 'MyStudio Virtual Webcam' ? t('MyStudio Virtual Webcam') : cam.name}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingVcamId(cam.id);
+                                setEditingVcamName(cam.name);
+                              }}
+                              title={t('Rename Virtual Camera')}
+                              className="text-slate-400 hover:text-slate-600 transition-colors cursor-pointer shrink-0"
+                            >
+                              <Pencil className="w-3 h-3" />
+                            </button>
+                          </>
+                        )}
+                      </div>
+
+                      <div className="flex items-center shrink-0">
+                        <label
+                          className={`flex items-center ${isVcamToggling ? 'opacity-60 cursor-wait' : 'cursor-pointer'}`}
+                          title={isActive ? t('Stop Virtual Camera') : t('Start Virtual Camera')}
+                        >
+                          <div className={`w-7 h-4 rounded-full relative transition-colors shrink-0 ${isActive ? 'bg-[#00a9eb]' : 'bg-slate-300'}`}>
+                            <div className={`absolute top-0.5 left-0.5 bg-white w-3 h-3 rounded-full shadow-xs transition-transform ${isActive ? 'translate-x-3' : 'translate-x-0'}`}></div>
+                          </div>
+                          <input
+                            type="checkbox"
+                            className="hidden"
+                            disabled={isVcamToggling}
+                            checked={isActive}
+                            onChange={() => toggleVirtualCamera(cam.id)}
+                          />
+                        </label>
+                      </div>
+                    </div>
+                  );
+                })()}
+                {vcamError && (
+                  <p className="mt-2 text-[11px] text-amber-600">{vcamError}</p>
+                )}
               </div>
             </div>
           )}
