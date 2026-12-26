@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MyStudio — Batch 2 Extended Preview Engine Trial</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f8fafc;
+      --panel: #ffffff;
+      --border: #e2e8f0;
+      --text: #0f172a;
+      --muted: #64748b;
+      --accent: #2563eb;
+      --accent-soft: #eff6ff;
+      --danger: #dc2626;
+      --danger-bg: #fee2e2;
+      --ok: #059669;
+      --ok-bg: #d1fae5;
+      --pending: #475569;
+      --pending-bg: #f1f5f9;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 16px;
+      font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+    }
+    h1 { margin: 0 0 4px; font-size: 18px; }
+    h2 { margin: 0 0 8px; font-size: 13px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+    .sub { margin: 0 0 14px; font-size: 12px; color: var(--muted); }
+    .grid {
+      display: grid;
+      grid-template-columns: 1fr 360px;
+      gap: 14px;
+      max-width: 1400px;
+    }
+    .stack { display: flex; flex-direction: column; gap: 14px; }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px;
+    }
+    canvas {
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      background: #0f172a;
+      border-radius: 8px;
+      display: block;
+    }
+    .row {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      flex-wrap: wrap;
+      margin-top: 10px;
+    }
+    button {
+      padding: 6px 11px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--panel);
+      color: var(--text);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button.primary {
+      background: var(--accent);
+      color: #fff;
+      border-color: var(--accent);
+    }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    label.file-btn {
+      display: inline-block;
+      padding: 6px 10px;
+      border-radius: 6px;
+      border: 1px dashed var(--accent);
+      background: var(--accent-soft);
+      color: var(--accent);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    input[type="file"] { display: none; }
+    input[type="range"] { flex: 1; min-width: 180px; }
+    select {
+      padding: 5px 8px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--panel);
+      color: var(--text);
+      font-size: 12px;
+    }
+    .metric {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      padding: 5px 0;
+      border-bottom: 1px solid var(--border);
+      font-size: 12px;
+    }
+    .metric:last-child { border-bottom: none; }
+    .metric strong { font-variant-numeric: tabular-nums; }
+    .mono { font-family: Consolas, ui-monospace, monospace; font-size: 11px; }
+    .badge {
+      display: inline-block;
+      padding: 2px 6px;
+      border-radius: 4px;
+      font-size: 10.5px;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+    }
+    .ok { background: var(--ok-bg); color: var(--ok); }
+    .fail { background: var(--danger-bg); color: var(--danger); }
+    .pending { background: var(--pending-bg); color: var(--pending); }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 11.5px;
+    }
+    th, td {
+      text-align: left;
+      padding: 5px 6px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: middle;
+    }
+    th { color: var(--muted); font-weight: 600; }
+    .scroll-table {
+      max-height: 210px;
+      overflow-y: auto;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      margin-top: 8px;
+    }
+    .note {
+      margin: 8px 0 0;
+      font-size: 11.5px;
+      color: var(--muted);
+      line-height: 1.45;
+    }
+  </style>
+</head>
+<body>
+  <h1>MyStudio Preview Engine Trial — Extended (Batch 2)</h1>
+  <p class="sub">Read-only test harness for a 30-minute recording from this app. Tests overlay audio drift (1 / 10 / 30 min), 50 quick cuts (including close-together cuts), frame accuracy, and recorded codec support.</p>
+
+  <div class="grid">
+    <div class="stack">
+      <div class="card">
+        <canvas id="stage" width="1280" height="720"></canvas>
+
+        <div class="row">
+          <button id="playBtn" class="primary" disabled>Play</button>
+          <button id="switchPlayerBtn" disabled>Active: vidA (switch)</button>
+          <button id="jump1Btn" disabled>Check 01:00</button>
+          <button id="jump10Btn" disabled>Check 10:00</button>
+          <button id="jump30Btn" disabled>Check 30:00</button>
+          <button id="toggleOvlAudioBtn" disabled>Overlay Audio: ON</button>
+          <label class="mono">Source FPS:
+            <select id="fpsSelect">
+              <option value="30" selected>30 fps</option>
+              <option value="60">60 fps</option>
+              <option value="25">25 fps</option>
+              <option value="24">24 fps</option>
+            </select>
+          </label>
+          <span id="timeLabel" class="mono">00:00.000 / 00:00.000</span>
+        </div>
+
+        <div class="row">
+          <input id="scrubber" type="range" min="0" max="1000" value="0" disabled />
+        </div>
+
+        <div class="row">
+          <label class="file-btn">1. Load Main 30-Min Video (V1)<input id="mainFile" type="file" accept="video/*" /></label>
+          <label class="file-btn">2. Load Overlay Video w/ Audio (V2)<input id="overlayFile" type="file" accept="video/*" /></label>
+          <label class="file-btn">3. Optional Second Clip (Cut Target)<input id="cutFile" type="file" accept="video/*" /></label>
+        </div>
+
+        <div class="row">
+          <button id="gen50CutsBtn" disabled>Build 50 Quick Cuts</button>
+          <button id="run50CutsBtn" class="primary" disabled>Run 50-Cut Accuracy Test</button>
+          <button id="recordDriftBtn" disabled>Record Drift Sample Now</button>
+          <button id="benchSeekBtn" disabled>Seek Benchmark (10x)</button>
+        </div>
+
+        <p class="note" id="logBox">Load your 30-minute recording as V1 and a second video with audio as V2 overlay to begin.</p>
+      </div>
+
+      <div class="card">
+        <h2>50 Quick Cuts &amp; Frame Accuracy Results</h2>
+        <p class="note">
+          Includes normal cuts (1–5s apart), rapid cuts (0.25–0.5s apart), and very close cuts (2–5 frames apart at selected Source FPS).
+          <strong>Pass limit:</strong> average error &le; 1.0 frame, max error &le; 2.0 frames, avg switch latency &le; 50 ms, max switch latency &le; 100 ms, 0 failures.
+        </p>
+        <div class="scroll-table">
+          <table>
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Clip</th>
+                <th>Gap Before</th>
+                <th>Expected Time</th>
+                <th>Actual Time</th>
+                <th>Frame Error</th>
+                <th>Latency</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody id="cutsTableBody">
+              <tr><td colspan="8" style="color:var(--muted)">Load a main video and click "Run 50-Cut Accuracy Test".</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Real Format Open / Play / Seek Test (Choose Files)</h2>
+        <p class="note">
+          App formats to test: <span class="mono">.mp4 (H.264/AAC)</span>, <span class="mono">.mkv (avc1)</span>, <span class="mono">.webm (H.264)</span>, <span class="mono">.webm (VP9)</span>, <span class="mono">.mov</span>, <span class="mono">.flv</span>.
+          Pick one or more recordings from your disk to run a <strong>real</strong> open, play, and seek test (read-only).
+        </p>
+        <div class="row">
+          <label class="file-btn">Select Files to Test (open / play / seek)<input id="formatTestFiles" type="file" multiple accept="video/*,.mkv,.flv,.mov,.webm,.mp4" /></label>
+          <span id="formatTestStatus" class="mono">No files tested yet.</span>
+        </div>
+        <div class="scroll-table">
+          <table>
+            <thead>
+              <tr>
+                <th>File</th>
+                <th>Size / Res</th>
+                <th>Open</th>
+                <th>Play</th>
+                <th>Seek (50%)</th>
+                <th>Result</th>
+                <th>Detail</th>
+              </tr>
+            </thead>
+            <tbody id="codecTableBody">
+              <tr><td colspan="7" style="color:var(--muted)">Select one or more recordings above to run the real open/play/seek test.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <div class="stack">
+      <div class="card">
+        <h2>Pass / Fail Summary</h2>
+        <div class="metric"><span>WebCodecs Available</span><strong id="wcStatus">Checking...</strong></div>
+        <div class="metric"><span>Render FPS (&ge; 28 @ 30 / 55 @ 60)</span><span id="fpsVal" class="badge pending">0.0</span></div>
+        <div class="metric"><span>Dropped Frames (&lt; 1%)</span><span id="dropVal" class="badge pending">0 (0.00%)</span></div>
+        <div class="metric"><span>Video Frame Freeze (rVFC &le; 500 ms)</span><span id="videoFreezeVal" class="badge pending">0 ms</span></div>
+        <div class="metric"><span>Active Monitored Player</span><strong id="activePlayerVal" class="mono">vidA</strong></div>
+        <div class="metric"><span>UI Loop Freeze (rAF &le; 500 ms)</span><span id="freezeVal" class="badge pending">0 ms</span></div>
+        <div class="metric"><span>JS Heap (&le; 500 MB)</span><span id="memVal" class="badge pending">—</span></div>
+        <div class="metric"><span>30-Min Process Mem (stable)</span><span id="memTrendVal" class="badge pending">Check Task Mgr</span></div>
+        <div class="metric"><span>Avg Seek (10x) (&le; 250 ms)</span><span id="avgSeekVal" class="badge pending">—</span></div>
+        <div class="metric"><span>1-Min Overlay Drift (&le; &plusmn;40 ms)</span><span id="drift1Val" class="badge pending">Not tested</span></div>
+        <div class="metric"><span>10-Min Overlay Drift (&le; &plusmn;40 ms)</span><span id="drift10Val" class="badge pending">Not tested</span></div>
+        <div class="metric"><span>30-Min Overlay Drift (&le; &plusmn;40 ms)</span><span id="drift30Val" class="badge pending">Not tested</span></div>
+        <div class="metric"><span>50 Cuts Avg Error (&le; 1.0 fr)</span><span id="cutAvgErrVal" class="badge pending">Not tested</span></div>
+        <div class="metric"><span>50 Cuts Max Error (&le; 2.0 fr)</span><span id="cutMaxErrVal" class="badge pending">Not tested</span></div>
+        <div class="metric"><span>50 Cuts Avg Latency (&le; 50 ms)</span><span id="cutAvgLatVal" class="badge pending">Not tested</span></div>
+        <div class="metric"><span>50 Cuts Max Latency (&le; 100 ms)</span><span id="cutMaxLatVal" class="badge pending">Not tested</span></div>
+        <div class="metric"><span>All Tested Formats (open/play/seek)</span><span id="formatsPassVal" class="badge pending">Not tested</span></div>
+        <div class="metric"><span>Errors</span><span id="errVal" class="badge ok">None</span></div>
+      </div>
+
+      <div class="card">
+        <h2>Live Overlay Audio Drift</h2>
+        <div class="metric"><span>Overlay Loaded</span><strong id="ovlVal">No</strong></div>
+        <div class="metric"><span>Overlay Audio</span><strong id="ovlAudioVal">ON</strong></div>
+        <div class="metric"><span>Live Drift (V2 &minus; expected)</span><strong id="liveDriftVal">—</strong></div>
+        <div class="metric"><span>Live Main (V1) Playhead</span><strong id="mainTimeVal">00:00.000</strong></div>
+        <div class="metric"><span>Live Overlay (V2) Time</span><strong id="ovlTimeVal">00:00.000</strong></div>
+        <div class="scroll-table">
+          <table>
+            <thead>
+              <tr><th>Checkpoint</th><th>V1 Time</th><th>Drift</th><th>Status</th></tr>
+            </thead>
+            <tbody id="driftLogBody">
+              <tr><td colspan="4" style="color:var(--muted)">No samples recorded yet.</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="note">
+          Use <strong>Check 01:00</strong>, <strong>Check 10:00</strong>, and <strong>Check 30:00</strong> while playing, or let it play naturally — drift samples at 1, 10, and 30 minutes are captured automatically when playback crosses them.
+        </p>
+      </div>
+    </div>
+  </div>
+
+  <!-- Hidden read-only media decoders -->
+  <video id="vidA" playsinline preload="auto" hidden></video>
+  <video id="vidB" playsinline preload="auto" hidden></video>
+  <!-- Overlay keeps its own audio enabled (not muted by default) so A/V drift is real -->
+  <video id="vidOvl" playsinline loop preload="auto" hidden></video>
+
+  <script src="./freezeMonitor.js"></script>
+  <script src="./trial.js"></script>
+</body>
+</html>

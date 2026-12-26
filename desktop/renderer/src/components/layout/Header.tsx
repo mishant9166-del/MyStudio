@@ -57,7 +57,7 @@ const isMac = typeof window !== 'undefined' && (
   navigator.userAgent?.includes('Mac')
 );
 
-export function Header({ selectedSourceId, onOpenAuth, user, isBlocked = false, onOpenSettings, isDarkMode, onToggleTheme }: { selectedSourceId?: string | null, onOpenAuth?: (mode: 'login' | 'signup') => void, user?: { name: string } | null, isBlocked?: boolean, onOpenSettings?: (tab?: string) => void, isDarkMode?: boolean, onToggleTheme?: () => void }) {
+export function Header({ selectedSourceId, onOpenAuth, user, isBlocked = false, onOpenSettings, isDarkMode, onToggleTheme, appMode = 'studio', onChangeAppMode }: { selectedSourceId?: string | null, onOpenAuth?: (mode: 'login' | 'signup') => void, user?: { name: string } | null, isBlocked?: boolean, onOpenSettings?: (tab?: string) => void, isDarkMode?: boolean, onToggleTheme?: () => void, appMode?: 'studio' | 'editor', onChangeAppMode?: (mode: 'studio' | 'editor') => void }) {
   const [activeDropdown, setActiveDropdown] = useState<string | null>(null);
   const timeoutRef = useRef<number | null>(null);
   const { state, dispatch } = useScenes();
@@ -189,6 +189,35 @@ export function Header({ selectedSourceId, onOpenAuth, user, isBlocked = false, 
             MYSTUDIO
           </span>
         </div>
+
+        {/* Mode Switcher (Batch 4: only implemented modes shown) */}
+        {onChangeAppMode && (
+          <div
+            className="flex items-center p-0.5 rounded-lg bg-slate-100 dark:bg-[#252830] border border-slate-200/80 dark:border-[#2F333B]"
+            style={{ WebkitAppRegion: 'no-drag' } as any}
+          >
+            <button
+              onClick={() => onChangeAppMode('studio')}
+              className={`px-3 py-1 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
+                appMode === 'studio'
+                  ? 'bg-blue-600 text-white shadow-sm dark:bg-[#00C4CC] dark:text-[#111315]'
+                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+              }`}
+            >
+              Studio
+            </button>
+            <button
+              onClick={() => onChangeAppMode('editor')}
+              className={`px-3 py-1 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
+                appMode === 'editor'
+                  ? 'bg-blue-600 text-white shadow-sm dark:bg-[#00C4CC] dark:text-[#111315]'
+                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+              }`}
+            >
+              Video Editor
+            </button>
+          </div>
+        )}
       </div>
 
       <div className="flex items-center h-full text-[13px] text-slate-500 dark:text-slate-400 font-medium relative">

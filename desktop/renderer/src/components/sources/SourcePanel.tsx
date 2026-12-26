@@ -350,7 +350,8 @@ export const SourcePanel = ({ selectedSourceId, onSelectSource, onBack }: Props)
     setMenuPos({ x: e.clientX, y: e.clientY });
   };
 
-  const menuItems: ContextMenuItem[] = [
+  // Placeholder menu items are hidden from the UI while keeping their definitions intact.
+  const allMenuItems: ContextMenuItem[] = [
     {
       id: 'cat-media',
       label: t('MEDIA'),
@@ -508,6 +509,8 @@ export const SourcePanel = ({ selectedSourceId, onSelectSource, onBack }: Props)
       showChevron: true
     }
   ];
+  const hiddenPlaceholderIds = new Set(['ndi', 'mobile', 'ip-cameras', 'rtmp', 'game', 'color']);
+  const menuItems: ContextMenuItem[] = allMenuItems.filter((item) => !hiddenPlaceholderIds.has(item.id));
 
   return (
     <div 

@@ -1,5 +1,10 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import type { RecordingSettings } from '../../../../shared/types';
+import {
+  buildRecordingFilePath,
+  computeNextRecordingNumber,
+  parseResolutionString,
+} from '../utils/recordingHelpers';
 
 interface RecordingContextType {
   isRecording: boolean;
@@ -67,34 +72,21 @@ export const RecordingProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     const prefix = localStorage.getItem('mystudio_recording_prefix') || 'My Recording';
     const format = (localStorage.getItem('mystudio_recording_format') || 'MP4').toLowerCase();
     
-    let maxCount = 0;
+    let nextNumber = 1;
     if ((window as any).electronAPI?.listRecordings) {
       try {
         const files = await (window as any).electronAPI.listRecordings(folderPath, prefix);
-        const prefixLower = prefix.toLowerCase();
-        for (const f of files) {
-          const fileLower = f.name.toLowerCase();
-          if (fileLower.startsWith(prefixLower)) {
-            const lastDot = fileLower.lastIndexOf('.');
-            const remainder = fileLower.substring(prefixLower.length, lastDot);
-            if (remainder.startsWith(' ') && /^\d+$/.test(remainder.substring(1))) {
-               const num = parseInt(remainder.substring(1), 10);
-               if (num > maxCount) maxCount = num;
-            }
-          }
-        }
+        nextNumber = computeNextRecordingNumber(files.map((f: { name: string }) => f.name), prefix);
       } catch (e) {
         console.error("Failed to calculate next recording number:", e);
       }
     }
     
-    const filename = `${prefix} ${maxCount + 1}.${format}`;
-    const sep = folderPath.includes('\\') && !folderPath.includes('/') ? '\\' : '/';
-    const fullPath = `${folderPath}${sep}${filename}`;
+    const fullPath = buildRecordingFilePath(folderPath, prefix, nextNumber, format);
 
     // Parse Resolution string (e.g., "1920x1080")
     const resStr = localStorage.getItem('mystudio_recording_resolution') || '1920x1080';
-    const [width, height] = resStr.split('x').map(Number);
+    const { width, height } = parseResolutionString(resStr);
     
     // Parse FPS
     const fps = parseInt(localStorage.getItem('mystudio_recording_framerate') || '30', 10);

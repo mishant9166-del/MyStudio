@@ -6,11 +6,13 @@
   "scripts": {
     "start": "node run-electron.js .",
     "dev:renderer": "vite",
-    "dev:electron": "tsc -p electron/tsconfig.json && cross-env NODE_ENV=development node run-electron.js .",
+    "dev:electron": "tsc -p ../shared/editor/tsconfig.json && node -e \"require('fs').cpSync('../shared/editor/dist','dist/shared-editor',{recursive:true,force:true})\" && tsc -p electron/tsconfig.json && cross-env NODE_ENV=development node run-electron.js .",
     "dev": "concurrently \"npm run dev:renderer\" \"npm run dev:electron\"",
     "build:renderer": "tsc -b && vite build",
-    "build:electron": "tsc -p electron/tsconfig.json",
-    "build": "npm run build:renderer && npm run build:electron && electron-builder"
+    "build:electron": "tsc -p ../shared/editor/tsconfig.json && node -e \"require('fs').cpSync('../shared/editor/dist','dist/shared-editor',{recursive:true,force:true})\" && tsc -p electron/tsconfig.json",
+    "build": "npm run build:renderer && npm run build:electron && electron-builder",
+    "test": "tsc -p tests/tsconfig.json && node --test dist/tests/desktop/tests/*.test.js",
+    "verify": "npm run build:renderer && npm run build:electron && npm test"
   },
   "build": {
     "appId": "com.mystudio.desktop",
@@ -24,6 +26,10 @@
       {
         "from": "../engine/build/Release/VideoStudioEngine.node",
         "to": "VideoStudioEngine.node"
+      },
+      {
+        "from": "resources/ffmpeg",
+        "to": "ffmpeg"
       }
     ],
     "mac": {
@@ -46,7 +52,6 @@
     }
   },
   "dependencies": {
-    "@ffmpeg-installer/ffmpeg": "^1.1.0",
     "lucide-react": "^1.31.0",
     "pdfjs-dist": "^6.2.108",
     "react": "^19.2.8",

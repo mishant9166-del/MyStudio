@@ -280,6 +280,7 @@ declare global {
       setAudioMute: (sourceId: string, muted: boolean) => Promise<void>;
       setAudioSolo: (sourceId: string, solo: boolean) => Promise<void>;
       setAudioMonitoring: (deviceId: string) => Promise<boolean>;
+      prepareSourceAudioCapture?: (target: { kind: 'frame'; sourceId: string } | { kind: 'desktop-loopback' }) => Promise<{ ok: boolean }>;
       onAudioMeters: (callback: (meters: AudioMeter[]) => void) => void;
       removeAudioMetersListener: () => void;
       selectAudioFiles?: () => Promise<string[]>;
@@ -317,12 +318,23 @@ declare global {
       resumeRecording: () => Promise<void>;
       updateRecordingLayout: (layoutJson: string) => Promise<void>;
       saveFrontendRecording: (path: string, buffer: ArrayBuffer, settings?: any) => Promise<boolean>;
+      streamRecordingStart?: (path: string, settings?: any) => Promise<{ ok: boolean; id?: string; partialPath?: string; error?: string }>;
+      streamRecordingChunk?: (chunk: Uint8Array) => Promise<{ ok: boolean; error?: string; bytesWritten?: number }>;
+      streamRecordingStop?: (settings?: any) => Promise<{ ok: boolean; fullPath?: string; partialPath?: string; encoder?: string; error?: string }>;
+      listRecoverableRecordings?: () => Promise<Array<{ id: string; targetPath: string; partialPath: string; startedAt: string; bytesWritten: number }>>;
+      recoverPartialRecording?: (id: string) => Promise<{ ok: boolean; fullPath?: string; error?: string }>;
+      discardPartialRecording?: (id: string) => Promise<{ ok: boolean }>;
+      onRecordingSaveProgress?: (callback: (payload: { status: string; percent?: number; encoder?: string; error?: string }) => void) => () => void;
 
       // Streaming IPC
       saveStreamingSettings: (settings: any) => Promise<boolean>;
       loadStreamingSettings: () => Promise<any>;
       startStreaming: (streamKey: string) => Promise<boolean>;
       stopStreaming: () => Promise<void>;
+      startFfmpegStream?: (config: { serverUrl: string; streamKey: string; fps: number; videoBitrateKbps: number; audioBitrateKbps: number; preferredEncoder?: string }) => Promise<{ ok: boolean; error?: string }>;
+      pushFfmpegStreamChunk?: (chunk: Uint8Array) => Promise<{ ok: boolean; dropped?: boolean; backpressure?: boolean; droppedChunks?: number }>;
+      stopFfmpegStream?: () => Promise<{ ok: boolean }>;
+      onStreamingStatus?: (callback: (payload: { status: string; attempt?: number; delayMs?: number; restartRecorder?: boolean; codec?: string; droppedChunks?: number; message?: string }) => void) => () => void;
 
       // Virtual Camera IPC
       getVirtualCameraStatus?: () => Promise<{
@@ -347,6 +359,58 @@ declare global {
       toggleFullscreen?: () => Promise<boolean>;
       isFullScreen?: () => Promise<boolean>;
       onFullscreenChange?: (callback: (isFullScreen: boolean) => void) => void;
+
+      // Local File Logging IPC
+      writeLog?: (level: 'INFO' | 'WARN' | 'ERROR', source: string, message: string, detail?: unknown) => Promise<{ ok: boolean; error?: string }>;
+      getLogPath?: () => Promise<string>;
+
+      // Video Editor IPC (Batch 4)
+      editorImportMediaDialog?: () => Promise<{ canceled: boolean; items: any[]; error?: string }>;
+      editorProbeMedia?: (filePath: string) => Promise<any>;
+      editorSaveProject?: (filePath: string | null, project: any) => Promise<{ ok: boolean; canceled?: boolean; filePath?: string; error?: string }>;
+      editorOpenProject?: () => Promise<{ ok: boolean; canceled?: boolean; filePath?: string; project?: any; error?: string }>;
+      editorAutosave?: (project: any) => Promise<{ ok: boolean; filePath?: string; error?: string }>;
+      editorListRecovery?: () => Promise<{ ok: boolean; files: string[]; error?: string }>;
+      editorReadAutosave?: (projectId: string) => Promise<{ ok: boolean; project: any | null; error?: string }>;
+
+      // Video Editor Export IPC (Batch 6)
+      editorSelectExportFolder?: () => Promise<string | null>;
+      editorCheckDiskSpace?: (folderPath: string, requiredBytes: number) => Promise<{ ok: boolean; freeBytes: number | null; requiredBytes?: number; warning?: string }>;
+      editorStartExport?: (project: any, options: any) => Promise<{ ok: boolean; canceled?: boolean; outputPath?: string; encoder?: string; error?: string }>;
+      editorCancelExport?: () => Promise<{ ok: boolean }>;
+      onEditorExportProgress?: (callback: (payload: any) => void) => () => void;
+
+      // Live Session to Timeline / ISO Recording IPC (Batch 7)
+      sessionRegisterMarkerHotkey?: (accelerator?: string) => Promise<{ ok: boolean; accelerator: string; error?: string }>;
+      sessionUnregisterMarkerHotkey?: () => Promise<{ ok: boolean }>;
+      onSessionMarkerHotkeyPressed?: (
+        callback: (payload: { accelerator: string; pressedAtIso: string }) => void
+      ) => () => void;
+      sessionCheckIsoDiskSpace?: (
+        folderPath: string,
+        minFreeBytes?: number
+      ) => Promise<{ ok: boolean; stopIso: boolean; freeBytes: number; minFreeBytes: number; warning?: string; error?: string }>;
+      sessionIsoStart?: (params: {
+        id: string;
+        sourceId: string;
+        name: string;
+        targetPath: string;
+        minFreeBytes?: number;
+      }) => Promise<{ ok: boolean; id?: string; partialPath?: string; stoppedForDisk?: boolean; error?: string }>;
+      sessionIsoChunk?: (
+        id: string,
+        chunk: Uint8Array,
+        minFreeBytes?: number
+      ) => Promise<{ ok: boolean; bytesWritten?: number; stoppedForDisk?: boolean; error?: string }>;
+      sessionIsoStop?: (id: string) => Promise<{ ok: boolean; filePath?: string; bytesWritten?: number; error?: string }>;
+      sessionRemuxIso?: (
+        inputPath: string,
+        outputPath: string
+      ) => Promise<{ ok: boolean; inputPath: string; outputPath: string; canceled?: boolean; error?: string }>;
+      sessionCancelRemux?: () => Promise<{ ok: boolean }>;
+      sessionSaveManifest?: (manifestPath: string, manifest: any) => Promise<{ ok: boolean; manifestPath?: string; error?: string }>;
+      sessionLoadManifest?: (manifestPath: string) => Promise<{ ok: boolean; manifest?: any; error?: string }>;
+      onSessionIsoWarning?: (callback: (payload: { message: string }) => void) => () => void;
     };
   }
 }

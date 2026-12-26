@@ -13,6 +13,7 @@ import {
 import { v4 as uuidv4 } from 'uuid';
 
 import { getPdfPageAsCanvas, hasPdfCached } from '../../services/pdfService';
+import { audioEngine } from '../../services/audioEngine';
 
 interface Props {
   selectedSourceId: string | null;
@@ -683,14 +684,16 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
         neededStreams.add(source.id);
         if (!frameCache.current[source.id]) {
           const isVideo = /\.(mp4|webm|mov|m4v|mkv|avi)$/i.test(source.filePath || '');
+          if (isVideo) activeStreams.current.add(source.id);
           window.electronAPI.readImageFile(source.filePath!).then(dataUrl => {
             if (!dataUrl) return;
             if (isVideo) {
               const video = document.createElement('video');
               video.src = dataUrl;
               video.loop = true;
-              video.muted = true;
+              video.muted = false;
               video.playsInline = true;
+              audioEngine.addMediaElementInput(source.id, video, 0, false, source.name || 'Video Source');
               video.onloadeddata = () => {
                 video.play().catch(console.error);
                 frameCache.current[source.id] = video;
@@ -775,6 +778,7 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
         window.electronAPI.stopScreen(sourceId).catch(() => {});
         window.electronAPI.stopYouTube?.(sourceId).catch(() => {});
         window.electronAPI.stopWeb?.(sourceId).catch(() => {});
+        audioEngine.removeExternalInput(sourceId);
         const cached = frameCache.current[sourceId];
         if (cached && typeof ImageBitmap !== 'undefined' && cached instanceof ImageBitmap) {
           cached.close();
@@ -814,61 +818,118 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
     return () => window.removeEventListener('recording-started', syncLayout);
   }, [activeScene]);
 
-  // Frontend MediaRecorder Fallback
+  // Frontend MediaRecorder with crash-safe disk chunk streaming & live audioEngine mixer
   useEffect(() => {
     let mediaRecorder: MediaRecorder | null = null;
-    let recordedChunks: Blob[] = [];
+    let chunkQueue: Promise<void> = Promise.resolve();
+    let writeFailed = false;
+    let activeSettings: any = null;
 
-    const handleStart = (e: Event) => {
+    const emitWarning = (level: 'warn' | 'error', message: string) => {
+      window.electronAPI?.writeLog?.(level === 'error' ? 'ERROR' : 'WARN', 'recording', message);
+      window.dispatchEvent(new CustomEvent('recording-warning', { detail: { level, message } }));
+    };
+
+    const handleStart = async (e: Event) => {
       const customEvent = e as CustomEvent;
       const { settings, fullPath } = customEvent.detail || {};
       if (!settings || !fullPath || !canvasRef.current) return;
-      
+
+      writeFailed = false;
+      activeSettings = settings;
+      chunkQueue = Promise.resolve();
+
       try {
-        // Capture at desired FPS (default 30)
-        const stream = (canvasRef.current as any).captureStream(settings.fps || 30);
-        
-        // Prioritize hardware-accelerated H264 (avc1) in Chrome, fallback to VP9
-        let mimeType = 'video/webm;codecs=vp9';
-        if (MediaRecorder.isTypeSupported('video/x-matroska;codecs=avc1')) {
-          mimeType = 'video/x-matroska;codecs=avc1';
-        } else if (MediaRecorder.isTypeSupported('video/webm;codecs=h264')) {
-          mimeType = 'video/webm;codecs=h264';
+        if (!window.electronAPI?.streamRecordingStart) {
+          throw new Error('Disk-streamed recording API is unavailable.');
         }
-        
+
+        const startRes = await window.electronAPI.streamRecordingStart(fullPath, settings);
+        if (!startRes.ok) {
+          emitWarning('error', `Recording failed to start: ${startRes.error || 'Could not create file.'}`);
+          window.dispatchEvent(new Event('recording-stopped-error'));
+          return;
+        }
+
+        // Capture canvas video track
+        const canvasStream: MediaStream = (canvasRef.current as any).captureStream(settings.fps || 30);
+        const combinedTracks: MediaStreamTrack[] = [...canvasStream.getVideoTracks()];
+
+        // Attach the live Web Audio master mixer output (all configured mics w/ device/volume/mute + playlist)
+        const mixerStream = audioEngine.getMasterStream();
+        const mixerAudioTracks = mixerStream ? mixerStream.getAudioTracks() : [];
+        if (mixerAudioTracks.length > 0) {
+          combinedTracks.push(...mixerAudioTracks);
+        } else {
+          emitWarning('warn', 'No active mixer audio tracks detected; recording video only.');
+        }
+
+        const stream = new MediaStream(combinedTracks);
+
+        // Prioritize H.264/Opus, fallback cleanly to VP9
+        let mimeType = 'video/webm;codecs=vp9';
+        const candidates = [
+          'video/webm;codecs=h264,opus',
+          'video/webm;codecs=vp9,opus',
+          'video/x-matroska;codecs=avc1',
+          'video/webm;codecs=h264',
+        ];
+        for (const candidate of candidates) {
+          if (MediaRecorder.isTypeSupported(candidate)) {
+            mimeType = candidate;
+            break;
+          }
+        }
+
         mediaRecorder = new MediaRecorder(stream, {
           mimeType,
-          videoBitsPerSecond: (settings.videoBitrateKbps || 3000) * 1000
+          videoBitsPerSecond: (settings.videoBitrateKbps || 3000) * 1000,
+          audioBitsPerSecond: (settings.audioBitrateKbps || 128) * 1000,
         });
 
+        // Stream each 1-second chunk directly to disk in strict order (NO RAM accumulation)
         mediaRecorder.ondataavailable = (event) => {
-          if (event.data && event.data.size > 0) {
-            recordedChunks.push(event.data);
-          }
+          if (!event.data || event.data.size === 0 || writeFailed) return;
+          const blob = event.data;
+          chunkQueue = chunkQueue.then(async () => {
+            if (writeFailed) return;
+            try {
+              const ab = await blob.arrayBuffer();
+              const res = await window.electronAPI.streamRecordingChunk?.(new Uint8Array(ab));
+              if (res && !res.ok) {
+                writeFailed = true;
+                emitWarning('error', `Recording stopped (disk error): ${res.error || 'Write failed.'}`);
+                if (mediaRecorder && mediaRecorder.state !== 'inactive') {
+                  mediaRecorder.stop();
+                }
+              }
+            } catch (err) {
+              writeFailed = true;
+              emitWarning('error', `Recording write error: ${err instanceof Error ? err.message : String(err)}`);
+            }
+          });
         };
 
         mediaRecorder.onstop = async () => {
-          const blob = new Blob(recordedChunks, { type: mimeType });
-          recordedChunks = [];
+          await chunkQueue;
           try {
-            const buffer = await blob.arrayBuffer();
-            const success = await window.electronAPI.saveFrontendRecording(fullPath, buffer, settings);
-            if (success) {
-               // Notify gallery that the file has been successfully written
-               window.dispatchEvent(new Event('recording-stopped-successfully'));
+            const stopRes = await window.electronAPI.streamRecordingStop?.(activeSettings);
+            if (stopRes?.ok) {
+              window.dispatchEvent(new Event('recording-stopped-successfully'));
             } else {
-               console.error("Failed to save frontend recording file.");
-               window.dispatchEvent(new Event('recording-stopped-error'));
+              emitWarning('error', `Recording could not be finalized: ${stopRes?.error || 'Unknown error.'}`);
+              window.dispatchEvent(new Event('recording-stopped-error'));
             }
           } catch (err) {
-            console.error("Error generating frontend recording buffer:", err);
+            emitWarning('error', `Recording finalization error: ${err instanceof Error ? err.message : String(err)}`);
             window.dispatchEvent(new Event('recording-stopped-error'));
           }
         };
 
         mediaRecorder.start(1000);
       } catch (err) {
-        console.error("Failed to start MediaRecorder:", err);
+        emitWarning('error', `Failed to start recording: ${err instanceof Error ? err.message : String(err)}`);
+        window.dispatchEvent(new Event('recording-stopped-error'));
       }
     };
 
@@ -903,6 +964,88 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
       if (mediaRecorder && mediaRecorder.state !== 'inactive') {
         mediaRecorder.stop();
       }
+    };
+  }, []);
+
+  // Independent Streaming MediaRecorder (feeds LGPL v3 FFmpeg RTMP without affecting Recording)
+  useEffect(() => {
+    let streamRecorder: MediaRecorder | null = null;
+    let streamQueue: Promise<void> = Promise.resolve();
+    let streamActive = false;
+
+    const stopStreamRecorder = () => {
+      streamActive = false;
+      if (streamRecorder && streamRecorder.state !== 'inactive') {
+        try { streamRecorder.stop(); } catch {}
+      }
+      streamRecorder = null;
+    };
+
+    const startStreamRecorder = (detail: any) => {
+      stopStreamRecorder();
+      if (!canvasRef.current || !window.electronAPI?.pushFfmpegStreamChunk) return;
+
+      const fps = detail?.fps || 30;
+      const vBps = (detail?.videoBitrateKbps || 3000) * 1000;
+      const aBps = (detail?.audioBitrateKbps || 128) * 1000;
+
+      const canvasStream: MediaStream = (canvasRef.current as any).captureStream(fps);
+      const tracks: MediaStreamTrack[] = [...canvasStream.getVideoTracks()];
+      const mixerStream = audioEngine.getMasterStream();
+      if (mixerStream) {
+        tracks.push(...mixerStream.getAudioTracks());
+      }
+
+      const candidates = [
+        'video/webm;codecs=h264,opus',
+        'video/webm;codecs=vp9,opus',
+        'video/webm;codecs=h264',
+        'video/webm;codecs=vp9',
+      ];
+      let mimeType = 'video/webm;codecs=vp9';
+      for (const c of candidates) {
+        if (MediaRecorder.isTypeSupported(c)) {
+          mimeType = c;
+          break;
+        }
+      }
+
+      streamActive = true;
+      streamQueue = Promise.resolve();
+      const rec = new MediaRecorder(new MediaStream(tracks), {
+        mimeType,
+        videoBitsPerSecond: vBps,
+        audioBitsPerSecond: aBps,
+      });
+      streamRecorder = rec;
+
+      rec.ondataavailable = (ev) => {
+        if (!ev.data || ev.data.size === 0 || !streamActive || streamRecorder !== rec) return;
+        const blob = ev.data;
+        streamQueue = streamQueue.then(async () => {
+          if (!streamActive || streamRecorder !== rec) return;
+          try {
+            const ab = await blob.arrayBuffer();
+            await window.electronAPI.pushFfmpegStreamChunk?.(new Uint8Array(ab));
+          } catch {}
+        });
+      };
+
+      rec.start(500);
+    };
+
+    const onStart = (e: Event) => startStreamRecorder((e as CustomEvent).detail);
+    const onRestart = (e: Event) => startStreamRecorder((e as CustomEvent).detail);
+    const onStop = () => stopStreamRecorder();
+
+    window.addEventListener('streaming-recorder-start', onStart);
+    window.addEventListener('streaming-recorder-restart', onRestart);
+    window.addEventListener('streaming-recorder-stop', onStop);
+    return () => {
+      window.removeEventListener('streaming-recorder-start', onStart);
+      window.removeEventListener('streaming-recorder-restart', onRestart);
+      window.removeEventListener('streaming-recorder-stop', onStop);
+      stopStreamRecorder();
     };
   }, []);
 

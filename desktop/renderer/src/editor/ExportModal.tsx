@@ -1,0 +1,344 @@
+import React, { useEffect, useState } from 'react';
+import { X, FolderOpen, Download, AlertCircle, CheckCircle2 } from 'lucide-react';
+import {
+  estimateExportSizeBytes,
+  formatTimeUs,
+  isSourceFilePath,
+  type EditorProject,
+} from '../../../../shared/editor/browser';
+
+interface Props {
+  project: EditorProject;
+  totalDurationUs: number;
+  onClose: () => void;
+}
+
+const RESOLUTIONS = [
+  { label: '1920 × 1080 (1080p)', width: 1920, height: 1080 },
+  { label: '1280 × 720 (720p)', width: 1280, height: 720 },
+  { label: '3840 × 2160 (4K UHD)', width: 3840, height: 2160 },
+];
+
+const FPS_OPTIONS = [
+  { label: '30 fps', num: 30, den: 1 },
+  { label: '60 fps', num: 60, den: 1 },
+  { label: '24 fps', num: 24, den: 1 },
+];
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
+export const ExportModal: React.FC<Props> = ({ project, totalDurationUs, onClose }) => {
+  const [resIdx, setResIdx] = useState(0);
+  const [fpsIdx, setFpsIdx] = useState(0);
+  const [fileName, setFileName] = useState(`${project.name.replace(/[^\w\- ]+/g, '_') || 'export'}.mp4`);
+  const [folderPath, setFolderPath] = useState('');
+  const [videoBitrateMbps, setVideoBitrateMbps] = useState(8);
+  const [audioBitrateKbps, setAudioBitrateKbps] = useState(192);
+
+  const [freeBytes, setFreeBytes] = useState<number | null>(null);
+  const [diskWarning, setDiskWarning] = useState<string | null>(null);
+
+  const [isExporting, setIsExporting] = useState(false);
+  const [progressPct, setProgressPct] = useState(0);
+  const [activeEncoder, setActiveEncoder] = useState<string | null>(null);
+  const [speedText, setSpeedText] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [donePath, setDonePath] = useState<string | null>(null);
+
+  const selectedRes = RESOLUTIONS[resIdx];
+  const selectedFps = FPS_OPTIONS[fpsIdx];
+  const estimatedBytes = estimateExportSizeBytes(totalDurationUs, videoBitrateMbps * 1000, audioBitrateKbps);
+  const cleanFileName = fileName.trim().toLowerCase().endsWith('.mp4')
+    ? fileName.trim()
+    : `${fileName.trim() || 'export'}.mp4`;
+  const sep = folderPath.includes('\\') && !folderPath.includes('/') ? '\\' : '/';
+  const outputPath = folderPath ? `${folderPath.replace(/[\\/]+$/, '')}${sep}${cleanFileName}` : '';
+
+  useEffect(() => {
+    window.electronAPI?.getVideosPath?.().then((p) => {
+      if (p) setFolderPath(p);
+    }).catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    if (!folderPath || !window.electronAPI?.editorCheckDiskSpace) return;
+    window.electronAPI.editorCheckDiskSpace(folderPath, estimatedBytes).then((res) => {
+      setFreeBytes(res.freeBytes);
+      if (!res.ok) {
+        setDiskWarning('Not enough free disk space for this export.');
+      } else {
+        setDiskWarning(res.warning ?? null);
+      }
+    }).catch(() => {});
+  }, [folderPath, estimatedBytes]);
+
+  useEffect(() => {
+    if (!window.electronAPI?.onEditorExportProgress) return;
+    const unsub = window.electronAPI.onEditorExportProgress((payload: any) => {
+      if (typeof payload.percent === 'number') setProgressPct(payload.percent);
+      if (payload.encoder) setActiveEncoder(payload.encoder);
+      if (payload.speed) setSpeedText(payload.speed);
+    });
+    return () => { unsub?.(); };
+  }, []);
+
+  const handleBrowse = async () => {
+    const picked = await window.electronAPI?.editorSelectExportFolder?.();
+    if (picked) setFolderPath(picked);
+  };
+
+  const handleExport = async () => {
+    if (!window.electronAPI?.editorStartExport) {
+      setErrorMsg('Export API is unavailable.');
+      return;
+    }
+    if (!outputPath) {
+      setErrorMsg('Please select a save folder.');
+      return;
+    }
+    if (isSourceFilePath(project, outputPath)) {
+      setErrorMsg('Output file cannot overwrite one of your source recordings.');
+      return;
+    }
+    setErrorMsg(null);
+    setDonePath(null);
+    setProgressPct(0);
+    setIsExporting(true);
+
+    try {
+      const res = await window.electronAPI.editorStartExport(project, {
+        outputPath,
+        width: selectedRes.width,
+        height: selectedRes.height,
+        fps: { num: selectedFps.num, den: selectedFps.den },
+        videoBitrateKbps: videoBitrateMbps * 1000,
+        audioBitrateKbps,
+      });
+      if (res.canceled) {
+        setErrorMsg(null);
+      } else if (!res.ok) {
+        setErrorMsg(res.error || 'Export failed.');
+      } else {
+        setDonePath(res.outputPath || outputPath);
+        setProgressPct(100);
+        if (res.encoder) setActiveEncoder(res.encoder);
+      }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
+  const handleCancel = async () => {
+    await window.electronAPI?.editorCancelExport?.();
+    setIsExporting(false);
+    setProgressPct(0);
+  };
+
+  return (
+    <div className="fixed inset-0 z-[9998] bg-slate-950/60 backdrop-blur-[2px] flex items-center justify-center p-4">
+      <div className="w-[640px] max-w-[95vw] rounded-2xl bg-white dark:bg-[#1B1D21] border border-slate-200 dark:border-[#2A2D34] shadow-2xl overflow-hidden text-slate-800 dark:text-slate-100">
+        {/* Header */}
+        <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200 dark:border-[#2A2D34]">
+          <div className="flex items-center gap-2">
+            <Download className="w-4 h-4 text-blue-600 dark:text-[#00C4CC]" />
+            <h2 className="text-[14.5px] font-bold">Export Video (MP4 · H.264)</h2>
+          </div>
+          <button
+            onClick={isExporting ? undefined : onClose}
+            disabled={isExporting}
+            className="p-1 rounded hover:bg-slate-100 dark:hover:bg-[#252830] disabled:opacity-40 cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Body */}
+        <div className="p-5 grid grid-cols-2 gap-4 text-[12px]">
+          <div className="space-y-3">
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-500 mb-1">Output Filename</label>
+              <input
+                type="text"
+                value={fileName}
+                disabled={isExporting}
+                onChange={(e) => setFileName(e.target.value)}
+                className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-[#2F333B] bg-slate-50 dark:bg-[#141518]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-500 mb-1">Save Location</label>
+              <div className="flex gap-1.5">
+                <input
+                  type="text"
+                  value={folderPath}
+                  readOnly
+                  className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-[#2F333B] bg-slate-50 dark:bg-[#141518] font-mono text-[10.5px]"
+                />
+                <button
+                  onClick={handleBrowse}
+                  disabled={isExporting}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-[#2F333B] hover:bg-slate-100 dark:hover:bg-[#252830] cursor-pointer disabled:opacity-40"
+                >
+                  <FolderOpen className="w-3.5 h-3.5" /> Browse
+                </button>
+              </div>
+            </div>
+
+            <div className="p-3 rounded-xl bg-slate-50 dark:bg-[#141518] border border-slate-200 dark:border-[#2A2D34] space-y-1.5 text-[11px]">
+              <div className="flex justify-between">
+                <span className="text-slate-500">Duration</span>
+                <span className="font-mono font-semibold">{formatTimeUs(totalDurationUs)}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">Estimated Size</span>
+                <span className="font-mono font-semibold">~{formatBytes(estimatedBytes)}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">Free Disk Space</span>
+                <span className="font-mono font-semibold">
+                  {freeBytes !== null ? formatBytes(freeBytes) : 'Checking...'}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div className="space-y-3">
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-500 mb-1">Resolution</label>
+              <select
+                value={resIdx}
+                disabled={isExporting}
+                onChange={(e) => setResIdx(Number(e.target.value))}
+                className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-[#2F333B] bg-slate-50 dark:bg-[#141518]"
+              >
+                {RESOLUTIONS.map((r, i) => (
+                  <option key={r.label} value={i}>{r.label}</option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-500 mb-1">Frame Rate</label>
+              <select
+                value={fpsIdx}
+                disabled={isExporting}
+                onChange={(e) => setFpsIdx(Number(e.target.value))}
+                className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-[#2F333B] bg-slate-50 dark:bg-[#141518]"
+              >
+                {FPS_OPTIONS.map((f, i) => (
+                  <option key={f.label} value={i}>{f.label}</option>
+                ))}
+              </select>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-500 mb-1">Video (Mbps)</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={80}
+                  value={videoBitrateMbps}
+                  disabled={isExporting}
+                  onChange={(e) => setVideoBitrateMbps(Math.max(1, Math.min(80, Number(e.target.value) || 8)))}
+                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-[#2F333B] bg-slate-50 dark:bg-[#141518]"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-500 mb-1">Audio (kbps)</label>
+                <select
+                  value={audioBitrateKbps}
+                  disabled={isExporting}
+                  onChange={(e) => setAudioBitrateKbps(Number(e.target.value))}
+                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-[#2F333B] bg-slate-50 dark:bg-[#141518]"
+                >
+                  <option value={128}>128 kbps</option>
+                  <option value={192}>192 kbps</option>
+                  <option value={256}>256 kbps</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="px-2.5 py-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900 text-[10.5px] text-emerald-700 dark:text-emerald-300">
+              Encoder chain (LGPL v3): QSV → NVENC → AMF → MF → OpenH264
+            </div>
+          </div>
+        </div>
+
+        {/* Status / Errors / Progress */}
+        <div className="px-5 space-y-2 pb-3">
+          {diskWarning && (
+            <div className="p-2 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-[11px] text-amber-800 dark:text-amber-200 flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{diskWarning}</span>
+            </div>
+          )}
+
+          {errorMsg && (
+            <div className="p-2 rounded-lg bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 text-[11px] text-red-700 dark:text-red-200 flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span className="break-words">{errorMsg}</span>
+            </div>
+          )}
+
+          {donePath && (
+            <div className="p-2 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900 text-[11px] text-emerald-700 dark:text-emerald-200 flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+              <span className="truncate">Exported with {activeEncoder}: {donePath}</span>
+            </div>
+          )}
+
+          {isExporting && (
+            <div className="space-y-1">
+              <div className="flex justify-between text-[11px] text-slate-500">
+                <span>Exporting ({activeEncoder || 'starting...'}){speedText ? ` · ${speedText}` : ''}</span>
+                <span className="font-mono font-semibold">{progressPct}%</span>
+              </div>
+              <div className="h-2 rounded-full bg-slate-200 dark:bg-[#2A2D34] overflow-hidden">
+                <div
+                  className="h-full bg-blue-600 dark:bg-[#00C4CC] transition-all duration-150"
+                  style={{ width: `${progressPct}%` }}
+                />
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Footer */}
+        <div className="px-5 py-3.5 border-t border-slate-200 dark:border-[#2A2D34] flex justify-end gap-2 bg-slate-50 dark:bg-[#181A1E]">
+          {isExporting ? (
+            <button
+              onClick={handleCancel}
+              className="px-4 py-1.5 rounded-lg border border-red-300 bg-red-50 hover:bg-red-100 text-red-700 text-[12px] font-semibold cursor-pointer"
+            >
+              Cancel Export
+            </button>
+          ) : (
+            <>
+              <button
+                onClick={onClose}
+                className="px-4 py-1.5 rounded-lg border border-slate-200 dark:border-[#2F333B] hover:bg-slate-100 dark:hover:bg-[#252830] text-[12px] font-medium cursor-pointer"
+              >
+                Close
+              </button>
+              <button
+                onClick={handleExport}
+                disabled={project.clips.length === 0 || !folderPath}
+                className="px-4 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-40 text-white text-[12px] font-semibold cursor-pointer"
+              >
+                Export Now
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};

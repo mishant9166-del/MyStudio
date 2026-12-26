@@ -211,6 +211,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   setAudioMute: (sourceId: string, muted: boolean) => ipcRenderer.invoke('audio:set-mute', sourceId, muted),
   setAudioSolo: (sourceId: string, solo: boolean) => ipcRenderer.invoke('audio:set-solo', sourceId, solo),
   setAudioMonitoring: (deviceId: string) => ipcRenderer.invoke('audio:set-monitoring', deviceId),
+  prepareSourceAudioCapture: (target: { kind: 'frame'; sourceId: string } | { kind: 'desktop-loopback' }) =>
+    ipcRenderer.invoke('audio:prepare-source-capture', target),
   
   onAudioMeters: (callback: (meters: AudioMeter[]) => void) => {
     ipcRenderer.removeAllListeners('audio:meters');
@@ -244,6 +246,17 @@ contextBridge.exposeInMainWorld('electronAPI', {
   resumeRecording: () => ipcRenderer.invoke('recording:resume'),
   updateRecordingLayout: (layoutJson: string) => ipcRenderer.invoke('recording:update-layout', layoutJson),
   saveFrontendRecording: (path: string, buffer: ArrayBuffer, settings?: any) => ipcRenderer.invoke('recording:save-frontend', path, buffer, settings),
+  streamRecordingStart: (path: string, settings?: any) => ipcRenderer.invoke('recording:stream-start', path, settings),
+  streamRecordingChunk: (chunk: Uint8Array) => ipcRenderer.invoke('recording:stream-chunk', chunk),
+  streamRecordingStop: (settings?: any) => ipcRenderer.invoke('recording:stream-stop', settings),
+  listRecoverableRecordings: () => ipcRenderer.invoke('recording:list-recoverable'),
+  recoverPartialRecording: (id: string) => ipcRenderer.invoke('recording:recover-partial', id),
+  discardPartialRecording: (id: string) => ipcRenderer.invoke('recording:discard-partial', id),
+  onRecordingSaveProgress: (callback: (payload: any) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, payload: any) => callback(payload);
+    ipcRenderer.on('recording:save-progress', handler);
+    return () => ipcRenderer.removeListener('recording:save-progress', handler);
+  },
 
   // ----------------------------------------------------
   // STREAMING
@@ -252,6 +265,14 @@ contextBridge.exposeInMainWorld('electronAPI', {
   loadStreamingSettings: () => ipcRenderer.invoke('streaming:load-settings'),
   startStreaming: (streamKey: string) => ipcRenderer.invoke('streaming:start', streamKey),
   stopStreaming: () => ipcRenderer.invoke('streaming:stop'),
+  startFfmpegStream: (config: any) => ipcRenderer.invoke('streaming:ffmpeg-start', config),
+  pushFfmpegStreamChunk: (chunk: Uint8Array) => ipcRenderer.invoke('streaming:ffmpeg-chunk', chunk),
+  stopFfmpegStream: () => ipcRenderer.invoke('streaming:ffmpeg-stop'),
+  onStreamingStatus: (callback: (payload: any) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, payload: any) => callback(payload);
+    ipcRenderer.on('streaming:status', handler);
+    return () => ipcRenderer.removeListener('streaming:status', handler);
+  },
 
   // ----------------------------------------------------
   // VIRTUAL CAMERA
@@ -327,5 +348,66 @@ contextBridge.exposeInMainWorld('electronAPI', {
   onFullscreenChange: (callback: (isFullScreen: boolean) => void) => {
     ipcRenderer.removeAllListeners('window:fullscreen-change');
     ipcRenderer.on('window:fullscreen-change', (_event, isFullScreen) => callback(isFullScreen));
+  },
+
+  // ----------------------------------------------------
+  // LOCAL FILE LOGGING
+  // ----------------------------------------------------
+  writeLog: (level: 'INFO' | 'WARN' | 'ERROR', source: string, message: string, detail?: unknown) =>
+    ipcRenderer.invoke('log:write', level, source, message, detail),
+  getLogPath: () => ipcRenderer.invoke('log:get-path'),
+
+  // ----------------------------------------------------
+  // VIDEO EDITOR (Batch 4)
+  // ----------------------------------------------------
+  editorImportMediaDialog: () => ipcRenderer.invoke('editor:import-media-dialog'),
+  editorProbeMedia: (filePath: string) => ipcRenderer.invoke('editor:probe-media', filePath),
+  editorSaveProject: (filePath: string | null, project: any) =>
+    ipcRenderer.invoke('editor:save-project', filePath, project),
+  editorOpenProject: () => ipcRenderer.invoke('editor:open-project'),
+  editorAutosave: (project: any) => ipcRenderer.invoke('editor:autosave', project),
+  editorListRecovery: () => ipcRenderer.invoke('editor:list-recovery'),
+  editorReadAutosave: (projectId: string) => ipcRenderer.invoke('editor:read-autosave', projectId),
+
+  // Video Editor Export IPC (Batch 6)
+  editorSelectExportFolder: () => ipcRenderer.invoke('editor:select-export-folder'),
+  editorCheckDiskSpace: (folderPath: string, requiredBytes: number) =>
+    ipcRenderer.invoke('editor:check-disk-space', folderPath, requiredBytes),
+  editorStartExport: (project: any, options: any) =>
+    ipcRenderer.invoke('editor:start-export', project, options),
+  editorCancelExport: () => ipcRenderer.invoke('editor:cancel-export'),
+  onEditorExportProgress: (callback: (payload: any) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, payload: any) => callback(payload);
+    ipcRenderer.on('editor:export-progress', handler);
+    return () => ipcRenderer.removeListener('editor:export-progress', handler);
+  },
+
+  // Live Session to Timeline / ISO Recording IPC (Batch 7)
+  sessionRegisterMarkerHotkey: (accelerator?: string) =>
+    ipcRenderer.invoke('session:register-marker-hotkey', accelerator),
+  sessionUnregisterMarkerHotkey: () => ipcRenderer.invoke('session:unregister-marker-hotkey'),
+  onSessionMarkerHotkeyPressed: (callback: (payload: { accelerator: string; pressedAtIso: string }) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, payload: { accelerator: string; pressedAtIso: string }) =>
+      callback(payload);
+    ipcRenderer.on('session:marker-hotkey-pressed', handler);
+    return () => ipcRenderer.removeListener('session:marker-hotkey-pressed', handler);
+  },
+  sessionCheckIsoDiskSpace: (folderPath: string, minFreeBytes?: number) =>
+    ipcRenderer.invoke('session:check-iso-disk-space', folderPath, minFreeBytes),
+  sessionIsoStart: (params: { id: string; sourceId: string; name: string; targetPath: string; minFreeBytes?: number }) =>
+    ipcRenderer.invoke('session:iso-start', params),
+  sessionIsoChunk: (id: string, chunk: Uint8Array, minFreeBytes?: number) =>
+    ipcRenderer.invoke('session:iso-chunk', id, chunk, minFreeBytes),
+  sessionIsoStop: (id: string) => ipcRenderer.invoke('session:iso-stop', id),
+  sessionRemuxIso: (inputPath: string, outputPath: string) =>
+    ipcRenderer.invoke('session:remux-iso', inputPath, outputPath),
+  sessionCancelRemux: () => ipcRenderer.invoke('session:cancel-remux'),
+  sessionSaveManifest: (manifestPath: string, manifest: any) =>
+    ipcRenderer.invoke('session:save-manifest', manifestPath, manifest),
+  sessionLoadManifest: (manifestPath: string) => ipcRenderer.invoke('session:load-manifest', manifestPath),
+  onSessionIsoWarning: (callback: (payload: { message: string }) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, payload: { message: string }) => callback(payload);
+    ipcRenderer.on('session:iso-warning', handler);
+    return () => ipcRenderer.removeListener('session:iso-warning', handler);
   },
 });

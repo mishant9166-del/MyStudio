@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MyStudio — Batch 7 Stage 1: Multi-Source Recording Trial</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 16px;
+      font-family: "Segoe UI", system-ui, sans-serif;
+      background: #f8fafc;
+      color: #0f172a;
+    }
+    h1 { margin: 0 0 4px; font-size: 18px; }
+    .sub { margin: 0 0 14px; font-size: 12px; color: #64748b; }
+    .grid { display: grid; grid-template-columns: 1fr 360px; gap: 14px; max-width: 1320px; }
+    .card { background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 12px; }
+    .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; }
+    button {
+      padding: 7px 12px;
+      border-radius: 6px;
+      border: 1px solid #cbd5e1;
+      background: #fff;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button.primary { background: #2563eb; border-color: #2563eb; color: #fff; }
+    button.danger { background: #dc2626; border-color: #dc2626; color: #fff; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    select, input[type="number"], input[type="text"] {
+      padding: 5px 8px;
+      border-radius: 6px;
+      border: 1px solid #cbd5e1;
+      font-size: 12px;
+    }
+    label.check {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 12px;
+      cursor: pointer;
+      user-select: none;
+    }
+    canvas { width: 100%; aspect-ratio: 16 / 9; background: #0f172a; border-radius: 8px; display: block; }
+    .metric {
+      display: flex;
+      justify-content: space-between;
+      padding: 6px 0;
+      border-bottom: 1px solid #f1f5f9;
+      font-size: 12px;
+    }
+    .metric:last-child { border-bottom: none; }
+    .mono { font-family: Consolas, ui-monospace, monospace; font-size: 11px; }
+    .meter-wrap {
+      width: 100%;
+      height: 10px;
+      background: #e2e8f0;
+      border-radius: 999px;
+      overflow: hidden;
+      margin: 6px 0 10px;
+    }
+    .meter-fill {
+      height: 100%;
+      width: 0%;
+      background: #10b981;
+      transition: width 60ms linear;
+    }
+    .log {
+      margin-top: 10px;
+      max-height: 200px;
+      overflow-y: auto;
+      background: #0f172a;
+      color: #e2e8f0;
+      padding: 8px;
+      border-radius: 6px;
+      font-family: Consolas, ui-monospace, monospace;
+      font-size: 11px;
+      white-space: pre-wrap;
+    }
+  </style>
+</head>
+<body>
+  <h1>Batch 7 Stage 1 — Multi-Source ISO Recording Trial</h1>
+  <p class="sub">Isolated trial harness (does NOT modify MyStudio's recording flow). Supports real <strong>camera</strong>, <strong>desktop</strong>, and <strong>microphone</strong> streams plus synthetic ISOs, with start/end clap detection and <strong>Ctrl+Shift+M</strong> markers.</p>
+
+  <div class="grid">
+    <div class="card">
+      <div class="row">
+        <label class="check"><input id="useCamera" type="checkbox" checked /> Real Camera</label>
+        <label class="check"><input id="useDesktop" type="checkbox" checked /> Real Desktop</label>
+        <label class="check"><input id="useMic" type="checkbox" checked /> Real Microphone</label>
+        <label class="check"><input id="saveFiles" type="checkbox" checked /> Save .webm files on stop</label>
+      </div>
+      <div class="row">
+        <label class="mono">Extra Synthetic ISOs:
+          <select id="isoCount">
+            <option value="0" selected>0 (real sources only)</option>
+            <option value="1">+1 ISO</option>
+            <option value="2">+2 ISOs</option>
+            <option value="4">+4 ISOs</option>
+          </select>
+        </label>
+        <label class="mono">Video Bitrate (Mbps):
+          <input id="isoMbps" type="number" min="1" max="20" value="4" style="width:60px" />
+        </label>
+        <label class="mono">Auto-stop (min):
+          <input id="durationMin" type="number" min="0" max="120" value="30" style="width:60px" title="0 = manual stop only" />
+        </label>
+      </div>
+      <div class="row">
+        <button id="startBtn" class="primary">Start Trial</button>
+        <button id="stopBtn" class="danger" disabled>Stop &amp; Report</button>
+        <button id="markerBtn" disabled>Mark Moment (Ctrl+Shift+M)</button>
+        <button id="downloadReportBtn" disabled>Download JSON Report</button>
+      </div>
+
+      <canvas id="mainCanvas" width="1280" height="720"></canvas>
+      <div class="log" id="logBox">Ready. Select real sources (Camera, Desktop, Microphone) and click "Start Trial". Clap clearly within the first 5 seconds and again right before stopping (30 min). Record CPU, GPU &amp; RAM from Windows Task Manager during the run.</div>
+    </div>
+
+    <div class="card">
+      <div class="metric"><span>Elapsed (monotonic)</span><strong id="elapsedVal" class="mono">00:00:00.000</strong></div>
+      <div class="metric"><span>Selected Video Codec</span><strong id="codecVal" class="mono">—</strong></div>
+      <div class="metric"><span>Selected Audio Codec</span><strong id="audioCodecVal" class="mono">—</strong></div>
+      <div class="metric"><span>Active Recorders</span><strong id="recCountVal">0</strong></div>
+      <div class="metric"><span>Total Bytes Written</span><strong id="bytesVal" class="mono">0 MB</strong></div>
+      <div class="metric"><span>Est. Rate (GB/hr)</span><strong id="rateVal" class="mono">—</strong></div>
+      <div class="metric"><span>JS Heap Used</span><strong id="heapVal" class="mono">—</strong></div>
+      <div class="metric"><span>Max Start Offset</span><strong id="offsetVal" class="mono">—</strong></div>
+      <div class="metric"><span>Clap Spikes Detected</span><strong id="clapVal">0</strong></div>
+      <div class="metric"><span>Markers Logged</span><strong id="markerVal">0</strong></div>
+      <div class="metric"><span>Recorder Errors</span><strong id="errVal">0</strong></div>
+
+      <div class="mono" style="margin-top:8px; color:#475569">Microphone Level (clap threshold 0.65)</div>
+      <div class="meter-wrap"><div id="micMeter" class="meter-fill"></div></div>
+
+      <p class="sub" style="margin-top:6px">
+        For full 30-min runs with high bitrates, uncheck "Save .webm files on stop" if you only need throughput/CPU/memory stats, or run with modest bitrate (4 Mbps) so keeping chunks in browser RAM doesn't spike memory before stop. Production Batch 7 streams every chunk directly to disk.
+      </p>
+    </div>
+  </div>
+
+  <script src="./trial.js"></script>
+</body>
+</html>

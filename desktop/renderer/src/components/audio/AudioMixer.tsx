@@ -1231,7 +1231,67 @@ export const AudioMixer = () => {
         </div>
       </div>
 
+      <SceneAudioSourcesSection />
+
       <div className="h-6"></div>
     </PanelContainer>
+  );
+};
+
+const SceneAudioSourcesSection: React.FC = () => {
+  const [items, setItems] = useState(() => audioEngine.listExternalInputs());
+
+  useEffect(() => {
+    return audioEngine.onExternalInputsChange(() => {
+      setItems(audioEngine.listExternalInputs());
+    });
+  }, []);
+
+  if (items.length === 0) return null;
+
+  return (
+    <div className="px-3 pt-3 border-t border-slate-200 dark:border-[#2A2D34] space-y-2">
+      <div className="text-[10.5px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+        Scene Audio Sources
+      </div>
+      {items.map((item) => (
+        <div
+          key={item.sourceId}
+          className="p-2 rounded-lg bg-slate-50 dark:bg-[#141518] border border-slate-200 dark:border-[#2A2D34] space-y-1.5"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-medium text-slate-700 dark:text-slate-200 truncate">
+              {item.label}
+            </span>
+            <button
+              type="button"
+              onClick={() => audioEngine.setExternalInputMute(item.sourceId, !item.muted)}
+              className={`p-1 rounded cursor-pointer ${
+                item.muted
+                  ? 'bg-red-100 text-red-600 dark:bg-red-950/60 dark:text-red-400'
+                  : 'text-slate-500 hover:bg-slate-200 dark:hover:bg-[#252830]'
+              }`}
+              title={item.muted ? 'Unmute source' : 'Mute source'}
+            >
+              {item.muted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
+            </button>
+          </div>
+          <div className="flex items-center gap-2">
+            <input
+              type="range"
+              min={-60}
+              max={6}
+              step={1}
+              value={item.volumeDb}
+              onChange={(e) => audioEngine.setExternalInputVolume(item.sourceId, Number(e.target.value))}
+              className="flex-1 h-1 accent-blue-600 dark:accent-[#00C4CC] cursor-pointer"
+            />
+            <span className="text-[10px] font-mono text-slate-500 w-9 text-right">
+              {item.volumeDb <= -60 ? '-∞' : `${item.volumeDb}dB`}
+            </span>
+          </div>
+        </div>
+      ))}
+    </div>
   );
 };

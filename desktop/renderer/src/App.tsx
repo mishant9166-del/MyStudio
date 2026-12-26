@@ -18,6 +18,8 @@ import { ArrangementPanel } from './components/sidebar/ArrangementPanel';
 import { Controls } from './components/controls/Controls';
 import { SettingsModal } from './components/settings/SettingsModal';
 import { AuthModal } from './components/auth/AuthModal';
+import { EditorWorkspace } from './editor/EditorWorkspace';
+import { SceneAudioBridge } from './services/SceneAudioBridge';
 import { SceneProvider } from './context/SceneContext';
 import { AudioProvider } from './context/AudioContext';
 import { RecordingProvider } from './context/RecordingContext';
@@ -52,6 +54,7 @@ function getOrCreateDeviceId(): string {
 
 function App() {
   const [selectedSourceId, setSelectedSourceId] = useState<string | null>(null);
+  const [appMode, setAppMode] = useState<'studio' | 'editor'>('studio');
   const [leftSidebarTab, setLeftSidebarTab] = useState<SidebarTab>('presets');
   const [isDarkMode, setIsDarkMode] = useState<boolean>(() => {
     return localStorage.getItem('mystudio_theme') === 'dark';
@@ -67,7 +70,35 @@ function App() {
 
   const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState('general');
+  const [recoverableRec, setRecoverableRec] = useState<{ id: string; targetPath: string; bytesWritten: number } | null>(null);
+  const [recWarning, setRecWarning] = useState<{ level: 'warn' | 'error'; message: string } | null>(null);
+  const [recSaveProgress, setRecSaveProgress] = useState<{ percent: number; encoder?: string } | null>(null);
   const [authModalConfig, setAuthModalConfig] = useState<{ isOpen: boolean, mode: 'login' | 'signup' }>({ isOpen: false, mode: 'login' });
+
+  useEffect(() => {
+    window.electronAPI?.listRecoverableRecordings?.().then((items) => {
+      if (items && items.length > 0) setRecoverableRec(items[0]);
+    }).catch(() => {});
+
+    const onWarn = (e: Event) => {
+      const detail = (e as CustomEvent).detail;
+      if (detail?.message) setRecWarning({ level: detail.level || 'warn', message: detail.message });
+    };
+    window.addEventListener('recording-warning', onWarn);
+
+    const unsubSave = window.electronAPI?.onRecordingSaveProgress?.((payload) => {
+      if (payload.status === 'saving') {
+        setRecSaveProgress({ percent: payload.percent ?? 0, encoder: payload.encoder });
+      } else {
+        setRecSaveProgress(null);
+      }
+    });
+
+    return () => {
+      window.removeEventListener('recording-warning', onWarn);
+      unsubSave?.();
+    };
+  }, []);
   const [user, setUser] = useState<{ name: string, email?: string, phone?: string, user_id?: string } | null>(() => {
     const stored = localStorage.getItem('mystudio_user');
     if (stored) {
@@ -244,34 +275,66 @@ function App() {
         <RecordingProvider>
           <AudioProvider>
             <SceneProvider>
+              <SceneAudioBridge />
               <TimeProvider>
                 <FilterProvider>
-                <MainLayout 
-                  header={<Header 
-                    selectedSourceId={selectedSourceId} 
-                    user={user}
-                    isBlocked={isAccountBlocked}
-                    isDarkMode={isDarkMode}
-                    onToggleTheme={() => setIsDarkMode(prev => !prev)}
-                    onOpenAuth={(mode) => {
-                      setIsSettingsModalOpen(false);
-                      setAuthModalConfig({ isOpen: true, mode });
-                    }} 
-                    onOpenSettings={(tab) => {
-                      setSettingsTab(tab || 'general');
+                <div className={appMode === 'studio' ? 'flex flex-col h-screen' : 'hidden'}>
+                  <MainLayout 
+                    header={<Header 
+                      selectedSourceId={selectedSourceId} 
+                      user={user}
+                      isBlocked={isAccountBlocked}
+                      isDarkMode={isDarkMode}
+                      appMode={appMode}
+                      onChangeAppMode={setAppMode}
+                      onToggleTheme={() => setIsDarkMode(prev => !prev)}
+                      onOpenAuth={(mode) => {
+                        setIsSettingsModalOpen(false);
+                        setAuthModalConfig({ isOpen: true, mode });
+                      }} 
+                      onOpenSettings={(tab) => {
+                        setSettingsTab(tab || 'general');
+                        setIsSettingsModalOpen(true);
+                      }}
+                    />}
+                    preview={<PreviewArea selectedSourceId={selectedSourceId} onSelectSource={setSelectedSourceId} />}
+                    controls={<Controls onOpenSettings={() => {
+                      setSettingsTab('general');
                       setIsSettingsModalOpen(true);
-                    }}
-                  />}
-                  preview={<PreviewArea selectedSourceId={selectedSourceId} onSelectSource={setSelectedSourceId} />}
-                  controls={<Controls onOpenSettings={() => {
-                    setSettingsTab('general');
-                    setIsSettingsModalOpen(true);
-                  }} />}
-                  scenes={<ScenePanel />}
-                  leftPanel={renderSidebarPanel(leftSidebarTab, () => setLeftSidebarTab(null))}
-                  leftActiveTab={leftSidebarTab}
-                  onLeftTabChange={setLeftSidebarTab}
-                />
+                    }} />}
+                    scenes={<ScenePanel />}
+                    leftPanel={renderSidebarPanel(leftSidebarTab, () => setLeftSidebarTab(null))}
+                    leftActiveTab={leftSidebarTab}
+                    onLeftTabChange={setLeftSidebarTab}
+                  />
+                </div>
+                {appMode === 'editor' && (
+                  <div className="flex flex-col h-screen bg-slate-50 dark:bg-[#141518]">
+                    <header
+                      className="h-10 bg-white dark:bg-[#1B1D21] border-b border-slate-200 dark:border-[#2A2D34] flex items-center justify-between px-0 shrink-0 shadow-sm z-50 relative"
+                      style={{ WebkitAppRegion: 'drag' } as any}
+                    >
+                      <Header
+                        selectedSourceId={selectedSourceId}
+                        user={user}
+                        isBlocked={isAccountBlocked}
+                        isDarkMode={isDarkMode}
+                        appMode={appMode}
+                        onChangeAppMode={setAppMode}
+                        onToggleTheme={() => setIsDarkMode(prev => !prev)}
+                        onOpenAuth={(mode) => {
+                          setIsSettingsModalOpen(false);
+                          setAuthModalConfig({ isOpen: true, mode });
+                        }}
+                        onOpenSettings={(tab) => {
+                          setSettingsTab(tab || 'general');
+                          setIsSettingsModalOpen(true);
+                        }}
+                      />
+                    </header>
+                    <EditorWorkspace />
+                  </div>
+                )}
                 {isSettingsModalOpen && <SettingsModal 
                   initialTab={settingsTab}
                   user={user}
@@ -284,6 +347,60 @@ function App() {
                     setAuthModalConfig({ isOpen: true, mode });
                   }}
                 />}
+                {recSaveProgress && (
+                  <div className="fixed bottom-4 left-4 z-[9999] w-72 rounded-xl bg-white dark:bg-[#1B1D21] border border-blue-300 dark:border-cyan-700 shadow-2xl p-3 text-[11.5px] text-slate-800 dark:text-slate-100">
+                    <div className="flex justify-between mb-1">
+                      <span className="font-semibold">Saving recording ({recSaveProgress.encoder || 'H.264'})</span>
+                      <span className="font-mono font-bold">{recSaveProgress.percent}%</span>
+                    </div>
+                    <div className="h-1.5 rounded-full bg-slate-200 dark:bg-[#2A2D34] overflow-hidden">
+                      <div className="h-full bg-blue-600 dark:bg-[#00C4CC] transition-all duration-150" style={{ width: `${recSaveProgress.percent}%` }} />
+                    </div>
+                  </div>
+                )}
+                {recWarning && (
+                  <div className={`fixed top-12 right-4 z-[9999] max-w-sm rounded-xl border shadow-xl p-3 text-[11.5px] flex items-start justify-between gap-3 ${
+                    recWarning.level === 'error'
+                      ? 'bg-red-50 dark:bg-red-950/90 border-red-300 dark:border-red-800 text-red-800 dark:text-red-200'
+                      : 'bg-amber-50 dark:bg-amber-950/90 border-amber-300 dark:border-amber-800 text-amber-800 dark:text-amber-200'
+                  }`}>
+                    <span>{recWarning.message}</span>
+                    <button onClick={() => setRecWarning(null)} className="font-bold opacity-70 hover:opacity-100 cursor-pointer">×</button>
+                  </div>
+                )}
+                {recoverableRec && (
+                  <div className="fixed bottom-4 right-4 z-[9999] max-w-sm rounded-xl bg-white dark:bg-[#1B1D21] border border-amber-300 dark:border-amber-700 shadow-2xl p-4 text-[12px] text-slate-800 dark:text-slate-100">
+                    <p className="font-bold text-amber-700 dark:text-amber-300">Unfinished Recording Found</p>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-300 mt-1">
+                      {(recoverableRec.bytesWritten / (1024 * 1024)).toFixed(1)} MB survived from an earlier close.
+                    </p>
+                    <div className="flex gap-2 mt-3 justify-end">
+                      <button
+                        onClick={async () => {
+                          await window.electronAPI?.discardPartialRecording?.(recoverableRec.id);
+                          setRecoverableRec(null);
+                        }}
+                        className="px-2.5 py-1 rounded border border-slate-200 dark:border-[#2F333B] text-[11px] cursor-pointer"
+                      >
+                        Discard
+                      </button>
+                      <button
+                        onClick={async () => {
+                          const res = await window.electronAPI?.recoverPartialRecording?.(recoverableRec.id);
+                          if (res?.ok) {
+                            window.alert(`Recovered recording saved to:\n${res.fullPath}`);
+                            setRecoverableRec(null);
+                          } else {
+                            window.alert(res?.error || 'Could not recover recording.');
+                          }
+                        }}
+                        className="px-2.5 py-1 rounded bg-blue-600 text-white text-[11px] font-semibold cursor-pointer"
+                      >
+                        Recover
+                      </button>
+                    </div>
+                  </div>
+                )}
                 {authModalConfig.isOpen && <AuthModal 
                   initialMode={authModalConfig.mode} 
                   onSuccess={(newUser) => {

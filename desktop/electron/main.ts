@@ -6,6 +6,39 @@ import http from 'http';
 import net from 'net';
 import os from 'os';
 import { pathToFileURL } from 'url';
+import { createFileLogger, type LogLevel } from './logger';
+import { registerEditorIpcHandlers } from './editorIpc';
+import { registerEditorExportIpcHandlers } from './editorExportIpc';
+import { registerSessionIpcHandlers } from './sessionIpc';
+import { isFfmpegStreamingActive, registerFfmpegStreamingIpc } from './streamingIpc';
+import {
+  createStreamingRecordingWriter,
+  discardRecoverableRecording,
+  formatDiskError,
+  listRecoverableRecordings,
+  type StreamingRecordingWriter,
+} from './recordingWriter';
+
+const appLogger = createFileLogger(path.join(app.getPath('userData'), 'logs'), {
+  fileName: 'mystudio.log',
+  maxBytes: 2 * 1024 * 1024,
+  mirrorToConsole: true,
+});
+
+process.on('uncaughtException', (error) => {
+  appLogger.error('main:uncaughtException', error.message, error);
+});
+
+process.on('unhandledRejection', (reason) => {
+  const message = reason instanceof Error ? reason.message : String(reason);
+  appLogger.error('main:unhandledRejection', message, reason);
+});
+
+appLogger.info('main', 'MyStudio main process initialized', {
+  platform: process.platform,
+  nodeVersion: process.version,
+  logFile: appLogger.logFilePath,
+});
 
 const isDev = process.env.NODE_ENV === 'development';
 const isMac = process.platform === 'darwin';
@@ -13,6 +46,7 @@ let adminServerProcess: ChildProcess | null = null;
 let mainWindowRef: BrowserWindow | null = null;
 let overlayWindowRef: BrowserWindow | null = null;
 let isMainWindowHidden = false;
+let isSavingRecording = false;
 
 interface GeneralRuntimeSettings {
   asyncFrame: boolean;
@@ -210,7 +244,8 @@ function createOverlayMiniWindow() {
 function applyWindowHiddenState(win: BrowserWindow, hidden: boolean) {
   isMainWindowHidden = hidden;
   if (!win.isDestroyed()) {
-    win.webContents.setBackgroundThrottling(hidden ? !generalSettings.keepSources : false);
+    const keepAwake = generalSettings.keepSources || activeStreamWriter !== null || isFfmpegStreamingActive();
+    win.webContents.setBackgroundThrottling(hidden ? !keepAwake : false);
     win.webContents.send('window:visibility-change', hidden);
   }
   if (hidden && generalSettings.overlayMode) {
@@ -296,6 +331,22 @@ function createWindow() {
   }
 
   mainWindowRef = mainWindow;
+
+  mainWindow.on('close', (event) => {
+    if (!isSavingRecording) return;
+    const choice = dialog.showMessageBoxSync(mainWindow, {
+      type: 'warning',
+      buttons: ['Keep Saving', 'Close Anyway'],
+      defaultId: 0,
+      cancelId: 0,
+      title: 'Recording Still Saving',
+      message: 'Your recording is still being saved to disk.',
+      detail: 'Closing now may leave the final video incomplete. The partial file can be recovered on restart.',
+    });
+    if (choice !== 1) {
+      event.preventDefault();
+    }
+  });
 
   // Handle reload shortcut (Ctrl+R on Windows / Cmd+R on Mac)
   mainWindow.webContents.on('before-input-event', (event, input) => {
@@ -2091,16 +2142,11 @@ ipcMain.handle('recording:resume', async () => {
 
 function getFfmpegPath(): string {
   if (process.platform === 'win32') {
-    const winBundled = isDev
-      ? path.join(__dirname, '../../../engine/third_party/ffmpeg/bin/ffmpeg.exe')
+    const resBundled = isDev
+      ? path.join(__dirname, '../../resources/ffmpeg/bin/ffmpeg.exe')
       : path.join(process.resourcesPath, 'ffmpeg', 'bin', 'ffmpeg.exe');
-    if (fs.existsSync(winBundled)) return winBundled;
+    if (fs.existsSync(resBundled)) return resBundled;
   }
-
-  try {
-    const installerPath = require('@ffmpeg-installer/ffmpeg').path;
-    if (installerPath && fs.existsSync(installerPath)) return installerPath;
-  } catch {}
 
   if (process.platform !== 'win32') {
     for (const candidate of ['/opt/homebrew/bin/ffmpeg', '/usr/local/bin/ffmpeg', '/usr/bin/ffmpeg']) {
@@ -2111,100 +2157,104 @@ function getFfmpegPath(): string {
   return 'ffmpeg';
 }
 
-ipcMain.handle('recording:save-frontend', async (event, fullPath: string, buffer: ArrayBuffer, settings?: any) => {
+function getLgplH264EncoderChain(preferred: string): string[] {
+  const ordered = [preferred, 'h264_qsv', 'h264_nvenc', 'h264_amf', 'h264_mf', 'libopenh264'];
+  return Array.from(new Set(ordered.filter(Boolean)));
+}
+
+ipcMain.handle('recording:save-frontend', async (_event, fullPath: string, buffer: ArrayBuffer, settings?: any) => {
+  const tempPath = fullPath + '.temp.webm';
   try {
     const outDir = path.dirname(fullPath);
     if (!fs.existsSync(outDir)) {
       fs.mkdirSync(outDir, { recursive: true });
     }
-    const tempPath = fullPath + '.temp.webm';
     fs.writeFileSync(tempPath, Buffer.from(buffer));
-    
-    const ffmpegPath = getFfmpegPath();
 
-    let ffmpegArgs = `-c copy`; // Default fast remux for mp4/mkv
+    const ffmpegPath = getFfmpegPath();
     const ext = path.extname(fullPath).toLowerCase();
-    
-    // Parse settings
     const vBitrate = settings?.videoBitrateKbps ? `${settings.videoBitrateKbps}k` : '3000k';
     const aBitrate = settings?.audioBitrateKbps ? `${settings.audioBitrateKbps}k` : '128k';
     const fps = settings?.fps || 30;
-    
-    // Preset Mapping (Quality = slow, Balanced = medium, Speed = ultrafast)
-    let presetArg = 'medium';
-    if (settings?.preset === 'Quality') presetArg = 'slow';
-    if (settings?.preset === 'Speed') presetArg = 'ultrafast';
 
-    // Bitrate Type Mapping
-    let bitrateArgs = `-b:v ${vBitrate} -b:a ${aBitrate}`;
-    if (settings?.bitrateType === 'CBR') {
-      bitrateArgs += ` -maxrate ${vBitrate} -bufsize ${vBitrate}`;
-    } else if (settings?.bitrateType === 'VBR' && settings?.maxBitrateKbps) {
-      bitrateArgs += ` -maxrate ${settings.maxBitrateKbps}k -bufsize ${settings.videoBitrateKbps * 2}k`;
-    }
-
-    // Encoder Mapping (respect Hardware Acceleration setting)
     const hwAccelDisabled = generalSettings.hwAccelMode === 'Disable';
-    let vCodec = 'libx264';
+    let preferredCodec = hwAccelDisabled ? 'libopenh264' : 'h264_mf';
     if (!hwAccelDisabled) {
       if (isMac && (!settings?.videoEncoder || settings.videoEncoder === 'auto' || settings.videoEncoder.includes('Hardware'))) {
-        vCodec = 'h264_videotoolbox';
+        preferredCodec = 'h264_videotoolbox';
       } else if (process.platform === 'win32' && settings?.videoEncoder) {
-        if (settings.videoEncoder.includes('NVidia')) vCodec = 'h264_nvenc';
-        else if (settings.videoEncoder.includes('Intel')) vCodec = 'h264_qsv';
-        else if (settings.videoEncoder.includes('AMD')) vCodec = 'h264_amf';
+        if (settings.videoEncoder.includes('NVidia')) preferredCodec = 'h264_nvenc';
+        else if (settings.videoEncoder.includes('Intel')) preferredCodec = 'h264_qsv';
+        else if (settings.videoEncoder.includes('AMD')) preferredCodec = 'h264_amf';
       }
     }
 
-    let scaleArg = '';
-    if (settings?.resolution?.width && settings?.resolution?.height) {
-      scaleArg = `-vf "scale=${settings.resolution.width}:${settings.resolution.height}"`;
-    }
+    const scaleFilter =
+      settings?.resolution?.width && settings?.resolution?.height
+        ? `scale=${settings.resolution.width}:${settings.resolution.height}`
+        : null;
 
-    const buildVideoArgs = (codec: string) => {
-      const preset = codec === 'h264_videotoolbox' ? '' : `-preset ${presetArg}`;
-      return `-c:v ${codec} ${preset} ${bitrateArgs} ${scaleArg} -c:a aac`.replace(/\s+/g, ' ').trim();
-    };
+    const runFfmpeg = (args: string[]): Promise<{ ok: boolean; stderr: string }> =>
+      new Promise((resolve) => {
+        execFile(ffmpegPath, args, { windowsHide: true, maxBuffer: 10 * 1024 * 1024 }, (err, _stdout, stderr) => {
+          resolve({ ok: !err, stderr: String(stderr || '') });
+        });
+      });
 
     if (ext === '.gif') {
-      ffmpegArgs = `-vf "fps=${fps},scale=720:-1:flags=lanczos,split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse" -loop 0`;
-    } else if (ext === '.flv' || ext === '.mov' || settings) {
-      // If settings are explicitly provided, we force a re-encode to apply the bitrate/preset, even for mp4/mkv.
-      ffmpegArgs = buildVideoArgs(vCodec);
+      const gifArgs = [
+        '-y',
+        '-i',
+        tempPath,
+        '-vf',
+        `fps=${fps},scale=720:-1:flags=lanczos,split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse`,
+        '-loop',
+        '0',
+        fullPath,
+      ];
+      const gifRes = await runFfmpeg(gifArgs);
+      try { fs.unlinkSync(tempPath); } catch {}
+      if (!gifRes.ok) {
+        appLogger.error('recording:save-frontend', 'GIF encode failed', gifRes.stderr.slice(-400));
+      }
+      return gifRes.ok;
     }
 
-    return new Promise((resolve) => {
-      exec(`"${ffmpegPath}" -y -i "${tempPath}" ${ffmpegArgs} "${fullPath}"`, (error, _stdout, stderr) => {
-        if (error && vCodec !== 'libx264' && ext !== '.gif') {
-          const fallbackArgs = buildVideoArgs('libx264');
-          exec(`"${ffmpegPath}" -y -i "${tempPath}" ${fallbackArgs} "${fullPath}"`, (fbErr, _fbOut, fbStderr) => {
-            if (fbErr) {
-              console.error('FFmpeg remux error:', fbStderr);
-              try { fs.renameSync(tempPath, fullPath); } catch {}
-              try { fs.unlinkSync(tempPath); } catch {}
-              resolve(false);
-            } else {
-              try { fs.unlinkSync(tempPath); } catch {}
-              resolve(true);
-            }
-          });
-          return;
-        }
+    const buildArgs = (codec: string): string[] => {
+      const args = ['-y', '-i', tempPath, '-c:v', codec, '-pix_fmt', 'yuv420p', '-b:v', vBitrate];
+      if (settings?.bitrateType === 'CBR') {
+        args.push('-maxrate', vBitrate, '-bufsize', vBitrate);
+      } else if (settings?.bitrateType === 'VBR' && settings?.maxBitrateKbps) {
+        args.push('-maxrate', `${settings.maxBitrateKbps}k`, '-bufsize', `${(settings.videoBitrateKbps || 3000) * 2}k`);
+      }
+      if (scaleFilter) {
+        args.push('-vf', scaleFilter);
+      }
+      args.push('-c:a', 'aac', '-b:a', aBitrate, fullPath);
+      return args;
+    };
 
-        if (error) {
-          console.error('FFmpeg remux error:', stderr);
-          // If ffmpeg fails, at least rename the temp file to the final path so the user has the file
-          try { fs.renameSync(tempPath, fullPath); } catch {}
-          try { fs.unlinkSync(tempPath); } catch {}
-          resolve(false);
-        } else {
-          try { fs.unlinkSync(tempPath); } catch {}
-          resolve(true);
-        }
-      });
-    });
+    const candidates = hwAccelDisabled
+      ? ['libopenh264', 'h264_mf']
+      : getLgplH264EncoderChain(preferredCodec);
+
+    const errors: string[] = [];
+    for (const codec of candidates) {
+      const res = await runFfmpeg(buildArgs(codec));
+      if (res.ok) {
+        try { fs.unlinkSync(tempPath); } catch {}
+        appLogger.info('recording:save-frontend', `Saved recording using ${codec}`, { fullPath });
+        return true;
+      }
+      errors.push(`${codec}: ${res.stderr.trim().split(/\r?\n/).slice(-1)[0] || 'failed'}`);
+    }
+
+    const summary = `No working H.264 encoder found for LGPL FFmpeg. Attempted: ${errors.join(' | ')}`;
+    appLogger.error('recording:save-frontend', summary);
+    throw new Error(summary);
   } catch (e) {
-    console.error('Failed to save frontend recording:', e);
+    const msg = e instanceof Error ? e.message : String(e);
+    appLogger.error('recording:save-frontend', `Failed to save frontend recording: ${msg}`, e);
     return false;
   }
 });
@@ -2752,7 +2802,11 @@ ipcMain.handle('app:get-video-thumbnail', async (event, filePath: string) => {
       const ffmpegPath = getFfmpegPath();
 
       return new Promise((resolve) => {
-        exec(`"${ffmpegPath}" -i "${filePath}" -ss 00:00:00.000 -vframes 1 -vf scale=320:-1 -f image2pipe -vcodec png -`, { encoding: 'buffer', maxBuffer: 1024 * 1024 * 10 }, (error, stdout, stderr) => {
+        execFile(
+          ffmpegPath,
+          ['-i', filePath, '-ss', '00:00:00.000', '-vframes', '1', '-vf', 'scale=320:-1', '-f', 'image2pipe', '-vcodec', 'png', '-'],
+          { encoding: 'buffer', maxBuffer: 1024 * 1024 * 10, windowsHide: true },
+          (error, stdout, stderr) => {
           let durationStr = "00:00";
           if (stderr) {
             const stderrStr = stderr.toString('utf8');
@@ -2877,4 +2931,271 @@ ipcMain.handle('app:list-album-media', async (event, albumName: string) => {
     
     return media;
   } catch(e) { console.error(e); return []; }
+});
+
+ipcMain.handle('log:write', async (_event, level: LogLevel, source: string, message: string, detail?: unknown) => {
+  const normalizedLevel: LogLevel = level === 'ERROR' || level === 'WARN' ? level : 'INFO';
+  return appLogger.log(normalizedLevel, String(source || 'renderer'), String(message || ''), detail);
+});
+
+ipcMain.handle('log:get-path', async () => {
+  return appLogger.logFilePath;
+});
+
+registerEditorIpcHandlers(getFfmpegPath, appLogger, () => mainWindowRef);
+registerEditorExportIpcHandlers(getFfmpegPath, appLogger, () => mainWindowRef);
+registerSessionIpcHandlers(getFfmpegPath, appLogger, () => mainWindowRef);
+registerFfmpegStreamingIpc(getFfmpegPath, appLogger, () => mainWindowRef);
+
+// --------------------------------------------------------
+// PER-SOURCE WEBFRAMEMAIN & OPTIONAL DESKTOP LOOPBACK AUDIO
+// --------------------------------------------------------
+let pendingAudioCaptureTarget:
+  | { kind: 'frame'; sourceId: string }
+  | { kind: 'desktop-loopback' }
+  | null = null;
+let displayMediaHandlerInstalled = false;
+
+function ensureDisplayMediaAudioHandler(): void {
+  if (displayMediaHandlerInstalled) return;
+  displayMediaHandlerInstalled = true;
+  session.defaultSession.setDisplayMediaRequestHandler((_request, callback) => {
+    const target = pendingAudioCaptureTarget;
+    pendingAudioCaptureTarget = null;
+
+    if (!target) {
+      callback({});
+      return;
+    }
+
+    if (target.kind === 'desktop-loopback') {
+      // Optional Desktop Audio loopback (off by default)
+      callback({ audio: 'loopback' });
+      return;
+    }
+
+    const win = youtubeWindows.get(target.sourceId) ?? webWindows.get(target.sourceId);
+    if (!win || win.isDestroyed()) {
+      callback({});
+      return;
+    }
+
+    // enableLocalEcho: false ensures the hidden window's audio is NOT echoed to speakers
+    // (preventing double playback and double capture when loopback is also enabled).
+    callback({
+      video: win.webContents.mainFrame,
+      audio: win.webContents.mainFrame,
+      enableLocalEcho: false,
+    });
+  });
+}
+
+ipcMain.handle('audio:prepare-source-capture', async (_event, target: { kind: 'frame'; sourceId: string } | { kind: 'desktop-loopback' }) => {
+  ensureDisplayMediaAudioHandler();
+  pendingAudioCaptureTarget = target;
+  return { ok: true };
+});
+
+// --------------------------------------------------------
+// CRASH-SAFE STREAMING RECORDING WRITER & RECOVERY
+// --------------------------------------------------------
+const RECORDING_RECOVERY_DIR = path.join(app.getPath('userData'), 'recording-recovery');
+let activeStreamWriter: StreamingRecordingWriter | null = null;
+
+function sendRecordingSaveProgress(payload: { status: string; percent?: number; encoder?: string; error?: string }) {
+  if (mainWindowRef && !mainWindowRef.isDestroyed()) {
+    mainWindowRef.webContents.send('recording:save-progress', payload);
+  }
+}
+
+async function transcodePartialToFinal(
+  inputPath: string,
+  fullPath: string,
+  settings?: any
+): Promise<{ ok: boolean; encoder?: string; error?: string }> {
+  const ffmpegPath = getFfmpegPath();
+  const ext = path.extname(fullPath).toLowerCase();
+  const vBitrate = settings?.videoBitrateKbps ? `${settings.videoBitrateKbps}k` : '3000k';
+  const aBitrate = settings?.audioBitrateKbps ? `${settings.audioBitrateKbps}k` : '128k';
+  const fps = settings?.fps || 30;
+  const hwAccelDisabled = generalSettings.hwAccelMode === 'Disable';
+
+  let preferredCodec = hwAccelDisabled ? 'libopenh264' : 'h264_mf';
+  if (!hwAccelDisabled && process.platform === 'win32' && settings?.videoEncoder) {
+    if (settings.videoEncoder.includes('NVidia')) preferredCodec = 'h264_nvenc';
+    else if (settings.videoEncoder.includes('Intel')) preferredCodec = 'h264_qsv';
+    else if (settings.videoEncoder.includes('AMD')) preferredCodec = 'h264_amf';
+  }
+
+  // Probe input duration once for accurate save progress %
+  const probeDurUs = await new Promise<number>((resolve) => {
+    execFile(ffmpegPath, ['-hide_banner', '-i', inputPath], { windowsHide: true }, (_err, _out, stderr) => {
+      const m = String(stderr || '').match(/Duration:\s*(\d+):(\d+):(\d+)(?:\.(\d+))?/);
+      if (!m) return resolve(0);
+      const frac = Number((m[4] || '').padEnd(6, '0').slice(0, 6));
+      resolve((Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3])) * 1_000_000 + frac);
+    });
+  });
+
+  const runFfmpegWithProgress = (args: string[], codec: string): Promise<{ ok: boolean; stderr: string }> =>
+    new Promise((resolve) => {
+      let stderrBuf = '';
+      let stdoutBuf = '';
+      const child = spawn(ffmpegPath, args, { windowsHide: true });
+      child.stdout?.on('data', (chunk: Buffer) => {
+        stdoutBuf += chunk.toString('utf8');
+        const lines = stdoutBuf.split(/\r?\n/);
+        stdoutBuf = lines.pop() ?? '';
+        for (const line of lines) {
+          if (line.startsWith('out_time_us=')) {
+            const us = Number(line.slice('out_time_us='.length));
+            if (Number.isFinite(us) && probeDurUs > 0) {
+              const pct = Math.max(0, Math.min(99, Math.round((us / probeDurUs) * 100)));
+              sendRecordingSaveProgress({ status: 'saving', encoder: codec, percent: pct });
+            }
+          }
+        }
+      });
+      child.stderr?.on('data', (chunk: Buffer) => {
+        stderrBuf += chunk.toString('utf8');
+        if (stderrBuf.length > 6000) stderrBuf = stderrBuf.slice(-3000);
+      });
+      child.on('error', (err) => resolve({ ok: false, stderr: err.message }));
+      child.on('close', (code) => resolve({ ok: code === 0, stderr: stderrBuf }));
+    });
+
+  if (ext === '.gif') {
+    sendRecordingSaveProgress({ status: 'saving', encoder: 'gif', percent: 0 });
+    const res = await runFfmpegWithProgress([
+      '-hide_banner', '-nostats', '-y', '-i', inputPath,
+      '-vf', `fps=${fps},scale=720:-1:flags=lanczos,split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse`,
+      '-loop', '0', '-progress', 'pipe:1', fullPath,
+    ], 'gif');
+    return res.ok ? { ok: true, encoder: 'gif' } : { ok: false, error: res.stderr.slice(-300) };
+  }
+
+  const scaleFilter =
+    settings?.resolution?.width && settings?.resolution?.height
+      ? `scale=${settings.resolution.width}:${settings.resolution.height}`
+      : null;
+
+  const candidates = hwAccelDisabled
+    ? ['libopenh264', 'h264_mf']
+    : getLgplH264EncoderChain(preferredCodec);
+
+  const errors: string[] = [];
+  for (const codec of candidates) {
+    sendRecordingSaveProgress({ status: 'saving', encoder: codec, percent: 0 });
+    const args = ['-hide_banner', '-nostats', '-y', '-i', inputPath, '-c:v', codec, '-pix_fmt', 'yuv420p', '-b:v', vBitrate];
+    if (scaleFilter) args.push('-vf', scaleFilter);
+    args.push('-c:a', 'aac', '-b:a', aBitrate, '-movflags', '+faststart', '-progress', 'pipe:1', fullPath);
+    const res = await runFfmpegWithProgress(args, codec);
+    if (res.ok) {
+      sendRecordingSaveProgress({ status: 'done', encoder: codec, percent: 100 });
+      return { ok: true, encoder: codec };
+    }
+    errors.push(`${codec}: ${res.stderr.trim().split(/\r?\n/).slice(-1)[0] || 'failed'}`);
+  }
+  sendRecordingSaveProgress({ status: 'error', error: errors.join(' | ') });
+  return { ok: false, error: `No working H.264 encoder found: ${errors.join(' | ')}` };
+}
+
+ipcMain.handle('recording:stream-start', async (_event, fullPath: string, settings?: any) => {
+  try {
+    if (activeStreamWriter) {
+      await activeStreamWriter.close();
+      activeStreamWriter = null;
+    }
+    const id = `rec-${Date.now()}`;
+    activeStreamWriter = createStreamingRecordingWriter({
+      id,
+      targetPath: fullPath,
+      recoveryDir: RECORDING_RECOVERY_DIR,
+      settings,
+    });
+    appLogger.info('recording:stream-start', 'Started disk-streamed recording', { id, fullPath });
+    return { ok: true, id, partialPath: activeStreamWriter.partialPath };
+  } catch (err) {
+    const msg = formatDiskError(err);
+    appLogger.error('recording:stream-start', msg, err);
+    return { ok: false, error: msg };
+  }
+});
+
+ipcMain.handle('recording:stream-chunk', async (_event, chunk: Uint8Array) => {
+  if (!activeStreamWriter) {
+    return { ok: false, error: 'No active recording stream.' };
+  }
+  const res = await activeStreamWriter.writeChunk(chunk);
+  if (!res.ok) {
+    appLogger.error('recording:stream-chunk', res.error || 'Chunk write failed');
+  }
+  return res;
+});
+
+ipcMain.handle('recording:stream-stop', async (_event, settings?: any) => {
+  const writer = activeStreamWriter;
+  activeStreamWriter = null;
+  if (!writer) {
+    return { ok: false, error: 'No active recording stream to finalize.' };
+  }
+  try {
+    await writer.close();
+    if (writer.getBytesWritten() === 0) {
+      writer.cleanupMeta();
+      return { ok: false, error: 'Recording produced 0 bytes.' };
+    }
+    isSavingRecording = true;
+    const res = await transcodePartialToFinal(writer.partialPath, writer.targetPath, settings);
+    isSavingRecording = false;
+    if (res.ok) {
+      try { fs.unlinkSync(writer.partialPath); } catch {}
+      writer.cleanupMeta();
+      appLogger.info('recording:stream-stop', `Finalized recording with ${res.encoder}`, {
+        targetPath: writer.targetPath,
+      });
+      return { ok: true, fullPath: writer.targetPath, encoder: res.encoder };
+    }
+    // Keep partialPath intact so the user never loses their recording!
+    appLogger.error('recording:stream-stop', res.error || 'Transcode failed; partial file preserved', {
+      partialPath: writer.partialPath,
+    });
+    return {
+      ok: false,
+      partialPath: writer.partialPath,
+      error: `${res.error}. Raw partial file preserved at "${writer.partialPath}".`,
+    };
+  } catch (err) {
+    const msg = formatDiskError(err);
+    isSavingRecording = false;
+    appLogger.error('recording:stream-stop', msg, err);
+    return { ok: false, partialPath: writer.partialPath, error: msg };
+  }
+});
+
+ipcMain.handle('recording:list-recoverable', async () => {
+  return listRecoverableRecordings(RECORDING_RECOVERY_DIR);
+});
+
+ipcMain.handle('recording:recover-partial', async (_event, id: string) => {
+  const items = listRecoverableRecordings(RECORDING_RECOVERY_DIR);
+  const item = items.find((x) => x.id === id);
+  if (!item) return { ok: false, error: 'Recoverable recording not found.' };
+
+  const recoveredPath = item.targetPath.replace(/\.[^.]+$/, '') + ' (Recovered).mp4';
+  const res = await transcodePartialToFinal(item.partialPath, recoveredPath, item.settings);
+  if (res.ok) {
+    discardRecoverableRecording(RECORDING_RECOVERY_DIR, id);
+    appLogger.info('recording:recover-partial', `Recovered recording to ${recoveredPath}`);
+    return { ok: true, fullPath: recoveredPath };
+  }
+  return {
+    ok: false,
+    error: `Could not recover into MP4 (${res.error}). Partial file remains at "${item.partialPath}".`,
+  };
+});
+
+ipcMain.handle('recording:discard-partial', async (_event, id: string) => {
+  discardRecoverableRecording(RECORDING_RECOVERY_DIR, id);
+  return { ok: true };
 });
