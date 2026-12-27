@@ -32,7 +32,7 @@ export interface Crop {
 // --------------------------------------------------------
 // SOURCES
 // --------------------------------------------------------
-export type SourceType = 'camera' | 'screen' | 'image' | 'text' | 'pdf' | 'powerpoint' | 'youtube' | 'lower-third' | 'time' | 'draw' | 'blur';
+export type SourceType = 'camera' | 'screen' | 'image' | 'text' | 'pdf' | 'powerpoint' | 'youtube' | 'web' | 'lower-third' | 'time' | 'draw' | 'blur';
 
 export interface BaseSource {
   id: string;
@@ -58,6 +58,11 @@ export interface CameraSource extends BaseSource {
 export interface ScreenSource extends BaseSource {
   type: 'screen';
   displayId: string;
+  captureMode?: 'display' | 'window' | 'area';
+  windowSourceId?: string;
+  areaNorm?: { x: number; y: number; w: number; h: number };
+  showCursor?: boolean;
+  captureAudio?: boolean;
 }
 
 export interface ImageSource extends BaseSource {
@@ -82,6 +87,11 @@ export interface YouTubeSource extends BaseSource {
   type: 'youtube';
   url: string;
   videoId: string;
+}
+
+export interface WebSource extends BaseSource {
+  type: 'web';
+  url: string;
 }
 
 export interface TextSource extends BaseSource {
@@ -195,7 +205,7 @@ export interface TimeSource extends BaseSource {
   isRunning?: boolean;
 }
 
-export type SceneSource = CameraSource | ScreenSource | ImageSource | TextSource | PdfSource | PowerPointSource | YouTubeSource | LowerThirdSource | TimeSource | DrawSource | BlurSource;
+export type SceneSource = CameraSource | ScreenSource | ImageSource | TextSource | PdfSource | PowerPointSource | YouTubeSource | WebSource | LowerThirdSource | TimeSource | DrawSource | BlurSource;
 
 // --------------------------------------------------------
 // SCENES
@@ -223,6 +233,8 @@ declare global {
       getCameras: () => Promise<CameraDevice[]>;
       getDisplays: () => Promise<DisplayDevice[]>;
       getScreenSourceId?: (displayId: string) => Promise<string | null>;
+      listWindows?: () => Promise<Array<{ id: string; name: string }>>;
+      selectScreenArea?: () => Promise<{ displayId: string; areaNorm: { x: number; y: number; w: number; h: number }; widthPx: number; heightPx: number } | null>;
       
       // We pass the specific source ID so we can route frames to the correct visual element
       startCamera: (deviceId: string, sourceId: string) => Promise<boolean>;
@@ -252,6 +264,12 @@ declare global {
       controlYouTube?: (sourceId: string, action: 'play' | 'pause' | 'mute' | 'unmute' | 'restart' | 'seek' | 'seekRelative' | 'volume' | 'speed' | 'loop' | 'goLive' | 'skipAd', value?: number | boolean) => Promise<void>;
       onYouTubeFrame?: (callback: (sourceId: string, jpegBytes: Uint8Array) => void) => () => void;
       onYouTubeStatus?: (callback: (sourceId: string, status: { currentTime: number; duration: number; seekStart: number; seekEnd: number; paused: boolean; muted: boolean; volume: number; playbackRate: number; loop: boolean; isLive: boolean; isAtLiveEdge: boolean; adShowing?: boolean }) => void) => () => void;
+      startWeb?: (sourceId: string, url: string) => Promise<boolean>;
+      stopWeb?: (sourceId: string) => Promise<void>;
+      controlWeb?: (sourceId: string, action: 'reload' | 'back' | 'forward' | 'mute' | 'unmute' | 'navigate', value?: string | boolean) => Promise<void>;
+      sendWebInput?: (sourceId: string, input: { type: string; nx?: number; ny?: number; button?: 'left' | 'right' | 'middle'; clickCount?: number; deltaX?: number; deltaY?: number; keyCode?: string; modifiers?: string[] }) => Promise<void>;
+      onWebFrame?: (callback: (sourceId: string, frameBytes: Uint8Array) => void) => () => void;
+      onWebStatus?: (callback: (sourceId: string, status: { url: string; title: string; canGoBack: boolean; canGoForward: boolean; muted: boolean; loading: boolean }) => void) => () => void;
       
       // Audio IPC
       getAudioInputDevices: () => Promise<AudioDevice[]>;

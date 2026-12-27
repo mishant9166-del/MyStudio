@@ -33,6 +33,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
   getDisplays: () => ipcRenderer.invoke('display:list'),
   getScreenSourceId: (displayId: string) => ipcRenderer.invoke('screen:get-source-id', displayId),
+  listWindows: () => ipcRenderer.invoke('screen:list-windows'),
+  selectScreenArea: () => ipcRenderer.invoke('screen:select-area'),
   
   // Capture Control
   startCamera: (deviceId: string, sourceId: string) => ipcRenderer.invoke('camera:start', deviceId, sourceId),
@@ -79,6 +81,27 @@ contextBridge.exposeInMainWorld('electronAPI', {
     };
     ipcRenderer.on('youtube:status', handler);
     return () => ipcRenderer.removeListener('youtube:status', handler);
+  },
+
+  startWeb: (sourceId: string, url: string) => ipcRenderer.invoke('web:start', sourceId, url),
+  stopWeb: (sourceId: string) => ipcRenderer.invoke('web:stop', sourceId),
+  controlWeb: (sourceId: string, action: string, value?: string | boolean) =>
+    ipcRenderer.invoke('web:control', sourceId, action, value),
+  sendWebInput: (sourceId: string, input: any) =>
+    ipcRenderer.invoke('web:input', sourceId, input),
+  onWebFrame: (callback: (sourceId: string, frameBytes: Uint8Array) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, sourceId: string, frameBytes: Uint8Array) => {
+      callback(sourceId, frameBytes);
+    };
+    ipcRenderer.on('web:frame', handler);
+    return () => ipcRenderer.removeListener('web:frame', handler);
+  },
+  onWebStatus: (callback: (sourceId: string, status: any) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, sourceId: string, status: any) => {
+      callback(sourceId, status);
+    };
+    ipcRenderer.on('web:status', handler);
+    return () => ipcRenderer.removeListener('web:status', handler);
   },
 
   // --- Audio IPC ---

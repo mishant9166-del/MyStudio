@@ -74,11 +74,13 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({ x, y, items, onClose, 
     }
   }, [x, y]);
 
+  const isSubmenu = className.includes('!relative');
+
   const menuContent = (
     <div
       ref={menuRef}
-      className={`fixed z-[9999] bg-white dark:bg-[#1B1D21] border border-slate-200/90 dark:border-[#2A2D34] shadow-2xl rounded-xl py-1.5 px-1.5 min-w-[228px] text-[12.5px] text-slate-700 dark:text-slate-200 overflow-y-auto overflow-x-hidden scrollbar-thin animate-dropdown-in ${className}`}
-      style={{ left: position.x, top: position.y, maxHeight: 'calc(100vh - 10px)' }}
+      className={`fixed z-[9999] bg-white dark:bg-[#1B1D21] border border-slate-200/90 dark:border-[#2A2D34] shadow-2xl rounded-xl py-1.5 px-1.5 min-w-[228px] max-w-[320px] text-[12.5px] text-slate-700 dark:text-slate-200 overflow-y-auto overflow-x-hidden scrollbar-thin animate-dropdown-in ${className}`}
+      style={isSubmenu ? { maxHeight: 'calc(100vh - 20px)' } : { left: position.x, top: position.y, maxHeight: 'calc(100vh - 10px)' }}
       onContextMenu={(e) => e.preventDefault()} // Prevent native context menu from opening on top
     >
       {items.map((item, index) => {
@@ -153,7 +155,10 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({ x, y, items, onClose, 
             {hasSubmenu && isActive && activeSubmenu && (
               <div 
                 className="fixed z-[10000]"
-                style={{ left: activeSubmenu.rect.right - 2, top: activeSubmenu.rect.top }}
+                style={{
+                  left: Math.min(activeSubmenu.rect.right - 2, window.innerWidth - 240),
+                  top: Math.max(8, Math.min(activeSubmenu.rect.top, window.innerHeight - 280))
+                }}
                 onMouseEnter={() => {
                   if (hoverTimer.current) clearTimeout(hoverTimer.current);
                 }}
