@@ -560,8 +560,143 @@ class AudioEngine {
     this.onTrackEndedCallback = callback;
   }
 
+  // External per-source audio channels (Video elements, YouTube/Web WebFrameMain, optional Desktop loopback)
+  private externalChannels = new Map<
+    string,
+    {
+      node: AudioNode;
+      gain: GainNode;
+      stream?: MediaStream;
+      volumeDb: number;
+      muted: boolean;
+      label: string;
+    }
+  >();
+  private externalChangeListeners = new Set<() => void>();
+
+  private notifyExternalChanged(): void {
+    this.externalChangeListeners.forEach((cb) => {
+      try { cb(); } catch {}
+    });
+  }
+
+  public onExternalInputsChange(cb: () => void): () => void {
+    this.externalChangeListeners.add(cb);
+    return () => this.externalChangeListeners.delete(cb);
+  }
+
+  public listExternalInputs(): Array<{ sourceId: string; label: string; volumeDb: number; muted: boolean }> {
+    return Array.from(this.externalChannels.entries()).map(([sourceId, ch]) => ({
+      sourceId,
+      label: ch.label,
+      volumeDb: ch.volumeDb,
+      muted: ch.muted,
+    }));
+  }
+
+  private dbToLinear(db: number): number {
+    if (db <= -60) return 0;
+    return Math.pow(10, db / 20);
+  }
+
+  public addExternalStreamInput(
+    sourceId: string,
+    stream: MediaStream,
+    volumeDb = 0,
+    muted = false,
+    options?: { monitor?: boolean; label?: string }
+  ): boolean {
+    const audioTracks = stream.getAudioTracks();
+    if (audioTracks.length === 0) return false;
+    this.removeExternalInput(sourceId);
+    const ctx = this.getAudioContext();
+    if (!this.masterGain) return false;
+
+    const node = ctx.createMediaStreamSource(stream);
+    const gain = ctx.createGain();
+    gain.gain.value = muted ? 0 : this.dbToLinear(volumeDb);
+    node.connect(gain);
+    // Connect to masterGain (recording/stream mix) EXACTLY ONCE
+    gain.connect(this.masterGain);
+    // When enableLocalEcho is false, optionally monitor directly to speakers/headphones
+    // WITHOUT feeding back into masterGain (so user hears it live, recorded once).
+    if (options?.monitor) {
+      gain.connect(ctx.destination);
+    }
+    this.externalChannels.set(sourceId, {
+      node,
+      gain,
+      stream,
+      volumeDb,
+      muted,
+      label: options?.label || sourceId,
+    });
+    this.notifyExternalChanged();
+    return true;
+  }
+
+  public addMediaElementInput(
+    sourceId: string,
+    element: HTMLMediaElement,
+    volumeDb = 0,
+    muted = false,
+    label?: string
+  ): boolean {
+    if (this.externalChannels.has(sourceId)) return true;
+    const ctx = this.getAudioContext();
+    if (!this.masterGain) return false;
+    try {
+      const node = ctx.createMediaElementSource(element);
+      const gain = ctx.createGain();
+      gain.gain.value = muted ? 0 : this.dbToLinear(volumeDb);
+      node.connect(gain);
+      gain.connect(this.masterGain);
+      gain.connect(ctx.destination);
+      this.externalChannels.set(sourceId, {
+        node,
+        gain,
+        volumeDb,
+        muted,
+        label: label || sourceId,
+      });
+      this.notifyExternalChanged();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  public setExternalInputVolume(sourceId: string, volumeDb: number): void {
+    const ch = this.externalChannels.get(sourceId);
+    if (!ch) return;
+    ch.volumeDb = volumeDb;
+    ch.gain.gain.value = ch.muted ? 0 : this.dbToLinear(volumeDb);
+    this.notifyExternalChanged();
+  }
+
+  public setExternalInputMute(sourceId: string, muted: boolean): void {
+    const ch = this.externalChannels.get(sourceId);
+    if (!ch) return;
+    ch.muted = muted;
+    ch.gain.gain.value = muted ? 0 : this.dbToLinear(ch.volumeDb);
+    this.notifyExternalChanged();
+  }
+
+  public removeExternalInput(sourceId: string): void {
+    const ch = this.externalChannels.get(sourceId);
+    if (!ch) return;
+    try { ch.node.disconnect(); } catch {}
+    try { ch.gain.disconnect(); } catch {}
+    if (ch.stream) {
+      ch.stream.getTracks().forEach((t) => t.stop());
+    }
+    this.externalChannels.delete(sourceId);
+    this.notifyExternalChanged();
+  }
+
   public destroy() {
     this.inputs.forEach((_, id) => this.removeInput(id));
+    Array.from(this.externalChannels.keys()).forEach((id) => this.removeExternalInput(id));
     if (this.ctx) {
       try {
         this.ctx.close();
