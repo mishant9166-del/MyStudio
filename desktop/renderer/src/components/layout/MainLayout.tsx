@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { Layers, AudioLines, VolumeX, History, LayoutGrid, SquareUserRound, SlidersHorizontal, SquarePen, Info } from 'lucide-react';
 import { useAudio } from '../../context/AudioContext';
 import { useLanguage } from '../../context/LanguageContext';
+import { useAiCopilot } from '../../ai/useAiCopilot';
 
 export type SidebarTab = 'presets' | 'effects' | 'time' | 'background' | 'sources' | 'audio' | 'settings' | 'streaming' | 'vcam' | 'lowerthirds' | 'magic' | 'gallery' | 'arrangement' | null;
 
@@ -133,6 +134,7 @@ export const MainLayout: React.FC<{
   leftPanel: React.ReactNode;
   leftActiveTab: SidebarTab;
   onLeftTabChange: (tab: SidebarTab) => void;
+  rightPanel?: React.ReactNode;
 }> = ({
   header,
   preview,
@@ -141,10 +143,69 @@ export const MainLayout: React.FC<{
   leftPanel,
   leftActiveTab,
   onLeftTabChange,
+  rightPanel,
 }) => {
   const { state: audioState } = useAudio();
+  const { isOpen: rightOpen, setIsOpen: setRightOpen } = useAiCopilot();
+  const DEFAULT_RIGHT_WIDTH = 305;
+  const MIN_RIGHT_WIDTH = 280;
+  const [rightWidth, setRightWidth] = useState<number>(DEFAULT_RIGHT_WIDTH);
+  const latestRightWidthRef = useRef<number>(DEFAULT_RIGHT_WIDTH);
+  const [isResizingRight, setIsResizingRight] = useState(false);
+  const rightResizeRef = useRef<{ startX: number; startWidth: number } | null>(null);
   const [isScenesVisible, setIsScenesVisible] = useState(false);
   const hideScenesTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    if (!isResizingRight) return;
+    const stopResize = () => {
+      const finalWidth = latestRightWidthRef.current;
+      rightResizeRef.current = null;
+      setIsResizingRight(false);
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+      if (finalWidth < 140) {
+        setRightOpen(false);
+        latestRightWidthRef.current = DEFAULT_RIGHT_WIDTH;
+        setRightWidth(DEFAULT_RIGHT_WIDTH);
+      } else if (finalWidth < MIN_RIGHT_WIDTH) {
+        latestRightWidthRef.current = MIN_RIGHT_WIDTH;
+        setRightWidth(MIN_RIGHT_WIDTH);
+      }
+    };
+    const handlePointerMove = (e: PointerEvent) => {
+      if (!rightResizeRef.current) return;
+      const delta = rightResizeRef.current.startX - e.clientX;
+      const rawNext = rightResizeRef.current.startWidth + delta;
+      const maxWidth = Math.max(420, Math.min(780, Math.floor(window.innerWidth * 0.65)));
+      const next = Math.max(0, Math.min(maxWidth, rawNext));
+      latestRightWidthRef.current = next;
+      if (next > 0) {
+        setRightOpen(true);
+      }
+      setRightWidth(next);
+    };
+    document.body.style.cursor = 'col-resize';
+    document.body.style.userSelect = 'none';
+    window.addEventListener('pointermove', handlePointerMove);
+    window.addEventListener('pointerup', stopResize);
+    window.addEventListener('pointercancel', stopResize);
+    return () => {
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', stopResize);
+      window.removeEventListener('pointercancel', stopResize);
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+    };
+  }, [isResizingRight]);
+
+  const startRightResize = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const initialWidth = rightOpen ? rightWidth : 0;
+    latestRightWidthRef.current = initialWidth;
+    rightResizeRef.current = { startX: e.clientX, startWidth: initialWidth };
+    setIsResizingRight(true);
+  };
 
   const showScenes = () => {
     if (hideScenesTimerRef.current) {
@@ -245,6 +306,46 @@ export const MainLayout: React.FC<{
           </div>
 
         </div>
+
+        {/* Docked Right AI Sidebar Frame (default 305px, manually resizable from 0px) */}
+        {rightPanel && (
+          <>
+            <div className="relative w-0 z-[60] shrink-0">
+              <div
+                role="separator"
+                aria-orientation="vertical"
+                data-ai-sidebar-resize="true"
+                title={rightOpen ? 'Drag to resize sidebar (double-click to reset)' : 'Drag left to open MyStudio AI'}
+                onPointerDown={startRightResize}
+                onDoubleClick={() => {
+                  if (!rightOpen) setRightOpen(true);
+                  setRightWidth(DEFAULT_RIGHT_WIDTH);
+                }}
+                className="group absolute -left-2 top-0 bottom-0 w-2.5 cursor-col-resize flex items-stretch justify-end"
+              >
+                <div
+                  className={`w-[2px] h-full transition-colors ${
+                    isResizingRight
+                      ? 'bg-[#0095F6]'
+                      : 'bg-transparent group-hover:bg-[#0095F6]/70'
+                  }`}
+                />
+              </div>
+            </div>
+            <aside
+              style={{ width: rightOpen ? `${rightWidth}px` : '0px' }}
+              className={`relative ${
+                rightOpen ? 'border-l' : 'border-none'
+              } overflow-hidden bg-white dark:bg-[#1B1D21] border-slate-200 dark:border-[#2A2D34] z-20 flex flex-col shrink-0 ${
+                isResizingRight ? 'transition-none' : 'transition-[width] duration-300 ease-out'
+              }`}
+            >
+              <div style={{ width: `${Math.max(MIN_RIGHT_WIDTH, rightWidth)}px` }} className="relative z-10 h-full flex flex-col">
+                {rightPanel}
+              </div>
+            </aside>
+          </>
+        )}
 
       </div>
     </div>

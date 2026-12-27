@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { PanelContainer } from '../ui/PanelComponents';
 import { Copy, MonitorPlay, Image as ImageIcon, Search, Plus, Equal, LayoutGrid, Aperture, X, Trash2, Check, ChevronLeft, ChevronRight, Play } from 'lucide-react';
 import { useLanguage } from '../../context/LanguageContext';
@@ -263,6 +264,29 @@ export const GalleryPanel = () => {
 
   const [universalViewer, setUniversalViewer] = useState<{items: MediaFile[], index: number} | null>(null);
 
+  const handleMediaDragStart = (
+    e: React.DragEvent,
+    media: MediaFile,
+    fallbackKind: 'image' | 'video'
+  ) => {
+    const isVideo =
+      media.type === 'video' ||
+      Boolean(media.duration) ||
+      /\.(mp4|webm|mkv|mov|flv)$/i.test(media.path || media.name);
+    const kind: 'image' | 'video' = isVideo ? 'video' : fallbackKind;
+    e.dataTransfer.effectAllowed = 'copy';
+    e.dataTransfer.setData(
+      'application/x-mystudio-gallery-media',
+      JSON.stringify({
+        name: media.name,
+        path: media.path,
+        kind,
+        previewUrl: media.dataUrl || '',
+        duration: media.duration || '',
+      })
+    );
+  };
+
   useEffect(() => {
     if (!universalViewer) return;
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -476,13 +500,18 @@ export const GalleryPanel = () => {
                 filteredAlbumMedia.map((media, idx) => {
                   const isVideo = media.type === 'video';
                   return (
-                    <div key={media.path + idx} className="flex flex-col group">
+                    <div
+                      key={media.path + idx}
+                      draggable
+                      onDragStart={(e) => handleMediaDragStart(e, media, isVideo ? 'video' : 'image')}
+                      className="flex flex-col group"
+                    >
                       <div 
                         onClick={() => setUniversalViewer({ items: albumMedia, index: idx })}
                         className={`w-full bg-[#333C44] rounded-[4px] border border-slate-200 relative overflow-hidden flex items-center justify-center transition-all cursor-pointer hover:border-[#00B4FF] ${viewMode === 'grid' ? 'h-20' : 'h-32'}`}
                       >
                         {media.dataUrl ? (
-                          <img src={media.dataUrl} alt={media.name} className="w-full h-full object-cover group-hover:scale-105 transition-transform" />
+                          <img src={media.dataUrl} alt={media.name} draggable={false} className="w-full h-full object-cover group-hover:scale-105 transition-transform" />
                         ) : (
                           isVideo ? <MonitorPlay className="w-8 h-8 text-[#88a8ba] group-hover:scale-110 transition-transform" strokeWidth={1.5} /> : <ImageIcon className="w-6 h-6 text-slate-500 animate-pulse" />
                         )}
@@ -538,13 +567,18 @@ export const GalleryPanel = () => {
             <div className={`px-3 mt-1 pb-4 ${viewMode === 'grid' ? 'grid grid-cols-2 gap-2' : 'flex flex-col space-y-3'}`}>
               {filteredRecordings.length > 0 ? (
                 filteredRecordings.map((rec, idx) => (
-                  <div key={rec.path + idx} className="flex flex-col group">
+                  <div
+                    key={rec.path + idx}
+                    draggable
+                    onDragStart={(e) => handleMediaDragStart(e, rec, 'video')}
+                    className="flex flex-col group"
+                  >
                     <div 
                       onClick={() => setUniversalViewer({ items: filteredRecordings, index: idx })}
                       className={`w-full bg-[#333C44] rounded-[4px] border border-slate-200 relative overflow-hidden flex items-center justify-center transition-all cursor-pointer hover:border-[#00B4FF] ${viewMode === 'grid' ? 'h-20' : 'h-32'}`}
                     >
                       {(rec as any).dataUrl ? (
-                        <img src={(rec as any).dataUrl} alt="Thumbnail" className="w-full h-full object-cover group-hover:scale-105 transition-transform" />
+                        <img src={(rec as any).dataUrl} alt="Thumbnail" draggable={false} className="w-full h-full object-cover group-hover:scale-105 transition-transform" />
                       ) : (
                         <MonitorPlay className="w-8 h-8 text-[#88a8ba] group-hover:scale-110 transition-transform" strokeWidth={1.5} />
                       )}
@@ -626,13 +660,18 @@ export const GalleryPanel = () => {
             <div className={`px-3 mt-1 pb-4 ${viewMode === 'grid' ? 'grid grid-cols-2 gap-2' : 'flex flex-col space-y-3'}`}>
               {filteredSnapshots.length > 0 ? (
                 filteredSnapshots.map((snap, idx) => (
-                  <div key={snap.path + idx} className="flex flex-col group">
+                  <div
+                    key={snap.path + idx}
+                    draggable
+                    onDragStart={(e) => handleMediaDragStart(e, snap, 'image')}
+                    className="flex flex-col group"
+                  >
                     <div 
                       onClick={() => setUniversalViewer({ items: filteredSnapshots, index: idx })}
                       className={`w-full bg-[#333C44] rounded-[4px] border border-slate-200 relative overflow-hidden flex items-center justify-center transition-all cursor-pointer hover:border-[#00B4FF] ${viewMode === 'grid' ? 'h-20' : 'h-32'}`}
                     >
                       {snap.dataUrl ? (
-                        <img src={snap.dataUrl} alt={snap.name} className="w-full h-full object-cover group-hover:scale-105 transition-transform" />
+                        <img src={snap.dataUrl} alt={snap.name} draggable={false} className="w-full h-full object-cover group-hover:scale-105 transition-transform" />
                       ) : (
                         <ImageIcon className="w-6 h-6 text-slate-500 animate-pulse" />
                       )}
@@ -735,14 +774,14 @@ export const GalleryPanel = () => {
         </div>
       )}
 
-      {/* Universal Media Viewer Modal */}
-      {universalViewer !== null && universalViewer.items[universalViewer.index] && (
+      {/* Universal Media Viewer Modal (portaled to document.body so it stays centered over the whole window, never trapped inside the left sidebar) */}
+      {universalViewer !== null && universalViewer.items[universalViewer.index] && createPortal(
         <div 
-          className="fixed inset-0 z-[999999] flex items-center justify-center bg-transparent p-4 animate-in fade-in duration-200"
+          className="fixed inset-0 z-[999999] flex items-center justify-center bg-black/45 p-4 animate-in fade-in duration-200"
           onClick={() => setUniversalViewer(null)}
         >
           <div 
-            className="w-[700px] h-[400px] bg-black rounded-xl shadow-2xl flex flex-col ring-1 ring-white/10 overflow-hidden relative group"
+            className="w-[700px] max-w-[90vw] h-[420px] max-h-[82vh] bg-black rounded-xl shadow-2xl flex flex-col ring-1 ring-white/10 overflow-hidden relative group"
             onClick={(e) => e.stopPropagation()} 
           >
             <div className="absolute top-0 left-0 right-0 p-4 bg-gradient-to-b from-black/80 to-transparent z-40 flex items-center justify-between opacity-0 group-hover:opacity-100 transition-opacity">
@@ -832,11 +871,12 @@ export const GalleryPanel = () => {
               </button>
             )}
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* Create New Album Modal */}
-      {showCreateAlbum && (
+      {showCreateAlbum && createPortal(
         <div className="fixed inset-0 z-[999999] flex items-center justify-center bg-slate-900/40 p-4 animate-in fade-in duration-200">
           <div className="bg-white w-full max-w-[300px] rounded-xl shadow-2xl overflow-hidden">
             <div className="p-5 flex flex-col">
@@ -874,7 +914,8 @@ export const GalleryPanel = () => {
               </div>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       <div className="h-8"></div>

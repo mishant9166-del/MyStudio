@@ -753,7 +753,6 @@ app.post('/v1/verify-license', async (req, res) => {
             console.log(`[VERIFY] Device ${device_id} - Status: Active`);
             return res.json({ status: 'Active', account_status: 'Active', ...basePlanInfo, ...userMeta });
         } else if (licenses.length === 0) {
-            console.log(`[VERIFY] Device ${device_id} - Status: No License`);
             return res.json({ status: 'No License', account_status: 'Active', ...basePlanInfo, ...userMeta });
         } else {
             console.log(`[VERIFY] Device ${device_id} - Status: Inactive (No active licenses)`);

@@ -11,8 +11,11 @@ import {
 import { 
   X, Info, HelpCircle, User, Award, Image as ImageIcon, Video, Camera, 
   Volume2, Globe, Gamepad2, Monitor, Radio, Server, Cctv, PersonStanding, 
-  Keyboard, AppWindow, Plus, Search, RefreshCw, LogOut, Pencil
+  Keyboard, AppWindow, Plus, Search, RefreshCw, LogOut, Pencil,
+  Bot, Sparkles, Sun, Eye, Focus, Captions, ScrollText, ListOrdered, FileText, Scissors
 } from 'lucide-react';
+import { useAiCopilot } from '../../ai/useAiCopilot';
+import type { AiSmartPreset, AutoFrameStrength } from '../../ai/aiVisualState';
 
 interface LicenseStatusInfo {
   status: string;
@@ -38,6 +41,7 @@ const TAB_GROUPS = [
       { id: 'general', label: 'General', icon: AppWindow },
       { id: 'account', label: 'Account', icon: User },
       { id: 'subscriptions', label: 'Subscriptions', icon: Award },
+      { id: 'chatbot', label: 'Chatbot', icon: Bot },
     ],
   },
   {
@@ -71,6 +75,21 @@ const TAB_GROUPS = [
 export const SettingsModal = ({ onClose, onOpenAuth, initialTab = 'general', user, externalLicenseInfo, onRefreshLicense, onSuccess }: Props) => {
   const { language, setLanguage, t } = useLanguage();
   const [activeTab, setActiveTab] = useState(initialTab);
+
+  useEffect(() => {
+    setActiveTab(initialTab);
+  }, [initialTab]);
+
+  const {
+    aiVisual,
+    updateAiVisual,
+    applySmartPreset,
+    teleprompter,
+    setTeleprompter,
+    openCreatorSuite,
+    voiceReplyEnabled,
+    setVoiceReplyEnabled,
+  } = useAiCopilot();
   const [searchQuery, setSearchQuery] = useState('');
   const [accountEmail, setAccountEmail] = useState('');
   const [accountPassword, setAccountPassword] = useState('');
@@ -2433,6 +2452,349 @@ export const SettingsModal = ({ onClose, onOpenAuth, initialTab = 'general', use
               </div>
             </div>
           )}
+          {/* Chatbot Tab */}
+          {activeTab === 'chatbot' && (
+            <div className="space-y-6">
+              <div>
+                <h2 className="text-lg font-semibold text-slate-900">Chatbot</h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Configure MyStudio AI voice replies, Smart Cam presets, overlays, and creator tools
+                </p>
+              </div>
+
+              {/* 1-Click Studio Modes */}
+              <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-1.5">
+                      <Sparkles className="w-4 h-4 text-blue-600" />
+                      1-Click Studio Modes
+                    </h3>
+                    <p className="text-xs text-slate-500">Apply coordinated framing, lighting, and overlay presets</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => applySmartPreset('none')}
+                    className="text-xs font-medium text-slate-500 hover:text-slate-800 px-2.5 py-1 rounded-lg border border-slate-200 hover:bg-slate-50 transition-colors cursor-pointer"
+                  >
+                    Reset All
+                  </button>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  {(
+                    [
+                      { id: 'podcast', label: 'Podcast', desc: 'Auto-frame + key-light + soft focus' },
+                      { id: 'lowlight', label: 'Low-Light Fix', desc: 'Strong key-light + eye catchlight' },
+                      { id: 'presentation', label: 'Presentation', desc: 'Subtle frame + live captions' },
+                      { id: 'shorts_ready', label: 'Shorts 9:16', desc: 'Tight center track + captions' },
+                    ] as { id: AiSmartPreset; label: string; desc: string }[]
+                  ).map((p) => {
+                    const active = aiVisual.smartPreset === p.id;
+                    return (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => applySmartPreset(active ? 'none' : p.id)}
+                        className={`p-2.5 rounded-lg border text-left transition-all cursor-pointer ${
+                          active
+                            ? 'bg-blue-50 border-blue-500 text-blue-900 ring-1 ring-blue-500/20'
+                            : 'bg-slate-50/70 border-slate-200 hover:bg-slate-100/70 text-slate-700'
+                        }`}
+                      >
+                        <div className="text-xs font-semibold">{p.label}</div>
+                        <div className="text-[11px] text-slate-500 mt-0.5">{p.desc}</div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Smart Cam, Overlays & Voice */}
+              <div className="bg-white border border-slate-200 rounded-xl divide-y divide-slate-100">
+                {/* Spoken Replies */}
+                <div className="p-4 flex items-center justify-between gap-4">
+                  <div className="flex items-start gap-3">
+                    <Volume2 className="w-4 h-4 text-slate-500 mt-0.5 shrink-0" />
+                    <div>
+                      <div className="text-sm font-medium text-slate-900">Spoken Replies on Voice Commands</div>
+                      <div className="text-xs text-slate-500">Speak assistant answers aloud when triggered by voice</div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={voiceReplyEnabled}
+                    onClick={() => setVoiceReplyEnabled(!voiceReplyEnabled)}
+                    className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors ${
+                      voiceReplyEnabled ? 'bg-blue-600' : 'bg-slate-200'
+                    }`}
+                  >
+                    <span
+                      className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
+                        voiceReplyEnabled ? 'translate-x-4' : 'translate-x-0'
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                {/* AI Auto-Framing */}
+                <div className="p-4 space-y-2.5">
+                  <div className="flex items-center justify-between gap-4">
+                    <div className="flex items-start gap-3">
+                      <Focus className="w-4 h-4 text-slate-500 mt-0.5 shrink-0" />
+                      <div>
+                        <div className="text-sm font-medium text-slate-900">AI Auto-Framing (Center Stage)</div>
+                        <div className="text-xs text-slate-500">Smooth digital pan & zoom to keep the speaker centered</div>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={aiVisual.autoFraming}
+                      onClick={() => updateAiVisual({ autoFraming: !aiVisual.autoFraming })}
+                      className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors ${
+                        aiVisual.autoFraming ? 'bg-blue-600' : 'bg-slate-200'
+                      }`}
+                    >
+                      <span
+                        className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
+                          aiVisual.autoFraming ? 'translate-x-4' : 'translate-x-0'
+                        }`}
+                      />
+                    </button>
+                  </div>
+                  {aiVisual.autoFraming && (
+                    <div className="pl-7 flex items-center gap-2">
+                      <span className="text-xs text-slate-500">Tightness:</span>
+                      {(['subtle', 'medium', 'tight'] as AutoFrameStrength[]).map((s) => (
+                        <button
+                          key={s}
+                          type="button"
+                          onClick={() => updateAiVisual({ autoFramingStrength: s })}
+                          className={`px-2.5 py-1 rounded-md text-xs font-medium capitalize transition-colors cursor-pointer ${
+                            aiVisual.autoFramingStrength === s
+                              ? 'bg-blue-600 text-white'
+                              : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                          }`}
+                        >
+                          {s}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Virtual Studio Key-Light */}
+                <div className="p-4 space-y-2.5">
+                  <div className="flex items-center justify-between gap-4">
+                    <div className="flex items-start gap-3">
+                      <Sun className="w-4 h-4 text-slate-500 mt-0.5 shrink-0" />
+                      <div>
+                        <div className="text-sm font-medium text-slate-900">Virtual Studio Key-Light</div>
+                        <div className="text-xs text-slate-500">Enhance facial exposure and warmth in low-light rooms</div>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={aiVisual.relighting}
+                      onClick={() => updateAiVisual({ relighting: !aiVisual.relighting })}
+                      className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors ${
+                        aiVisual.relighting ? 'bg-blue-600' : 'bg-slate-200'
+                      }`}
+                    >
+                      <span
+                        className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
+                          aiVisual.relighting ? 'translate-x-4' : 'translate-x-0'
+                        }`}
+                      />
+                    </button>
+                  </div>
+                  {aiVisual.relighting && (
+                    <div className="pl-7 flex items-center gap-3">
+                      <span className="text-xs text-slate-500 w-16">Intensity</span>
+                      <input
+                        type="range"
+                        min={10}
+                        max={100}
+                        value={aiVisual.relightingIntensity}
+                        onChange={(e) => updateAiVisual({ relightingIntensity: Number(e.target.value) })}
+                        className="flex-1 max-w-xs accent-blue-600 cursor-pointer"
+                      />
+                      <span className="text-xs font-medium text-slate-700 w-9 text-right">
+                        {aiVisual.relightingIntensity}%
+                      </span>
+                    </div>
+                  )}
+                </div>
+
+                {/* Eye-Contact Catchlight */}
+                <div className="p-4 flex items-center justify-between gap-4">
+                  <div className="flex items-start gap-3">
+                    <Eye className="w-4 h-4 text-slate-500 mt-0.5 shrink-0" />
+                    <div>
+                      <div className="text-sm font-medium text-slate-900">Eye-Contact Catchlight</div>
+                      <div className="text-xs text-slate-500">Subtle upper-face illumination for natural eye clarity</div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={aiVisual.eyeContactGlow}
+                    onClick={() => updateAiVisual({ eyeContactGlow: !aiVisual.eyeContactGlow })}
+                    className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors ${
+                      aiVisual.eyeContactGlow ? 'bg-blue-600' : 'bg-slate-200'
+                    }`}
+                  >
+                    <span
+                      className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
+                        aiVisual.eyeContactGlow ? 'translate-x-4' : 'translate-x-0'
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                {/* Soft Portrait Focus */}
+                <div className="p-4 flex items-center justify-between gap-4">
+                  <div className="flex items-start gap-3">
+                    <Camera className="w-4 h-4 text-slate-500 mt-0.5 shrink-0" />
+                    <div>
+                      <div className="text-sm font-medium text-slate-900">Soft Portrait Focus</div>
+                      <div className="text-xs text-slate-500">Gentle skin soften and subtle edge vignette</div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={aiVisual.portraitFocusBlur || aiVisual.skinSmooth}
+                    onClick={() => {
+                      const next = !(aiVisual.portraitFocusBlur || aiVisual.skinSmooth);
+                      updateAiVisual({ portraitFocusBlur: next, skinSmooth: next, smartPreset: 'none' });
+                    }}
+                    className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors ${
+                      aiVisual.portraitFocusBlur || aiVisual.skinSmooth ? 'bg-blue-600' : 'bg-slate-200'
+                    }`}
+                  >
+                    <span
+                      className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
+                        aiVisual.portraitFocusBlur || aiVisual.skinSmooth ? 'translate-x-4' : 'translate-x-0'
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                {/* Live Captions & Translation */}
+                <div className="p-4 flex items-center justify-between gap-4">
+                  <div className="flex items-start gap-3">
+                    <Captions className="w-4 h-4 text-slate-500 mt-0.5 shrink-0" />
+                    <div>
+                      <div className="text-sm font-medium text-slate-900">Live Captions & Translation</div>
+                      <div className="text-xs text-slate-500">Real-time multilingual subtitles on preview & burn-in</div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={aiVisual.liveCaptions}
+                    onClick={() => updateAiVisual({ liveCaptions: !aiVisual.liveCaptions })}
+                    className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors ${
+                      aiVisual.liveCaptions ? 'bg-blue-600' : 'bg-slate-200'
+                    }`}
+                  >
+                    <span
+                      className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
+                        aiVisual.liveCaptions ? 'translate-x-4' : 'translate-x-0'
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                {/* Voice-Synced Teleprompter */}
+                <div className="p-4 flex items-center justify-between gap-4">
+                  <div className="flex items-start gap-3">
+                    <ScrollText className="w-4 h-4 text-slate-500 mt-0.5 shrink-0" />
+                    <div>
+                      <div className="text-sm font-medium text-slate-900">Voice-Synced Teleprompter</div>
+                      <div className="text-xs text-slate-500">Floating script overlay that scrolls at speaking pace</div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={teleprompter.open}
+                    onClick={() => setTeleprompter({ open: !teleprompter.open })}
+                    className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors ${
+                      teleprompter.open ? 'bg-blue-600' : 'bg-slate-200'
+                    }`}
+                  >
+                    <span
+                      className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
+                        teleprompter.open ? 'translate-x-4' : 'translate-x-0'
+                      }`}
+                    />
+                  </button>
+                </div>
+              </div>
+
+              {/* Creator Tools */}
+              <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
+                <div>
+                  <h3 className="text-sm font-semibold text-slate-900">Creator Tools</h3>
+                  <p className="text-xs text-slate-500">Post-recording AI workflows powered by Gemini</p>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      openCreatorSuite('chapters', false);
+                    }}
+                    className="p-3 rounded-lg border border-slate-200 hover:border-blue-400 hover:bg-blue-50/40 text-left transition-colors cursor-pointer"
+                  >
+                    <ListOrdered className="w-4 h-4 text-blue-600 mb-1.5" />
+                    <div className="text-xs font-semibold text-slate-900">Auto YouTube Chapters</div>
+                    <div className="text-[11px] text-slate-500 mt-0.5">Timestamped chapters</div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      openCreatorSuite('notes', false);
+                    }}
+                    className="p-3 rounded-lg border border-slate-200 hover:border-blue-400 hover:bg-blue-50/40 text-left transition-colors cursor-pointer"
+                  >
+                    <FileText className="w-4 h-4 text-blue-600 mb-1.5" />
+                    <div className="text-xs font-semibold text-slate-900">Meeting / Lecture Notes</div>
+                    <div className="text-[11px] text-slate-500 mt-0.5">Markdown & PDF notes</div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      openCreatorSuite('shorts', false);
+                    }}
+                    className="p-3 rounded-lg border border-slate-200 hover:border-blue-400 hover:bg-blue-50/40 text-left transition-colors cursor-pointer"
+                  >
+                    <Scissors className="w-4 h-4 text-blue-600 mb-1.5" />
+                    <div className="text-xs font-semibold text-slate-900">AI Highlights & 9:16 Shorts</div>
+                    <div className="text-[11px] text-slate-500 mt-0.5">Extract vertical clips</div>
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    openCreatorSuite('shorts', true);
+                  }}
+                  className="w-full py-2.5 px-4 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  Analyze Latest Recording Now
+                </button>
+              </div>
+            </div>
+          )}
+
           </div>
         </div>
       </div>

@@ -295,6 +295,94 @@ contextBridge.exposeInMainWorld('electronAPI', {
   listAlbumMedia: (albumName: string) => ipcRenderer.invoke('app:list-album-media', albumName),
 
   // ----------------------------------------------------
+  // AI COPILOT
+  // ----------------------------------------------------
+  aiGetStatus: () => ipcRenderer.invoke('ai:get-status'),
+  aiWarmUp: () => ipcRenderer.invoke('ai:warm-up'),
+  aiSaveKey: (apiKey: string) => ipcRenderer.invoke('ai:save-key', apiKey),
+  aiClearKey: () => ipcRenderer.invoke('ai:clear-key'),
+  aiRunInteraction: (payload: any) => ipcRenderer.invoke('ai:run-interaction', payload),
+  aiCancelInteraction: (requestId?: string) => ipcRenderer.invoke('ai:cancel-interaction', requestId),
+  onAiStreamDelta: (callback: (data: { requestId: string; textDelta: string }) => void) => {
+    const listener = (_event: any, data: { requestId: string; textDelta: string }) => callback(data);
+    ipcRenderer.on('ai:stream-delta', listener);
+    return () => ipcRenderer.removeListener('ai:stream-delta', listener);
+  },
+  aiSpeak: (text: string, voice?: string) => ipcRenderer.invoke('ai:speak', text, voice),
+  aiAnalyzeRecording: (payload: any) => ipcRenderer.invoke('ai:analyze-recording', payload),
+  aiExportShortClip: (payload: any) => ipcRenderer.invoke('ai:export-short-clip', payload),
+  aiPickMediaFile: () => ipcRenderer.invoke('ai:pick-media-file'),
+  aiPickChatAttachments: () => ipcRenderer.invoke('ai:pick-chat-attachments'),
+  aiTranscribeDictation: (audioBase64: string, audioMimeType?: string) => ipcRenderer.invoke('ai:transcribe-dictation', audioBase64, audioMimeType),
+  aiLiveTranscribeStart: () => ipcRenderer.invoke('ai:live-transcribe-start'),
+  aiLiveTranscribeChunk: (base64Pcm: string) => ipcRenderer.send('ai:live-transcribe-chunk', base64Pcm),
+  aiLiveTranscribeStop: () => ipcRenderer.invoke('ai:live-transcribe-stop'),
+  onAiLiveTranscribeEvent: (callback: (ev: { type: 'interim' | 'final' | 'error' | 'closed'; text?: string; error?: string }) => void) => {
+    const listener = (_event: any, data: { type: 'interim' | 'final' | 'error' | 'closed'; text?: string; error?: string }) => callback(data);
+    ipcRenderer.on('ai:live-transcribe-event', listener);
+    return () => ipcRenderer.removeListener('ai:live-transcribe-event', listener);
+  },
+  aiSaveMarkdownFile: (defaultName: string, content: string) => ipcRenderer.invoke('ai:save-markdown-file', defaultName, content),
+  aiCopyImage: (dataUrl: string) => ipcRenderer.invoke('ai:copy-image', dataUrl),
+  aiCopyFile: (filePath: string) => ipcRenderer.invoke('ai:copy-file', filePath),
+  aiDownloadImage: (dataUrl: string, suggestedName?: string) => ipcRenderer.invoke('ai:download-image', dataUrl, suggestedName),
+  aiDownloadVideo: (payload: { filePath?: string; dataBase64?: string; suggestedName?: string; mimeType?: string }) => ipcRenderer.invoke('ai:download-video', payload),
+  aiLoadChatStore: () => ipcRenderer.invoke('ai:load-chat-store'),
+  aiSaveChatStore: (store: any) => ipcRenderer.invoke('ai:save-chat-store', store),
+  aiGenerateTitle: (promptText: string) => ipcRenderer.invoke('ai:generate-title', promptText),
+  aiGenerateImage: (payload: {
+    requestId?: string;
+    prompt: string;
+    aspectRatio?: string;
+    imageSize?: '512' | '1K' | '2K' | '4K';
+    transparent?: boolean;
+    referenceImages?: Array<{ mimeType?: string; data?: string; filePath?: string }>;
+  }) => ipcRenderer.invoke('ai:generate-image', payload),
+  aiGenerateVideo: (payload: {
+    requestId?: string;
+    prompt: string;
+    aspectRatio?: '16:9' | '9:16';
+    resolution?: '360p' | '720p' | '1080p';
+    durationSeconds?: number;
+    referenceImages?: Array<{ mimeType?: string; data?: string; filePath?: string }>;
+    sourceVideoPath?: string;
+  }) => ipcRenderer.invoke('ai:generate-video', payload),
+  aiGenerateMusic: (payload: {
+    requestId?: string;
+    prompt: string;
+    format?: 'mp3' | 'wav';
+    clipOnly?: boolean;
+    referenceImages?: Array<{ mimeType?: string; data?: string; filePath?: string }>;
+  }) => ipcRenderer.invoke('ai:generate-music', payload),
+  aiGenerateVoiceover: (payload: { requestId?: string; text: string; voice?: string }) =>
+    ipcRenderer.invoke('ai:generate-voiceover', payload),
+  aiWebSearch: (payload: { requestId?: string; query: string }) =>
+    ipcRenderer.invoke('ai:web-search', payload),
+  aiSaveTextFile: (defaultName: string, content: string) =>
+    ipcRenderer.invoke('ai:save-text-file', defaultName, content),
+  aiListFolderFiles: (payload?: { folder?: string; extensions?: string[]; query?: string }) =>
+    ipcRenderer.invoke('ai:list-folder-files', payload),
+  aiDownloadAudio: (payload: { filePath?: string; suggestedName?: string; mimeType?: string }) =>
+    ipcRenderer.invoke('ai:download-audio', payload),
+  aiLiveCallStart: (payload?: { systemInstruction?: string; voice?: string }) =>
+    ipcRenderer.invoke('ai:live-call-start', payload),
+  aiLiveCallChunk: (base64Pcm16k: string) => ipcRenderer.send('ai:live-call-chunk', base64Pcm16k),
+  aiLiveCallStop: () => ipcRenderer.invoke('ai:live-call-stop'),
+  onAiLiveCallEvent: (
+    callback: (ev: {
+      type: 'audio' | 'input-transcript' | 'output-transcript' | 'interrupted' | 'turn-complete' | 'error' | 'closed';
+      data?: string;
+      mimeType?: string;
+      text?: string;
+      error?: string;
+    }) => void
+  ) => {
+    const listener = (_event: any, data: any) => callback(data);
+    ipcRenderer.on('ai:live-call-event', listener);
+    return () => ipcRenderer.removeListener('ai:live-call-event', listener);
+  },
+
+  // ----------------------------------------------------
   // WINDOW STATE
   // ----------------------------------------------------
   setGeneralSettings: (settings: {

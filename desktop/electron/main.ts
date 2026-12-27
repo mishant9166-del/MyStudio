@@ -6,6 +6,7 @@ import http from 'http';
 import net from 'net';
 import os from 'os';
 import { pathToFileURL } from 'url';
+import { registerAiIpcHandlers } from './ai/aiService';
 
 const isDev = process.env.NODE_ENV === 'development';
 const isMac = process.platform === 'darwin';
@@ -347,19 +348,38 @@ function createWindow() {
 }
 
 app.whenReady().then(() => {
-  // Automatically approve media permissions (camera, microphone, screen capture)
+  // Automatically approve media, clipboard, and notification permissions
   session.defaultSession.setPermissionCheckHandler((webContents, permission) => {
-    return ['media', 'camera', 'microphone', 'display-capture', 'notifications'].includes(permission);
+    return [
+      'media',
+      'camera',
+      'microphone',
+      'display-capture',
+      'notifications',
+      'clipboard-read',
+      'clipboard-sanitized-write',
+    ].includes(permission);
   });
 
   session.defaultSession.setPermissionRequestHandler((webContents, permission, callback) => {
-    if (['media', 'camera', 'microphone', 'display-capture', 'notifications'].includes(permission)) {
+    if (
+      [
+        'media',
+        'camera',
+        'microphone',
+        'display-capture',
+        'notifications',
+        'clipboard-read',
+        'clipboard-sanitized-write',
+      ].includes(permission)
+    ) {
       return callback(true);
     }
     callback(false);
   });
 
   ensureAdminServerRunning();
+  registerAiIpcHandlers(getFfmpegPath);
 
   session.defaultSession.setDisplayMediaRequestHandler(async (_request, callback) => {
     try {
@@ -1505,6 +1525,87 @@ ipcMain.handle('document:read', async (event, filePath: string) => {
     return null;
   }
 });
+
+ipcMain.handle(
+  'ai:list-folder-files',
+  async (
+    _event,
+    payload?: { folder?: string; extensions?: string[]; query?: string }
+  ) => {
+    try {
+      const rawFolder = String(payload?.folder || 'downloads').trim();
+      const lower = rawFolder.toLowerCase();
+      let targetDir = rawFolder;
+      if (lower === 'downloads' || lower === 'download') {
+        targetDir = app.getPath('downloads');
+      } else if (lower === 'desktop') {
+        targetDir = app.getPath('desktop');
+      } else if (lower === 'documents' || lower === 'docs') {
+        targetDir = app.getPath('documents');
+      } else if (lower === 'pictures' || lower === 'photos') {
+        targetDir = app.getPath('pictures');
+      } else if (lower === 'videos' || lower === 'movies') {
+        targetDir = app.getPath('videos');
+      } else if (lower === 'home' || lower === '~') {
+        targetDir = app.getPath('home');
+      } else if (!path.isAbsolute(rawFolder)) {
+        targetDir = path.join(app.getPath('home'), rawFolder);
+      }
+
+      if (!fs.existsSync(targetDir)) {
+        return { success: false, error: `Folder not found: ${targetDir}`, folderPath: targetDir, files: [] };
+      }
+
+      const extFilter = Array.isArray(payload?.extensions)
+        ? payload!.extensions.map((e) => e.toLowerCase().replace(/^\./, '')).filter(Boolean)
+        : [];
+      const query = String(payload?.query || '').trim().toLowerCase();
+
+      const entries = await fs.promises.readdir(targetDir, { withFileTypes: true });
+      const results: Array<{
+        name: string;
+        path: string;
+        ext: string;
+        size: number;
+        modifiedAt: number;
+      }> = [];
+
+      for (const entry of entries) {
+        if (!entry.isFile() || entry.name.startsWith('.')) continue;
+        const ext = path.extname(entry.name).toLowerCase().replace(/^\./, '');
+        if (extFilter.length > 0 && !extFilter.includes(ext)) continue;
+        if (query && !entry.name.toLowerCase().includes(query)) continue;
+        const fullPath = path.join(targetDir, entry.name);
+        try {
+          const stat = await fs.promises.stat(fullPath);
+          results.push({
+            name: entry.name,
+            path: fullPath,
+            ext,
+            size: stat.size,
+            modifiedAt: stat.mtimeMs,
+          });
+        } catch {
+          // Skip unreadable entry
+        }
+      }
+
+      results.sort((a, b) => b.modifiedAt - a.modifiedAt);
+      return {
+        success: true,
+        folderPath: targetDir,
+        files: results.slice(0, 50),
+      };
+    } catch (err: any) {
+      return {
+        success: false,
+        error: err?.message || 'Failed to list folder files',
+        folderPath: '',
+        files: [],
+      };
+    }
+  }
+);
 
 ipcMain.handle('image:read', async (event, filePath: string) => {
   try {

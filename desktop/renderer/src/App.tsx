@@ -26,6 +26,8 @@ import { VirtualCameraProvider } from './context/VirtualCameraContext';
 import { FilterProvider } from './context/FilterContext';
 import { TimeProvider } from './context/TimeContext';
 import { LanguageProvider } from './context/LanguageContext';
+import { AiCopilotProvider } from './ai/AiCopilotContext';
+import { AiCopilotDrawer } from './ai/AiCopilotDrawer';
 import { useState, useEffect, useCallback, useRef } from 'react';
 
 type SidebarTab = 'presets' | 'audio' | 'effects' | 'time' | 'background' | 'lowerthirds' | 'magic' | 'gallery' | 'arrangement' | 'sources' | 'settings' | 'streaming' | 'vcam' | null;
@@ -246,52 +248,65 @@ function App() {
             <SceneProvider>
               <TimeProvider>
                 <FilterProvider>
-                <MainLayout 
-                  header={<Header 
-                    selectedSourceId={selectedSourceId} 
+                <AiCopilotProvider
+                  selectedSourceId={selectedSourceId}
+                  onSelectSource={setSelectedSourceId}
+                  isDarkMode={isDarkMode}
+                  setIsDarkMode={setIsDarkMode}
+                  onOpenSettingsTab={(tab) => {
+                    setSettingsTab(tab);
+                    setIsSettingsModalOpen(true);
+                  }}
+                  onOpenSidebarTab={setLeftSidebarTab}
+                >
+                  <MainLayout
+                    header={<Header
+                      selectedSourceId={selectedSourceId}
+                      user={user}
+                      isBlocked={isAccountBlocked}
+                      isDarkMode={isDarkMode}
+                      onToggleTheme={() => setIsDarkMode(prev => !prev)}
+                      onOpenAuth={(mode) => {
+                        setIsSettingsModalOpen(false);
+                        setAuthModalConfig({ isOpen: true, mode });
+                      }}
+                      onOpenSettings={(tab) => {
+                        setSettingsTab(tab || 'general');
+                        setIsSettingsModalOpen(true);
+                      }}
+                    />}
+                    preview={<PreviewArea selectedSourceId={selectedSourceId} onSelectSource={setSelectedSourceId} />}
+                    controls={<Controls onOpenSettings={() => {
+                      setSettingsTab('general');
+                      setIsSettingsModalOpen(true);
+                    }} />}
+                    scenes={<ScenePanel />}
+                    leftPanel={renderSidebarPanel(leftSidebarTab, () => setLeftSidebarTab(null))}
+                    leftActiveTab={leftSidebarTab}
+                    onLeftTabChange={setLeftSidebarTab}
+                    rightPanel={<AiCopilotDrawer />}
+                  />
+                  {isSettingsModalOpen && <SettingsModal
+                    initialTab={settingsTab}
                     user={user}
-                    isBlocked={isAccountBlocked}
-                    isDarkMode={isDarkMode}
-                    onToggleTheme={() => setIsDarkMode(prev => !prev)}
+                    externalLicenseInfo={accountLicense}
+                    onRefreshLicense={refreshAccountStatus}
+                    onSuccess={handleSetUser}
+                    onClose={() => setIsSettingsModalOpen(false)}
                     onOpenAuth={(mode) => {
                       setIsSettingsModalOpen(false);
                       setAuthModalConfig({ isOpen: true, mode });
-                    }} 
-                    onOpenSettings={(tab) => {
-                      setSettingsTab(tab || 'general');
-                      setIsSettingsModalOpen(true);
                     }}
                   />}
-                  preview={<PreviewArea selectedSourceId={selectedSourceId} onSelectSource={setSelectedSourceId} />}
-                  controls={<Controls onOpenSettings={() => {
-                    setSettingsTab('general');
-                    setIsSettingsModalOpen(true);
-                  }} />}
-                  scenes={<ScenePanel />}
-                  leftPanel={renderSidebarPanel(leftSidebarTab, () => setLeftSidebarTab(null))}
-                  leftActiveTab={leftSidebarTab}
-                  onLeftTabChange={setLeftSidebarTab}
-                />
-                {isSettingsModalOpen && <SettingsModal 
-                  initialTab={settingsTab}
-                  user={user}
-                  externalLicenseInfo={accountLicense}
-                  onRefreshLicense={refreshAccountStatus}
-                  onSuccess={handleSetUser}
-                  onClose={() => setIsSettingsModalOpen(false)} 
-                  onOpenAuth={(mode) => {
-                    setIsSettingsModalOpen(false);
-                    setAuthModalConfig({ isOpen: true, mode });
-                  }}
-                />}
-                {authModalConfig.isOpen && <AuthModal 
-                  initialMode={authModalConfig.mode} 
-                  onSuccess={(newUser) => {
-                    handleSetUser(newUser);
-                    setAuthModalConfig({ ...authModalConfig, isOpen: false });
-                  }}
-                  onClose={() => setAuthModalConfig({ ...authModalConfig, isOpen: false })} 
-                />}
+                  {authModalConfig.isOpen && <AuthModal
+                    initialMode={authModalConfig.mode}
+                    onSuccess={(newUser) => {
+                      handleSetUser(newUser);
+                      setAuthModalConfig({ ...authModalConfig, isOpen: false });
+                    }}
+                    onClose={() => setAuthModalConfig({ ...authModalConfig, isOpen: false })}
+                  />}
+                </AiCopilotProvider>
               </FilterProvider>
             </TimeProvider>
           </SceneProvider>
