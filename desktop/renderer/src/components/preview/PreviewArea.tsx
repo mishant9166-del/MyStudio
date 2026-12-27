@@ -915,7 +915,11 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
           try {
             const stopRes = await window.electronAPI.streamRecordingStop?.(activeSettings);
             if (stopRes?.ok) {
-              window.dispatchEvent(new Event('recording-stopped-successfully'));
+              window.dispatchEvent(
+                new CustomEvent('recording-stopped-successfully', {
+                  detail: { filePath: activeSettings.filePath },
+                })
+              );
             } else {
               emitWarning('error', `Recording could not be finalized: ${stopRes?.error || 'Unknown error.'}`);
               window.dispatchEvent(new Event('recording-stopped-error'));

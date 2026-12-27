@@ -19,6 +19,7 @@ import {
 } from './loadSharedEditor';
 import type { EditorProject, MediaAsset, MediaStatus } from '../../shared/editor/dist';
 import type { FileLogger } from './logger';
+import { globalMediaAllowlist } from './mediaProtocolHelpers';
 
 export interface ProbedMediaResult {
   filePath: string;
@@ -29,6 +30,7 @@ export interface ProbedMediaResult {
   durationUs: number;
   width?: number;
   height?: number;
+  rotationDeg?: number;
   fps?: { num: number; den: number };
   hasAudio?: boolean;
   thumbnailDataUrl?: string | null;
@@ -102,6 +104,7 @@ async function probeAndAnalyzeMedia(
       const mime = ext === 'jpg' ? 'jpeg' : ext;
       const bytes = fs.readFileSync(filePath);
       const dataUrl = `data:image/${mime};base64,${bytes.toString('base64')}`;
+      globalMediaAllowlist.register(filePath);
       return {
         filePath,
         name,
@@ -164,6 +167,7 @@ async function probeAndAnalyzeMedia(
 
   let waveformPeaks: number[] | undefined;
   if (kind === 'audio' || info.hasAudio) {
+    // Full-file unnormalized extraction at 20 peaks/sec (using 1 kHz mono s16le = ~3.6 MB per 30 min).
     const wave = await runExecFile(
       ffmpegPath,
       [
@@ -172,8 +176,6 @@ async function probeAndAnalyzeMedia(
         'error',
         '-i',
         filePath,
-        '-t',
-        '120', // cap initial waveform scan to 2 min for responsiveness
         '-ac',
         '1',
         '-ar',
@@ -182,15 +184,22 @@ async function probeAndAnalyzeMedia(
         's16le',
         '-',
       ],
-      { encoding: 'buffer', maxBuffer: 2 * 1024 * 1024, timeout: 15_000 }
+      { encoding: 'buffer', maxBuffer: 32 * 1024 * 1024, timeout: 45_000 }
     );
     if (!wave.error && Buffer.isBuffer(wave.stdout) && wave.stdout.length >= 2) {
       const sampleCount = Math.floor(wave.stdout.length / 2);
       const samples = new Int16Array(wave.stdout.buffer, wave.stdout.byteOffset, sampleCount);
-      waveformPeaks = computeWaveformPeaks(samples, 64);
+      const durationSec = Math.max(1, info.durationUs / 1_000_000);
+      const bucketCount = Math.max(64, Math.ceil(durationSec * 20));
+      waveformPeaks = computeWaveformPeaks(samples, bucketCount);
     } else if (wave.error) {
       logger.warn('editor:waveform', `Waveform extraction failed for "${name}"`, wave.stderr);
     }
+  }
+
+  const reg = globalMediaAllowlist.register(filePath);
+  if (!reg.ok) {
+    logger.warn('editor:probe-media', `Refused to allowlist "${filePath}": ${reg.reason}`);
   }
 
   return {
@@ -201,6 +210,7 @@ async function probeAndAnalyzeMedia(
     durationUs: info.durationUs,
     width: info.width,
     height: info.height,
+    rotationDeg: info.rotationDeg,
     fps: info.fps,
     hasAudio: info.hasAudio,
     thumbnailDataUrl,
@@ -291,7 +301,16 @@ export function registerEditorIpcHandlers(
       }
       const filePath = res.filePaths[0];
       const project = loadProject(filePath);
-      return { ok: true, filePath, project };
+      const refusedFiles: Array<{ filePath: string; reason: string }> = [];
+      for (const m of project.media) {
+        const reg = globalMediaAllowlist.register(m.filePath);
+        if (!reg.ok) {
+          const reason = reg.reason || 'File refused by media allowlist.';
+          logger.warn('editor:open-project', `Refused media "${m.filePath}": ${reason}`);
+          refusedFiles.push({ filePath: m.filePath, reason });
+        }
+      }
+      return { ok: true, filePath, project, refusedFiles };
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       logger.error('editor:open-project', msg, err);
@@ -324,7 +343,18 @@ export function registerEditorIpcHandlers(
   ipcMain.handle('editor:read-autosave', async (_event, projectId: string) => {
     try {
       const project = readAutosave(getRecoveryDir(), String(projectId || ''));
-      return { ok: true, project };
+      const refusedFiles: Array<{ filePath: string; reason: string }> = [];
+      if (project) {
+        for (const m of project.media) {
+          const reg = globalMediaAllowlist.register(m.filePath);
+          if (!reg.ok) {
+            const reason = reg.reason || 'File refused by media allowlist.';
+            logger.warn('editor:read-autosave', `Refused media "${m.filePath}": ${reason}`);
+            refusedFiles.push({ filePath: m.filePath, reason });
+          }
+        }
+      }
+      return { ok: true, project, refusedFiles };
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       logger.error('editor:read-autosave', msg, err);

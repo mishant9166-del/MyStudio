@@ -1,10 +1,16 @@
 import { app, dialog, ipcMain, type BrowserWindow } from 'electron';
 import { spawn, type ChildProcess } from 'child_process';
+import crypto from 'crypto';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import {
+  buildAssFromCues,
   buildExportPlan,
+  buildGraphicsAssFromProject,
+  buildSrtFromProject,
+  buildVttFromProject,
+  getProjectCaptionCues,
   isSourceFilePath,
   parseFfmpegProgressLine,
 } from './loadSharedEditor';
@@ -14,6 +20,7 @@ import type { FileLogger } from './logger';
 let activeExportProcess: ChildProcess | null = null;
 let activeCancelRequested = false;
 let activeTempFiles: string[] = [];
+let activeTempDirs: string[] = [];
 
 function cleanupTempFiles(files: string[]): void {
   for (const f of files) {
@@ -21,6 +28,21 @@ function cleanupTempFiles(files: string[]): void {
       if (f && fs.existsSync(f)) fs.unlinkSync(f);
     } catch {}
   }
+}
+
+function cleanupTempDirs(dirs: string[]): void {
+  for (const d of dirs) {
+    try {
+      if (d && fs.existsSync(d)) fs.rmSync(d, { recursive: true, force: true });
+    } catch {}
+  }
+}
+
+function cleanupAllActiveTemps(): void {
+  cleanupTempFiles(activeTempFiles);
+  activeTempFiles = [];
+  cleanupTempDirs(activeTempDirs);
+  activeTempDirs = [];
 }
 
 export function stopActiveExportOnQuit(): void {
@@ -31,8 +53,7 @@ export function stopActiveExportOnQuit(): void {
     } catch {}
     activeExportProcess = null;
   }
-  cleanupTempFiles(activeTempFiles);
-  activeTempFiles = [];
+  cleanupAllActiveTemps();
 }
 
 function getFreeDiskBytes(targetFolder: string): number | null {
@@ -89,10 +110,47 @@ export function registerEditorExportIpcHandlers(
         activeExportProcess.kill('SIGTERM');
       } catch {}
     }
-    cleanupTempFiles(activeTempFiles);
-    activeTempFiles = [];
+    cleanupAllActiveTemps();
     return { ok: true };
   });
+
+  ipcMain.handle(
+    'editor:export-subtitles',
+    async (_event, projectRaw: EditorProject, format: 'srt' | 'vtt', defaultName?: string) => {
+      const snapshot = JSON.parse(JSON.stringify(projectRaw)) as EditorProject;
+      const ext = format === 'vtt' ? 'vtt' : 'srt';
+      const cues = getProjectCaptionCues(snapshot);
+      if (cues.length === 0) {
+        return { ok: false, error: 'No visible transcript captions on the current timeline to export.' };
+      }
+
+      const content = ext === 'vtt' ? buildVttFromProject(snapshot) : buildSrtFromProject(snapshot);
+      const baseName = (defaultName || snapshot.name || 'captions').replace(/[^\w\- ]+/g, '_') || 'captions';
+      const parent = getMainWindow();
+      const saveRes = await dialog.showSaveDialog(parent ?? undefined!, {
+        title: `Export ${ext.toUpperCase()} Captions (UTF-8)`,
+        defaultPath: `${baseName}.${ext}`,
+        filters: [{ name: `${ext.toUpperCase()} Subtitles`, extensions: [ext] }],
+      });
+      if (saveRes.canceled || !saveRes.filePath) {
+        return { ok: false, canceled: true };
+      }
+      if (isSourceFilePath(snapshot, saveRes.filePath)) {
+        const msg = 'Subtitle export blocked: cannot overwrite one of your source recordings.';
+        logger.warn('editor:export', msg, { outputPath: saveRes.filePath });
+        return { ok: false, error: msg };
+      }
+      try {
+        fs.writeFileSync(saveRes.filePath, content, 'utf8');
+        logger.info('editor:export', `Exported ${ext.toUpperCase()} captions`, { outputPath: saveRes.filePath, cueCount: cues.length });
+        return { ok: true, outputPath: saveRes.filePath, cueCount: cues.length };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        logger.error('editor:export', `Failed to write ${ext.toUpperCase()}: ${msg}`, err);
+        return { ok: false, error: msg };
+      }
+    }
+  );
 
   ipcMain.handle('editor:start-export', async (_event, projectRaw: EditorProject, options: ExportOptions) => {
     if (activeExportProcess) {
@@ -136,10 +194,49 @@ export function registerEditorExportIpcHandlers(
       return { ok: false, error: msg };
     }
 
+    let subtitleTempDir: string | null = null;
+    let subtitleAssPath: string | undefined;
+    let graphicsAssPath: string | undefined;
+
+    const ensureTempAssDir = (): string => {
+      if (!subtitleTempDir) {
+        subtitleTempDir = path.join(os.tmpdir(), `mystudio-export-subs-${crypto.randomUUID()}`);
+        fs.mkdirSync(subtitleTempDir, { recursive: true });
+        activeTempDirs = [subtitleTempDir];
+      }
+      return subtitleTempDir;
+    };
+
+    let hasCaptionsWritten = false;
+    if (options.burnCaptions) {
+      const cues = getProjectCaptionCues(snapshot);
+      if (cues.length > 0) {
+        subtitleAssPath = path.join(ensureTempAssDir(), 'captions.ass');
+        fs.writeFileSync(
+          subtitleAssPath,
+          buildAssFromCues(cues, { width: options.width, height: options.height }),
+          'utf8'
+        );
+        hasCaptionsWritten = true;
+      }
+    }
+
+    // Titles & lower thirds ALWAYS export even when captions are OFF!
+    if (snapshot.textOverlays && snapshot.textOverlays.length > 0) {
+      const graphicsAss = buildGraphicsAssFromProject(snapshot, options.width, options.height, {
+        captionsActive: hasCaptionsWritten || Boolean(snapshot.captions?.enabled),
+      });
+      if (graphicsAss) {
+        graphicsAssPath = path.join(ensureTempAssDir(), 'titles.ass');
+        fs.writeFileSync(graphicsAssPath, graphicsAss, 'utf8');
+      }
+    }
+
     let plan;
     try {
-      plan = buildExportPlan(snapshot, options);
+      plan = buildExportPlan(snapshot, { ...options, subtitleAssPath, graphicsAssPath });
     } catch (err) {
+      cleanupAllActiveTemps();
       const msg = err instanceof Error ? err.message : String(err);
       logger.error('editor:export', msg, err);
       return { ok: false, error: msg };
@@ -151,6 +248,7 @@ export function registerEditorExportIpcHandlers(
     const freeBytes = getFreeDiskBytes(outDir);
     const requiredWithMargin = Math.ceil(plan.estimatedBytes * 1.25);
     if (freeBytes !== null && freeBytes < requiredWithMargin) {
+      cleanupAllActiveTemps();
       const freeMb = (freeBytes / (1024 * 1024)).toFixed(0);
       const reqMb = (requiredWithMargin / (1024 * 1024)).toFixed(0);
       const msg = `Not enough disk space (${freeMb} MB free, need at least ${reqMb} MB including safety margin).`;
@@ -176,8 +274,7 @@ export function registerEditorExportIpcHandlers(
 
     for (const codec of plan.encoderChain) {
       if (activeCancelRequested) {
-        cleanupTempFiles(activeTempFiles);
-        activeTempFiles = [];
+        cleanupAllActiveTemps();
         return { ok: false, canceled: true };
       }
 
@@ -258,8 +355,7 @@ export function registerEditorExportIpcHandlers(
       });
 
       if (activeCancelRequested) {
-        cleanupTempFiles(activeTempFiles);
-        activeTempFiles = [];
+        cleanupAllActiveTemps();
         sendProgress({ status: 'canceled', percent: 0 });
         return { ok: false, canceled: true };
       }
@@ -268,14 +364,15 @@ export function registerEditorExportIpcHandlers(
         try {
           fs.renameSync(partialOutPath, options.outputPath);
           cleanupTempFiles([filterScriptPath]);
+          cleanupTempDirs(activeTempDirs);
           activeTempFiles = [];
+          activeTempDirs = [];
           sendProgress({ status: 'done', encoder: codec, percent: 100, outTimeUs: plan.totalDurationUs });
           logger.info('editor:export', `Exported successfully using ${codec}`, { outputPath: options.outputPath });
           return { ok: true, outputPath: options.outputPath, encoder: codec };
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
-          cleanupTempFiles(activeTempFiles);
-          activeTempFiles = [];
+          cleanupAllActiveTemps();
           logger.error('editor:export', `Failed to finalize output file: ${msg}`, err);
           return { ok: false, error: msg };
         }
@@ -285,8 +382,7 @@ export function registerEditorExportIpcHandlers(
       logger.warn('editor:export', `Encoder ${codec} failed, trying next`, result.stderrTail);
     }
 
-    cleanupTempFiles(activeTempFiles);
-    activeTempFiles = [];
+    cleanupAllActiveTemps();
     const summary = `Export failed with all H.264 encoders: ${encoderErrors.join(' || ')}`;
     logger.error('editor:export', summary);
     sendProgress({ status: 'error', error: summary });

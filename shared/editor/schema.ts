@@ -11,6 +11,69 @@ export const PROJECT_SCHEMA_VERSION = 1 as const;
 export type MediaKind = 'video' | 'audio' | 'image';
 export type TrackKind = 'video' | 'audio';
 export type ClipLayout = 'fit' | 'fill' | 'crop';
+export type TranscriptLanguage = 'auto' | 'en' | 'hi';
+
+export interface SourceTranscriptWord {
+  id: string;
+  mediaId: string;
+  text: string;
+  /** Exact integer microseconds relative to the start of the source file. */
+  sourceStartUs: TimeUs;
+  /** Exact integer microseconds relative to the start of the source file. */
+  sourceEndUs: TimeUs;
+  /** True when the user manually edited this word's text. */
+  edited?: boolean;
+}
+
+export interface ProjectCaptionsSettings {
+  enabled: boolean;
+}
+
+export type TextOverlayTemplate = 'title' | 'lower-third' | 'callout';
+export type TextOverlayPosition = 'center' | 'bottom-left' | 'bottom-center' | 'top-center';
+export type TextOverlayAnimation = 'none' | 'fade' | 'slide-up';
+
+export interface TextOverlayItem {
+  id: string;
+  template: TextOverlayTemplate;
+  text: string;
+  subtitle?: string;
+  timelineStartUs: TimeUs;
+  durationUs: TimeUs;
+  position: TextOverlayPosition;
+  /** Base font size in pixels relative to a 1080px tall frame (or width on 9:16). */
+  fontSize: number;
+  /** Hex RGB string, e.g. "#FFFFFF" */
+  textColor: string;
+  /** Hex RGB string, e.g. "#0F172A" */
+  bgColor: string;
+  /** Background opacity in basis points: 0..10000 (10000 = 100% opaque). */
+  bgOpacityBp: number;
+  /** Accent bar hex RGB string (used by lower-third template), e.g. "#2563EB" */
+  accentColor: string;
+  animation: TextOverlayAnimation;
+  /** In/out animation duration in integer microseconds (e.g. 350000 = 350ms). */
+  animDurationUs: TimeUs;
+}
+
+export type TransitionType =
+  | 'cross-dissolve'
+  | 'slide-left'
+  | 'slide-right'
+  | 'slide-up'
+  | 'slide-down';
+
+export interface TimelineTransition {
+  id: string;
+  trackId: string;
+  fromClipId: string;
+  toClipId: string;
+  type: TransitionType;
+  /** Transition duration in integer microseconds (100000..2000000). */
+  durationUs: TimeUs;
+  /** If true, user explicitly allowed pulling handle frames from removed footage across a cut. */
+  allowRemovedHandle?: boolean;
+}
 
 export interface MediaAsset {
   id: string;
@@ -22,8 +85,14 @@ export interface MediaAsset {
   syncOffsetUs?: TimeUs;
   width?: number;
   height?: number;
+  /** Optional display rotation metadata (0, 90, 180, or 270 degrees) for phone videos. */
+  rotationDeg?: number;
   fps?: RationalFps;
   hasAudio?: boolean;
+  /** Optional source-relative transcript words (no deleted flag; visibility derives from clips). */
+  transcript?: SourceTranscriptWord[];
+  /** Optional language setting used when transcribing this media. */
+  transcriptLanguage?: TranscriptLanguage;
 }
 
 export interface TimelineTrack {
@@ -32,12 +101,18 @@ export interface TimelineTrack {
   kind: TrackKind;
   muted: boolean;
   locked: boolean;
-  /** Integer tenths of a dB (e.g., 0 = 0.0 dB, -60 = -6.0 dB) to avoid float drift */
+  /** Integer tenths of a dB (kept for backward compatibility with older v1 files). */
   volumeTenthsDb: number;
+  /** Unified integer volume in basis points: 0..20000 (10000 = 100% / 0.0 dB). */
+  volumeBp?: number;
   /** Signed per-track sync offset in integer microseconds (+ delays track, - advances track) */
   syncOffsetUs: TimeUs;
   /** Optional for backward compatibility with older v1 files; defaults true except background music (track-a2). */
   syncLocked?: boolean;
+  /** Optional solo flag (applies across ALL tracks, including video track audio). */
+  solo?: boolean;
+  /** Optional basic noise reduction (uses highpass=f=80,afftdn=nf=-25 in both export and preview cache). */
+  noiseReduction?: boolean;
 }
 
 export interface TimelineClip {
@@ -51,7 +126,17 @@ export interface TimelineClip {
   opacityBp: number;
   /** Linear gain in basis points: 0..20000 (10000 = 100%) */
   volumeBp: number;
+  /** Optional fade in duration in integer microseconds. */
+  fadeInUs?: TimeUs;
+  /** Optional fade out duration in integer microseconds. */
+  fadeOutUs?: TimeUs;
   layout: ClipLayout;
+  /** Optional horizontal framing pan in basis points: -5000..5000 (0 = center). */
+  panXBp?: number;
+  /** Optional vertical framing pan in basis points: -5000..5000 (0 = center). */
+  panYBp?: number;
+  /** Optional zoom in basis points: 10000..30000 (10000 = 100%). */
+  zoomBp?: number;
 }
 
 export interface TimelineMarker {
@@ -86,6 +171,12 @@ export interface EditorProject {
   clips: TimelineClip[];
   markers: TimelineMarker[];
   sceneSwitches: SceneSwitchEvent[];
+  /** Optional caption preview settings (kept additive under schemaVersion: 1). */
+  captions?: ProjectCaptionsSettings;
+  /** Optional titles, lower thirds, and callouts (additive under schemaVersion: 1). */
+  textOverlays?: TextOverlayItem[];
+  /** Optional video cut transitions (additive under schemaVersion: 1). */
+  transitions?: TimelineTransition[];
 }
 
 export interface ValidationResult {
@@ -209,6 +300,33 @@ export function validateProject(input: unknown): ValidationResult {
           errors.push(err instanceof Error ? err.message : String(err));
         }
       }
+      if (m.transcriptLanguage !== undefined && !['auto', 'en', 'hi'].includes(m.transcriptLanguage)) {
+        errors.push(`Media "${m.id}" has invalid transcriptLanguage: ${String(m.transcriptLanguage)}.`);
+      }
+      if (m.transcript !== undefined) {
+        if (!Array.isArray(m.transcript)) {
+          errors.push(`Media "${m.id}" transcript must be an array.`);
+        } else {
+          for (const w of m.transcript) {
+            if (!w || typeof w.id !== 'string' || !w.id) {
+              errors.push(`Media "${m.id}" has transcript word with missing id.`);
+              continue;
+            }
+            if (typeof w.text !== 'string') {
+              errors.push(`Media "${m.id}" word "${w.id}" text must be a string.`);
+            }
+            try {
+              assertTimeUs(w.sourceStartUs, `media[${m.id}].transcript[${w.id}].sourceStartUs`);
+              assertTimeUs(w.sourceEndUs, `media[${m.id}].transcript[${w.id}].sourceEndUs`);
+              if (w.sourceEndUs <= w.sourceStartUs) {
+                errors.push(`Media "${m.id}" word "${w.id}" sourceEndUs must be greater than sourceStartUs.`);
+              }
+            } catch (err) {
+              errors.push(err instanceof Error ? err.message : String(err));
+            }
+          }
+        }
+      }
     }
   }
 
@@ -232,6 +350,15 @@ export function validateProject(input: unknown): ValidationResult {
       }
       if (t.syncLocked !== undefined && typeof t.syncLocked !== 'boolean') {
         errors.push(`Track "${t.id}" syncLocked must be a boolean.`);
+      }
+      if (t.solo !== undefined && typeof t.solo !== 'boolean') {
+        errors.push(`Track "${t.id}" solo must be a boolean.`);
+      }
+      if (t.noiseReduction !== undefined && typeof t.noiseReduction !== 'boolean') {
+        errors.push(`Track "${t.id}" noiseReduction must be a boolean.`);
+      }
+      if (t.volumeBp !== undefined && (!Number.isInteger(t.volumeBp) || t.volumeBp < 0 || t.volumeBp > 20000)) {
+        errors.push(`Track "${t.id}" volumeBp must be an integer between 0 and 20000.`);
       }
     }
   }
@@ -267,8 +394,31 @@ export function validateProject(input: unknown): ValidationResult {
       if (!Number.isInteger(c.volumeBp) || c.volumeBp < 0 || c.volumeBp > 20000) {
         errors.push(`Clip "${c.id}" volumeBp must be an integer between 0 and 20000.`);
       }
+      if (c.fadeInUs !== undefined) {
+        try {
+          assertTimeUs(c.fadeInUs, `clip[${c.id}].fadeInUs`);
+        } catch (err) {
+          errors.push(err instanceof Error ? err.message : String(err));
+        }
+      }
+      if (c.fadeOutUs !== undefined) {
+        try {
+          assertTimeUs(c.fadeOutUs, `clip[${c.id}].fadeOutUs`);
+        } catch (err) {
+          errors.push(err instanceof Error ? err.message : String(err));
+        }
+      }
       if (!['fit', 'fill', 'crop'].includes(c.layout)) {
         errors.push(`Clip "${c.id}" has invalid layout: ${String(c.layout)}.`);
+      }
+      if (c.panXBp !== undefined && (!Number.isInteger(c.panXBp) || c.panXBp < -5000 || c.panXBp > 5000)) {
+        errors.push(`Clip "${c.id}" panXBp must be an integer between -5000 and 5000.`);
+      }
+      if (c.panYBp !== undefined && (!Number.isInteger(c.panYBp) || c.panYBp < -5000 || c.panYBp > 5000)) {
+        errors.push(`Clip "${c.id}" panYBp must be an integer between -5000 and 5000.`);
+      }
+      if (c.zoomBp !== undefined && (!Number.isInteger(c.zoomBp) || c.zoomBp < 10000 || c.zoomBp > 30000)) {
+        errors.push(`Clip "${c.id}" zoomBp must be an integer between 10000 and 30000.`);
       }
     }
   }
@@ -296,6 +446,77 @@ export function validateProject(input: unknown): ValidationResult {
         assertTimeUs(sw.timeUs, `sceneSwitch[${sw.id}].timeUs`);
       } catch (err) {
         errors.push(err instanceof Error ? err.message : String(err));
+      }
+    }
+  }
+
+  if (p.textOverlays !== undefined) {
+    if (!Array.isArray(p.textOverlays)) {
+      errors.push('Project textOverlays must be an array.');
+    } else {
+      const overlayIds = new Set<string>();
+      for (const o of p.textOverlays) {
+        if (!o?.id || overlayIds.has(o.id)) {
+          errors.push(`Duplicate or missing textOverlay id: ${String(o?.id)}.`);
+        }
+        overlayIds.add(o.id);
+        if (!['title', 'lower-third', 'callout'].includes(o.template)) {
+          errors.push(`TextOverlay "${o.id}" has invalid template: ${String(o.template)}.`);
+        }
+        if (typeof o.text !== 'string') {
+          errors.push(`TextOverlay "${o.id}" text must be a string.`);
+        }
+        try {
+          assertTimeUs(o.timelineStartUs, `textOverlay[${o.id}].timelineStartUs`);
+          assertTimeUs(o.durationUs, `textOverlay[${o.id}].durationUs`);
+          assertTimeUs(o.animDurationUs, `textOverlay[${o.id}].animDurationUs`);
+          if (o.durationUs <= 0) {
+            errors.push(`TextOverlay "${o.id}" durationUs must be > 0.`);
+          }
+        } catch (err) {
+          errors.push(err instanceof Error ? err.message : String(err));
+        }
+        if (!Number.isInteger(o.bgOpacityBp) || o.bgOpacityBp < 0 || o.bgOpacityBp > 10000) {
+          errors.push(`TextOverlay "${o.id}" bgOpacityBp must be an integer between 0 and 10000.`);
+        }
+      }
+    }
+  }
+
+  if (p.transitions !== undefined) {
+    if (!Array.isArray(p.transitions)) {
+      errors.push('Project transitions must be an array.');
+    } else {
+      const trIds = new Set<string>();
+      for (const tr of p.transitions) {
+        if (!tr?.id || trIds.has(tr.id)) {
+          errors.push(`Duplicate or missing transition id: ${String(tr?.id)}.`);
+        }
+        trIds.add(tr.id);
+        if (!trackIds.has(tr.trackId)) {
+          errors.push(`Transition "${tr.id}" references missing trackId "${tr.trackId}".`);
+        }
+        if (!clipIds.has(tr.fromClipId)) {
+          errors.push(`Transition "${tr.id}" references missing fromClipId "${tr.fromClipId}".`);
+        }
+        if (!clipIds.has(tr.toClipId)) {
+          errors.push(`Transition "${tr.id}" references missing toClipId "${tr.toClipId}".`);
+        }
+        if (
+          !['cross-dissolve', 'slide-left', 'slide-right', 'slide-up', 'slide-down'].includes(
+            tr.type
+          )
+        ) {
+          errors.push(`Transition "${tr.id}" has invalid type: ${String(tr.type)}.`);
+        }
+        try {
+          assertTimeUs(tr.durationUs, `transition[${tr.id}].durationUs`);
+          if (tr.durationUs <= 0) {
+            errors.push(`Transition "${tr.id}" durationUs must be > 0.`);
+          }
+        } catch (err) {
+          errors.push(err instanceof Error ? err.message : String(err));
+        }
       }
     }
   }

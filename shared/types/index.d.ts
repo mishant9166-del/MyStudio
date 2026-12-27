@@ -48,6 +48,8 @@ export interface BaseSource {
   flipX?: boolean;
   flipY?: boolean;
   cornerRadius?: number; // 0 to 100
+  /** Optional per-source ISO recording flag (defaults to false). */
+  isoEnabled?: boolean;
 }
 
 export interface CameraSource extends BaseSource {
@@ -377,6 +379,11 @@ declare global {
       editorSelectExportFolder?: () => Promise<string | null>;
       editorCheckDiskSpace?: (folderPath: string, requiredBytes: number) => Promise<{ ok: boolean; freeBytes: number | null; requiredBytes?: number; warning?: string }>;
       editorStartExport?: (project: any, options: any) => Promise<{ ok: boolean; canceled?: boolean; outputPath?: string; encoder?: string; error?: string }>;
+      editorExportSubtitles?: (
+        project: any,
+        format: 'srt' | 'vtt',
+        defaultName?: string
+      ) => Promise<{ ok: boolean; outputPath?: string; cueCount?: number; canceled?: boolean; error?: string }>;
       editorCancelExport?: () => Promise<{ ok: boolean }>;
       onEditorExportProgress?: (callback: (payload: any) => void) => () => void;
 
@@ -411,6 +418,85 @@ declare global {
       sessionSaveManifest?: (manifestPath: string, manifest: any) => Promise<{ ok: boolean; manifestPath?: string; error?: string }>;
       sessionLoadManifest?: (manifestPath: string) => Promise<{ ok: boolean; manifest?: any; error?: string }>;
       onSessionIsoWarning?: (callback: (payload: { message: string }) => void) => () => void;
+
+      // Video Editor Noise Reduction Cache IPC (Batch 8)
+      editorPrepareNrCache?: (params: {
+        mediaId: string;
+        filePath: string;
+        durationUs: number;
+      }) => Promise<{ ok: boolean; cachePath?: string; cached?: boolean; canceled?: boolean; error?: string }>;
+      editorCancelNrCache?: (mediaId?: string) => Promise<{ ok: boolean }>;
+      onEditorNrProgress?: (
+        callback: (payload: { mediaId: string; percent: number; status: string; error?: string }) => void
+      ) => () => void;
+
+      // Whisper Local Transcription IPC (Batch 9 Stage 9A)
+      whisperGetStatus?: () => Promise<{
+        license: string;
+        releaseTag: string;
+        modelName: string;
+        modelRevision: string;
+        runtimeDir: string;
+        modelPath: string;
+        runtimeReady: boolean;
+        runtimeError?: string;
+        modelReady: boolean;
+        modelError?: string;
+        activeJob: 'runtime' | 'model' | 'transcribe' | null;
+      }>;
+      whisperDownloadRuntime?: () => Promise<{ ok: boolean; exePath?: string; canceled?: boolean; error?: string }>;
+      whisperDownloadModel?: () => Promise<{ ok: boolean; modelPath?: string; canceled?: boolean; error?: string }>;
+      whisperTranscribeMedia?: (params: {
+        mediaId: string;
+        filePath: string;
+        language?: string;
+      }) => Promise<{
+        ok: boolean;
+        words?: Array<{
+          id: string;
+          mediaId: string;
+          text: string;
+          sourceStartUs: number;
+          sourceEndUs: number;
+        }>;
+        language?: string;
+        canceled?: boolean;
+        error?: string;
+      }>;
+      whisperCancel?: () => Promise<{ ok: boolean }>;
+      onWhisperProgress?: (
+        callback: (payload: {
+          job: 'runtime' | 'model' | 'transcribe';
+          mediaId?: string;
+          stage: string;
+          percent: number;
+          receivedBytes?: number;
+          totalBytes?: number;
+          message?: string;
+          error?: string;
+        }) => void
+      ) => () => void;
+
+      // Video Editor Silence Removal IPC (Batch 10)
+      editorDetectSilences?: (params: {
+        project: any;
+        primaryTrackId: string;
+        settings: any;
+      }) => Promise<{
+        ok: boolean;
+        sourceSilencesByMediaId?: Record<string, Array<{ startUs: number; endUs: number }>>;
+        canceled?: boolean;
+        error?: string;
+      }>;
+      editorCancelSilenceDetect?: () => Promise<{ ok: boolean }>;
+      onEditorSilenceProgress?: (
+        callback: (payload: {
+          stage: 'analyzing' | 'done' | 'canceled' | 'error';
+          percent: number;
+          message?: string;
+          error?: string;
+        }) => void
+      ) => () => void;
     };
   }
 }

@@ -113,6 +113,7 @@
       <div class="row">
         <button id="startBtn" class="primary">Start Trial</button>
         <button id="stopBtn" class="danger" disabled>Stop &amp; Report</button>
+        <button id="flashBeepBtn" disabled>Flash + Beep (Ctrl+Shift+F)</button>
         <button id="markerBtn" disabled>Mark Moment (Ctrl+Shift+M)</button>
         <button id="downloadReportBtn" disabled>Download JSON Report</button>
       </div>
@@ -143,6 +144,7 @@
     </div>
   </div>
 
+  <div id="flashOverlay" style="display:none; position:fixed; inset:0; background:#ffffff; z-index:99999; pointer-events:none;"></div>
   <script src="./trial.js"></script>
 </body>
 </html>

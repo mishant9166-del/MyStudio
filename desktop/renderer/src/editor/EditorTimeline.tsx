@@ -10,12 +10,18 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import {
+  computeTrackAndMasterLevels,
   formatTimeUs,
   getClipDurationUs,
+  getTrackVolumeBp,
+  isTrackAudible,
   snapTimeUs,
+  type DetectedSilenceRegion,
   type MediaAsset,
+  type TextOverlayItem,
   type TimelineClip,
   type TimelineTrack,
+  type TimelineTransition,
 } from '../../../../shared/editor/browser';
 import type { MediaUiMeta } from './types';
 
@@ -42,6 +48,15 @@ interface Props {
   onGestureEnd: () => void;
   onMoveClip: (clipId: string, newStartUs: number) => void;
   onTrimClip: (clipId: string, newSourceInUs: number, newSourceOutUs: number, newStartUs?: number) => void;
+  onToggleTrackMute?: (trackId: string, muted: boolean) => void;
+  onToggleTrackSolo?: (trackId: string, solo: boolean) => void;
+  onToggleTrackNr?: (trackId: string, noiseReduction: boolean) => void;
+  onTrackVolumeChange?: (trackId: string, volumeBp: number) => void;
+  nrStatusText?: Record<string, string>;
+  silenceRegions?: DetectedSilenceRegion[];
+  textOverlays?: TextOverlayItem[];
+  transitions?: TimelineTransition[];
+  onSelectOverlay?: (id: string) => void;
 }
 
 type DragState = {
@@ -80,12 +95,27 @@ export const EditorTimeline: React.FC<Props> = ({
   onGestureEnd,
   onMoveClip,
   onTrimClip,
+  onToggleTrackMute,
+  onToggleTrackSolo,
+  onToggleTrackNr,
+  onTrackVolumeChange,
+  nrStatusText,
+  silenceRegions = [],
+  textOverlays = [],
+  transitions = [],
+  onSelectOverlay,
 }) => {
   const [zoom, setZoom] = useState(1);
   const dragRef = useRef<DragState | null>(null);
   const lanesRef = useRef<HTMLDivElement | null>(null);
 
   const mediaMap = new Map(media.map((m) => [m.id, m]));
+  const mediaDurations = new Map(media.map((m) => [m.id, m.durationUs]));
+  const mediaPeaks: Record<string, readonly number[] | undefined> = {};
+  for (const m of media) {
+    mediaPeaks[m.id] = mediaMeta[m.id]?.waveformPeaks;
+  }
+  const levels = computeTrackAndMasterLevels(tracks, clips, mediaDurations, mediaPeaks, playheadUs);
   const pxPerSec = BASE_PX_PER_SEC * zoom;
   const displayDurationUs = Math.max(60_000_000, totalDurationUs + 15_000_000);
   const timelineWidthPx = Math.max(900, Math.round((displayDurationUs / 1_000_000) * pxPerSec));
@@ -253,21 +283,125 @@ export const EditorTimeline: React.FC<Props> = ({
             <ZoomIn className="w-3.5 h-3.5" />
           </button>
           <span className="text-[10px] font-mono text-slate-400 w-7 text-right">{zoom}x</span>
+          <div
+            className="flex items-center gap-1.5 pl-2 ml-1 border-l border-slate-200 dark:border-[#2F333B]"
+            title={`Master level: ${levels.masterLevelPct}%${levels.clipping ? ' (CLIPPING)' : ''}`}
+          >
+            <span className="text-[9.5px] font-bold text-slate-500">MST</span>
+            <div className="w-16 h-2 rounded-full bg-slate-200 dark:bg-[#2A2D34] overflow-hidden">
+              <div
+                className={`h-full transition-all duration-75 ${
+                  levels.clipping
+                    ? 'bg-red-500'
+                    : levels.masterLevelPct > 80
+                    ? 'bg-amber-500'
+                    : 'bg-emerald-500'
+                }`}
+                style={{ width: `${Math.min(100, Math.round(levels.masterLevelPct / 2))}%` }}
+              />
+            </div>
+            <span
+              className={`text-[9.5px] font-mono tabular-nums w-8 text-right ${
+                levels.clipping ? 'text-red-500 font-bold' : 'text-slate-400'
+              }`}
+            >
+              {levels.masterLevelPct}%
+            </span>
+          </div>
         </div>
       </div>
 
       {/* Track Labels + Scrollable Lanes */}
       <div className="flex-1 overflow-auto flex">
-        <div className="w-[130px] shrink-0 border-r border-slate-200 dark:border-[#2A2D34] bg-slate-50 dark:bg-[#181A1E] sticky left-0 z-20">
+        <div className="w-[185px] shrink-0 border-r border-slate-200 dark:border-[#2A2D34] bg-slate-50 dark:bg-[#181A1E] sticky left-0 z-20">
           <div className="h-6 border-b border-slate-200 dark:border-[#2A2D34]" />
-          {tracks.map((track) => (
-            <div
-              key={track.id}
-              className="h-9 px-3 flex items-center border-b border-slate-100 dark:border-[#252830] text-[11px] font-medium text-slate-600 dark:text-slate-300 truncate"
-            >
-              {track.name}
-            </div>
-          ))}
+          {tracks.map((track) => {
+            const audible = isTrackAudible(tracks, track);
+            const volBp = getTrackVolumeBp(track);
+            const levelPct = levels.trackLevelsPct[track.id] ?? 0;
+            // Scale 0..200% across full meter width so boosts above 100% are clearly visible.
+            const meterPct = Math.min(100, Math.round(levelPct / 2));
+            const isOver = levelPct > 100;
+            const nrHint = nrStatusText?.[track.id];
+            return (
+              <div
+                key={track.id}
+                className="h-9 px-2 flex flex-col justify-center border-b border-slate-100 dark:border-[#252830] gap-0.5"
+              >
+                <div className="flex items-center justify-between gap-1">
+                  <span className="text-[10.5px] font-medium text-slate-600 dark:text-slate-300 truncate" title={track.name}>
+                    {track.name}
+                  </span>
+                  <div className="flex items-center gap-0.5 shrink-0">
+                    {onToggleTrackMute && (
+                      <button
+                        onClick={() => onToggleTrackMute(track.id, !track.muted)}
+                        title="Mute track"
+                        className={`w-4 h-4 rounded text-[9px] font-bold cursor-pointer ${
+                          track.muted
+                            ? 'bg-red-500 text-white'
+                            : 'bg-slate-200 dark:bg-[#2A2D34] text-slate-600 dark:text-slate-300'
+                        }`}
+                      >
+                        M
+                      </button>
+                    )}
+                    {onToggleTrackSolo && (
+                      <button
+                        onClick={() => onToggleTrackSolo(track.id, !track.solo)}
+                        title="Solo track (includes video track audio)"
+                        className={`w-4 h-4 rounded text-[9px] font-bold cursor-pointer ${
+                          track.solo
+                            ? 'bg-amber-500 text-white'
+                            : 'bg-slate-200 dark:bg-[#2A2D34] text-slate-600 dark:text-slate-300'
+                        }`}
+                      >
+                        S
+                      </button>
+                    )}
+                    {onToggleTrackNr && (
+                      <button
+                        onClick={() => onToggleTrackNr(track.id, !track.noiseReduction)}
+                        title={nrHint || 'Noise reduction (highpass=f=80, afftdn=nf=-25)'}
+                        className={`px-1 h-4 rounded text-[8.5px] font-bold cursor-pointer ${
+                          track.noiseReduction
+                            ? 'bg-blue-600 text-white'
+                            : 'bg-slate-200 dark:bg-[#2A2D34] text-slate-600 dark:text-slate-300'
+                        }`}
+                      >
+                        NR
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <div className="flex items-center gap-1">
+                  {onTrackVolumeChange && (
+                    <input
+                      type="range"
+                      min={0}
+                      max={20000}
+                      step={200}
+                      value={volBp}
+                      onChange={(e) => onTrackVolumeChange(track.id, Math.trunc(Number(e.target.value)))}
+                      title={`Volume: ${Math.round(volBp / 100)}%`}
+                      className="w-16 h-1 accent-blue-600 cursor-pointer"
+                    />
+                  )}
+                  <div
+                    className="flex-1 h-1 rounded-full bg-slate-200 dark:bg-[#2A2D34] overflow-hidden"
+                    title={`Track level: ${levelPct}%${isOver ? ' (>100%)' : ''}`}
+                  >
+                    <div
+                      className={`h-full transition-all duration-75 ${
+                        !audible ? 'bg-slate-400' : isOver ? 'bg-red-500' : 'bg-emerald-500'
+                      }`}
+                      style={{ width: `${meterPct}%` }}
+                    />
+                  </div>
+                </div>
+              </div>
+            );
+          })}
         </div>
 
         <div
@@ -291,6 +425,60 @@ export const EditorTimeline: React.FC<Props> = ({
               </span>
             ))}
           </div>
+
+          {/* Detected silence overlays (Batch 10) */}
+          {silenceRegions.map((r) => (
+            <div
+              key={r.id}
+              onClick={() => onSeek(r.startUs)}
+              title={`${r.remove ? 'Remove' : 'Keep'} silence (${(r.durationUs / 1_000_000).toFixed(2)}s)${r.hasSpeechConflict ? ` — Speech on ${r.conflictTrackNames.join(', ')}` : ''}`}
+              style={{
+                left: usToPx(r.startUs),
+                width: Math.max(2, usToPx(r.durationUs)),
+              }}
+              className={`absolute top-6 bottom-0 z-10 pointer-events-none border-x ${
+                r.remove
+                  ? 'bg-red-500/20 border-red-500/60'
+                  : 'bg-amber-400/15 border-amber-500/50 border-dashed'
+              }`}
+            />
+          ))}
+
+          {/* Text & Titles overlay markers (Batch 12) */}
+          {textOverlays.map((ov) => (
+            <button
+              key={ov.id}
+              onClick={() => {
+                onSelectOverlay?.(ov.id);
+                onSeek(ov.timelineStartUs);
+              }}
+              title={`Title: ${ov.text}`}
+              style={{
+                left: usToPx(ov.timelineStartUs),
+                width: Math.max(18, usToPx(ov.durationUs)),
+              }}
+              className="absolute top-6 h-4 z-20 rounded bg-purple-600/85 hover:bg-purple-600 text-white text-[8.5px] font-semibold px-1 truncate text-left cursor-pointer shadow-sm"
+            >
+              {ov.text}
+            </button>
+          ))}
+
+          {/* Transition badges at V1 cuts (Batch 12) */}
+          {transitions.map((tr) => {
+            const toClip = clips.find((c) => c.id === tr.toClipId);
+            if (!toClip) return null;
+            return (
+              <button
+                key={tr.id}
+                onClick={() => onSeek(toClip.timelineStartUs)}
+                title={`${tr.type} (${Math.round(tr.durationUs / 1000)}ms)`}
+                style={{ left: Math.max(0, usToPx(toClip.timelineStartUs) - 14) }}
+                className="absolute top-10 z-20 px-1 h-4 rounded bg-blue-600 text-white text-[8px] font-bold shadow cursor-pointer"
+              >
+                ⋈
+              </button>
+            );
+          })}
 
           {/* Playhead vertical line */}
           <div

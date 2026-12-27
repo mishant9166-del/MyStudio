@@ -10,6 +10,17 @@ import { createFileLogger, type LogLevel } from './logger';
 import { registerEditorIpcHandlers } from './editorIpc';
 import { registerEditorExportIpcHandlers } from './editorExportIpc';
 import { registerSessionIpcHandlers } from './sessionIpc';
+import { registerAudioCacheIpcHandlers } from './audioCacheIpc';
+import { registerWhisperIpcHandlers } from './whisperIpc';
+import { registerSilenceIpcHandlers } from './silenceIpc';
+import {
+  globalMediaAllowlist,
+} from './mediaProtocolHelpers';
+import {
+  registerMediaProtocolHandler,
+  registerMediaProtocolPrivileges,
+} from './mediaProtocol';
+import { runPreLaunchOriginMigration } from './originMigration';
 import { isFfmpegStreamingActive, registerFfmpegStreamingIpc } from './streamingIpc';
 import {
   createStreamingRecordingWriter,
@@ -327,7 +338,7 @@ function createWindow() {
     loadDevServer();
     mainWindow.webContents.openDevTools();
   } else {
-    mainWindow.loadFile(path.join(__dirname, '../renderer/index.html'));
+    mainWindow.loadURL('app://mystudio/index.html');
   }
 
   mainWindowRef = mainWindow;
@@ -397,7 +408,33 @@ function createWindow() {
   });
 }
 
-app.whenReady().then(() => {
+registerMediaProtocolPrivileges();
+
+app.whenReady().then(async () => {
+  const rendererRoot = path.join(__dirname, '../renderer');
+  registerMediaProtocolHandler(
+    rendererRoot,
+    process.env.NODE_ENV === 'development' || !app.isPackaged,
+    (level, msg) => {
+      if (level === 'error') appLogger.error('protocol', msg);
+      else if (level === 'warn') appLogger.warn('protocol', msg);
+      else appLogger.info('protocol', msg);
+    },
+    () => mainWindowRef
+  );
+
+  // Back up and migrate legacy file:// localStorage to app://mystudio BEFORE main window loads.
+  // If migration fails, show the backup path and close instead of opening with empty data.
+  isRunningOriginMigration = true;
+  const migration = await runPreLaunchOriginMigration(
+    path.join(rendererRoot, 'index.html'),
+    appLogger
+  );
+  isRunningOriginMigration = false;
+  if (!migration.ok) {
+    app.quit();
+    return;
+  }
   // Automatically approve media permissions (camera, microphone, screen capture)
   session.defaultSession.setPermissionCheckHandler((webContents, permission) => {
     return ['media', 'camera', 'microphone', 'display-capture', 'notifications'].includes(permission);
@@ -447,7 +484,10 @@ app.on('will-quit', () => {
   }
 });
 
+let isRunningOriginMigration = false;
+
 app.on('window-all-closed', () => {
+  if (isRunningOriginMigration) return;
   if (process.platform !== 'darwin') {
     app.quit();
   }
@@ -2945,6 +2985,9 @@ ipcMain.handle('log:get-path', async () => {
 registerEditorIpcHandlers(getFfmpegPath, appLogger, () => mainWindowRef);
 registerEditorExportIpcHandlers(getFfmpegPath, appLogger, () => mainWindowRef);
 registerSessionIpcHandlers(getFfmpegPath, appLogger, () => mainWindowRef);
+registerAudioCacheIpcHandlers(getFfmpegPath, appLogger, () => mainWindowRef);
+registerWhisperIpcHandlers(getFfmpegPath, appLogger, () => mainWindowRef);
+registerSilenceIpcHandlers(getFfmpegPath, appLogger, () => mainWindowRef);
 registerFfmpegStreamingIpc(getFfmpegPath, appLogger, () => mainWindowRef);
 
 // --------------------------------------------------------
@@ -3151,6 +3194,10 @@ ipcMain.handle('recording:stream-stop', async (_event, settings?: any) => {
     if (res.ok) {
       try { fs.unlinkSync(writer.partialPath); } catch {}
       writer.cleanupMeta();
+      const allowRes = globalMediaAllowlist.register(writer.targetPath);
+      if (!allowRes.ok) {
+        appLogger.warn('recording:stream-stop', `Could not allowlist recording "${writer.targetPath}": ${allowRes.reason}`);
+      }
       appLogger.info('recording:stream-stop', `Finalized recording with ${res.encoder}`, {
         targetPath: writer.targetPath,
       });

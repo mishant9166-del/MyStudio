@@ -37,6 +37,7 @@ export function parseFfmpegMediaInfo(stderrText: string): {
   durationUs: TimeUs;
   width?: number;
   height?: number;
+  rotationDeg?: 0 | 90 | 180 | 270;
   fps?: RationalFps;
   hasAudio: boolean;
 } {
@@ -69,18 +70,36 @@ export function parseFfmpegMediaInfo(stderrText: string): {
     else if (Number.isFinite(raw) && raw > 0) fps = { num: Math.round(raw), den: 1 };
   }
 
+  let rotationDeg: 0 | 90 | 180 | 270 | undefined;
+  const dmMatch = stderrText.match(/displaymatrix:\s*rotation of\s*(-?\d+(?:\.\d+)?)\s*degrees/i);
+  const tagMatch = stderrText.match(/\brotate\s*:\s*(-?\d+(?:\.\d+)?)/i);
+  const rawRot = dmMatch ? Number(dmMatch[1]) : tagMatch ? Number(tagMatch[1]) : NaN;
+  if (Number.isFinite(rawRot)) {
+    const norm = ((Math.round(rawRot / 90) * 90) % 360 + 360) % 360;
+    if (norm === 0 || norm === 90 || norm === 180 || norm === 270) {
+      rotationDeg = norm;
+      // Swap stored raw dimensions to upright display dimensions (matching FFmpeg auto-rotate)
+      if ((norm === 90 || norm === 270) && width && height) {
+        const tmp = width;
+        width = height;
+        height = tmp;
+      }
+    }
+  }
+
   const hasAudio = /Stream\s+#\d+:\d+.*Audio:/i.test(stderrText);
 
-  return { durationUs, width, height, fps, hasAudio };
+  return { durationUs, width, height, rotationDeg, fps, hasAudio };
 }
 
 /**
- * Downsamples signed 16-bit PCM mono samples into integer percentage peaks (0..100).
+ * Downsamples signed 16-bit PCM mono samples into absolute (unnormalized) integer percentage peaks (0..100).
+ * Supports up to 200,000 buckets so 30-minute+ files easily achieve >= 20 peaks/sec.
  */
 export function computeWaveformPeaks(pcmSamples: Int16Array, bucketCount = 64): number[] {
-  const safeBuckets = Math.max(1, Math.min(512, Math.trunc(bucketCount)));
+  const safeBuckets = Math.max(1, Math.min(200_000, Math.trunc(bucketCount)));
   if (pcmSamples.length === 0) {
-    return new Array(safeBuckets).fill(0);
+    return Array.from({ length: safeBuckets }, () => 0);
   }
   const peaks: number[] = [];
   const step = pcmSamples.length / safeBuckets;

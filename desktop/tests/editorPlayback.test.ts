@@ -10,6 +10,7 @@ import {
   isAbortError,
   shouldClearCanvas,
   shouldEmitUiPlayhead,
+  shouldMuteDuringScrub,
 } from '../renderer/src/editor/playbackSync';
 
 function createMockMediaElement(initialTimeSec = 0) {
@@ -164,6 +165,22 @@ describe('MediaPlaybackController (play/pause race fix)', () => {
     assert.match(errors[0], /Failed to decode media stream/);
     assert.equal(logs.length, 2);
     assert.equal(logs[1].level, 'error');
+
+    // Subsequent per-frame requestPlay calls must NOT spam play()/onError/onLog after fatal error.
+    const playCallsBefore = el.playCalls;
+    ctrl.requestPlay(el, 'VID_test.mp4');
+    ctrl.requestPlay(el, 'VID_test.mp4');
+    ctrl.requestPlay(el, 'VID_test.mp4');
+    assert.equal(el.playCalls, playCallsBefore);
+    assert.equal(errors.length, 1);
+    assert.equal(logs.length, 2);
+
+    // Pausing explicitly resets the error state so the user can retry.
+    ctrl.requestPause(el);
+    ctrl.requestPlay(el, 'VID_test.mp4');
+    assert.equal(el.playCalls, playCallsBefore + 1);
+    el.resolvePlay();
+    await flushMicrotasks();
   });
 });
 
@@ -191,39 +208,67 @@ describe('computePlaybackSync', () => {
     assert.equal(tinyDrift.shouldSeek, false);
   });
 
-  it('corrects small playback drift via playbackRate instead of seeking', () => {
-    // 40 ms behind target -> speed up slightly, do NOT seek
+  it('corrects playback drift >= 35ms via playbackRate with hysteresis back to 1.0 at <= 15ms', () => {
+    // 40 ms behind target (above 35 ms start threshold) -> speed up gently, do NOT seek
     const behind = computePlaybackSync({
       isPlaying: true,
       clipChanged: false,
       isUserSeek: false,
       currentTimeSec: 5.0,
       targetTimeSec: 5.04,
+      currentPlaybackRate: 1.0,
     });
     assert.equal(behind.shouldSeek, false);
-    assert.ok(behind.playbackRate > 1.0 && behind.playbackRate <= 1.08);
+    assert.ok(behind.playbackRate > 1.0 && behind.playbackRate <= 1.03);
 
-    // 40 ms ahead of target -> slow down slightly, do NOT seek
+    // 40 ms ahead of target -> slow down gently, do NOT seek
     const ahead = computePlaybackSync({
       isPlaying: true,
       clipChanged: false,
       isUserSeek: false,
       currentTimeSec: 5.04,
       targetTimeSec: 5.0,
+      currentPlaybackRate: 1.0,
     });
     assert.equal(ahead.shouldSeek, false);
-    assert.ok(ahead.playbackRate < 1.0 && ahead.playbackRate >= 0.92);
+    assert.ok(ahead.playbackRate < 1.0 && ahead.playbackRate >= 0.97);
 
-    // Within 15 ms deadzone -> exact 1.0 rate, no seek
+    // While already nudging at 1.02, 25 ms drift keeps nudging down toward <= 15 ms
+    const stillNudging = computePlaybackSync({
+      isPlaying: true,
+      clipChanged: false,
+      isUserSeek: false,
+      currentTimeSec: 5.0,
+      targetTimeSec: 5.025,
+      currentPlaybackRate: 1.02,
+    });
+    assert.equal(stillNudging.shouldSeek, false);
+    assert.ok(stillNudging.playbackRate > 1.0);
+
+    // Within 15 ms deadzone -> returns cleanly to exact 1.0 rate, no seek
     const inSync = computePlaybackSync({
       isPlaying: true,
       clipChanged: false,
       isUserSeek: false,
       currentTimeSec: 5.0,
       targetTimeSec: 5.01,
+      currentPlaybackRate: 1.02,
     });
     assert.equal(inSync.shouldSeek, false);
     assert.equal(inSync.playbackRate, 1.0);
+  });
+
+  it('uses hysteresis so 20-30ms frame jitter does not oscillate playbackRate', () => {
+    // 25 ms drift (just over 1x 50fps frame) must NOT nudge playbackRate from 1.0
+    const jitter = computePlaybackSync({
+      isPlaying: true,
+      clipChanged: false,
+      isUserSeek: false,
+      currentTimeSec: 5.0,
+      targetTimeSec: 5.025,
+    });
+    assert.equal(jitter.shouldSeek, false);
+    assert.equal(jitter.playbackRate, 1.0);
   });
 
   it('hard-seeks on large drift (> 0.25s), clip change, or user seek', () => {
@@ -404,5 +449,10 @@ describe('advancePlayheadFromVideo & UI throttle', () => {
     assert.equal(res.nextPlayheadUs, 10_000_000);
     assert.equal(res.reachedClipEnd, true);
     assert.equal(res.reachedTimelineEnd, false);
+  });
+
+  it('mutes audio while actively scrubbing and restores cleanly on release', () => {
+    assert.equal(shouldMuteDuringScrub(true), true);
+    assert.equal(shouldMuteDuringScrub(false), false);
   });
 });

@@ -7,15 +7,16 @@ export const US_PER_SEC = 1_000_000;
 export const PAUSED_SEEK_THRESHOLD_SEC = 0.01;
 
 /**
- * During continuous playback:
- * - |drift| <= 15 ms: keep playbackRate = 1.0 (well inside the 40 ms sync budget).
- * - 15 ms < |drift| <= 250 ms: gently adjust playbackRate to pull drift back inside 40 ms without a seek flash.
+ * During continuous playback (with hysteresis to stop playbackRate flutter on 50 fps video):
+ * - Start nudging only when |drift| > 35 ms (inside our 40 ms sync budget).
+ * - While already nudging, keep nudging until |drift| <= 15 ms, then return cleanly to 1.0.
  * - |drift| > 250 ms: perform a hard seek to resync.
  */
 export const PLAYING_DEADZONE_SEC = 0.015;
+export const PLAYING_NUDGE_START_SEC = 0.035;
 export const PLAYING_HARD_SEEK_SEC = 0.25;
-export const MIN_PLAYBACK_RATE = 0.92;
-export const MAX_PLAYBACK_RATE = 1.08;
+export const MIN_PLAYBACK_RATE = 0.97;
+export const MAX_PLAYBACK_RATE = 1.03;
 export const PLAYBACK_RATE_GAIN = 0.5;
 
 /** Throttle interval for React UI playhead updates (~30 Hz). */
@@ -33,6 +34,8 @@ export interface PlaybackSyncInput {
   isUserSeek: boolean;
   currentTimeSec: number;
   targetTimeSec: number;
+  /** Optional current playbackRate of the element for hysteresis. */
+  currentPlaybackRate?: number;
 }
 
 export interface PlaybackSyncResult {
@@ -70,10 +73,18 @@ export function computePlaybackSync(input: PlaybackSyncInput): PlaybackSyncResul
     };
   }
 
-  if (absDrift > PLAYING_DEADZONE_SEC) {
+  const isCurrentlyNudging =
+    typeof input.currentPlaybackRate === 'number' &&
+    Math.abs(input.currentPlaybackRate - 1.0) >= 0.001;
+  const activeThreshold = isCurrentlyNudging ? PLAYING_DEADZONE_SEC : PLAYING_NUDGE_START_SEC;
+
+  if (absDrift > activeThreshold) {
+    const rawRate = clamp(1.0 + driftSec * PLAYBACK_RATE_GAIN, MIN_PLAYBACK_RATE, MAX_PLAYBACK_RATE);
+    // Quantize to 0.005 steps so Chromium's time-stretcher isn't reset every frame.
+    const quantizedRate = Math.round(rawRate / 0.005) * 0.005;
     return {
       shouldSeek: false,
-      playbackRate: clamp(1.0 + driftSec * PLAYBACK_RATE_GAIN, MIN_PLAYBACK_RATE, MAX_PLAYBACK_RATE),
+      playbackRate: clamp(quantizedRate, MIN_PLAYBACK_RATE, MAX_PLAYBACK_RATE),
       driftSec,
     };
   }
@@ -198,9 +209,17 @@ export function shouldEmitUiPlayhead(
   return nowMs - lastEmittedMs >= throttleMs;
 }
 
+/**
+ * Mutes audio while dragging the scrub slider so seeking jumps don't emit pops or snippets.
+ */
+export function shouldMuteDuringScrub(isScrubbing: boolean): boolean {
+  return Boolean(isScrubbing);
+}
+
 interface ElementPlayState {
   inFlight: boolean;
   pauseAfterStart: boolean;
+  failedErrorKey: string | null;
 }
 
 export interface MediaPlaybackControllerOptions {
@@ -224,15 +243,25 @@ export class MediaPlaybackController {
   private getState(el: MediaElementLike): ElementPlayState {
     let state = this.states.get(el);
     if (!state) {
-      state = { inFlight: false, pauseAfterStart: false };
+      state = { inFlight: false, pauseAfterStart: false, failedErrorKey: null };
       this.states.set(el, state);
     }
     return state;
   }
 
+  resetError(el: MediaElementLike): void {
+    const state = this.getState(el);
+    state.failedErrorKey = null;
+  }
+
   requestPlay(el: MediaElementLike, assetName: string): void {
     const state = this.getState(el);
     state.pauseAfterStart = false;
+
+    // Do not spam el.play() / mystudio.log every animation frame after a fatal playback error.
+    if (state.failedErrorKey !== null) {
+      return;
+    }
 
     if (state.inFlight || !el.paused) {
       return;
@@ -251,6 +280,7 @@ export class MediaPlaybackController {
     Promise.resolve(promise)
       .then(() => {
         state.inFlight = false;
+        state.failedErrorKey = null;
         if (state.pauseAfterStart) {
           state.pauseAfterStart = false;
           el.pause();
@@ -259,12 +289,16 @@ export class MediaPlaybackController {
       .catch((err) => {
         state.inFlight = false;
         state.pauseAfterStart = false;
+        if (!isAbortError(err)) {
+          state.failedErrorKey = `${assetName}:${err instanceof Error ? err.message : String(err)}`;
+        }
         this.handlePlayError(err, assetName);
       });
   }
 
   requestPause(el: MediaElementLike): void {
     const state = this.getState(el);
+    state.failedErrorKey = null;
     if (state.inFlight) {
       state.pauseAfterStart = true;
       return;
@@ -281,6 +315,7 @@ export class MediaPlaybackController {
     const state = this.getState(el);
     state.pauseAfterStart = false;
     state.inFlight = false;
+    state.failedErrorKey = null;
     if (!el.paused) {
       el.pause();
     }

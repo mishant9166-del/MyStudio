@@ -509,8 +509,7 @@ export const SourcePanel = ({ selectedSourceId, onSelectSource, onBack }: Props)
       showChevron: true
     }
   ];
-  const hiddenPlaceholderIds = new Set(['ndi', 'mobile', 'ip-cameras', 'rtmp', 'game', 'color']);
-  const menuItems: ContextMenuItem[] = allMenuItems.filter((item) => !hiddenPlaceholderIds.has(item.id));
+  const menuItems: ContextMenuItem[] = allMenuItems;
 
   return (
     <div 

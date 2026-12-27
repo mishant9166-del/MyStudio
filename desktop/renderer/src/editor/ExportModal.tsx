@@ -2,8 +2,11 @@ import React, { useEffect, useState } from 'react';
 import { X, FolderOpen, Download, AlertCircle, CheckCircle2 } from 'lucide-react';
 import {
   estimateExportSizeBytes,
+  formatFpsLabel,
   formatTimeUs,
+  getProjectCaptionCues,
   isSourceFilePath,
+  resolveExportSourceFps,
   type EditorProject,
 } from '../../../../shared/editor/browser';
 
@@ -13,18 +16,6 @@ interface Props {
   onClose: () => void;
 }
 
-const RESOLUTIONS = [
-  { label: '1920 × 1080 (1080p)', width: 1920, height: 1080 },
-  { label: '1280 × 720 (720p)', width: 1280, height: 720 },
-  { label: '3840 × 2160 (4K UHD)', width: 3840, height: 2160 },
-];
-
-const FPS_OPTIONS = [
-  { label: '30 fps', num: 30, den: 1 },
-  { label: '60 fps', num: 60, den: 1 },
-  { label: '24 fps', num: 24, den: 1 },
-];
-
 function formatBytes(bytes: number): string {
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
   if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
@@ -32,12 +23,36 @@ function formatBytes(bytes: number): string {
 }
 
 export const ExportModal: React.FC<Props> = ({ project, totalDurationUs, onClose }) => {
+  const resolutions = [
+    {
+      label: `Match Project (${project.settings.width} × ${project.settings.height})`,
+      width: project.settings.width,
+      height: project.settings.height,
+    },
+    { label: '1080 × 1920 (9:16 HD)', width: 1080, height: 1920 },
+    { label: '720 × 1280 (9:16)', width: 720, height: 1280 },
+    { label: '1920 × 1080 (16:9 1080p)', width: 1920, height: 1080 },
+    { label: '1280 × 720 (16:9 720p)', width: 1280, height: 720 },
+    { label: '3840 × 2160 (16:9 4K UHD)', width: 3840, height: 2160 },
+    { label: '1080 × 1080 (1:1 Square)', width: 1080, height: 1080 },
+  ];
+
+  const matchSourceFps = resolveExportSourceFps(project);
+  const fpsOptions = [
+    { label: `Match Source (${formatFpsLabel(matchSourceFps)})`, num: matchSourceFps.num, den: matchSourceFps.den },
+    { label: '50 fps', num: 50, den: 1 },
+    { label: '30 fps', num: 30, den: 1 },
+    { label: '60 fps', num: 60, den: 1 },
+    { label: '24 fps', num: 24, den: 1 },
+  ];
+
   const [resIdx, setResIdx] = useState(0);
   const [fpsIdx, setFpsIdx] = useState(0);
   const [fileName, setFileName] = useState(`${project.name.replace(/[^\w\- ]+/g, '_') || 'export'}.mp4`);
   const [folderPath, setFolderPath] = useState('');
   const [videoBitrateMbps, setVideoBitrateMbps] = useState(8);
   const [audioBitrateKbps, setAudioBitrateKbps] = useState(192);
+  const [burnCaptions, setBurnCaptions] = useState(false);
 
   const [freeBytes, setFreeBytes] = useState<number | null>(null);
   const [diskWarning, setDiskWarning] = useState<string | null>(null);
@@ -48,9 +63,10 @@ export const ExportModal: React.FC<Props> = ({ project, totalDurationUs, onClose
   const [speedText, setSpeedText] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [donePath, setDonePath] = useState<string | null>(null);
+  const captionCueCount = getProjectCaptionCues(project).length;
 
-  const selectedRes = RESOLUTIONS[resIdx];
-  const selectedFps = FPS_OPTIONS[fpsIdx];
+  const selectedRes = resolutions[resIdx] ?? resolutions[0];
+  const selectedFps = fpsOptions[fpsIdx] ?? fpsOptions[0];
   const estimatedBytes = estimateExportSizeBytes(totalDurationUs, videoBitrateMbps * 1000, audioBitrateKbps);
   const cleanFileName = fileName.trim().toLowerCase().endsWith('.mp4')
     ? fileName.trim()
@@ -117,6 +133,7 @@ export const ExportModal: React.FC<Props> = ({ project, totalDurationUs, onClose
         fps: { num: selectedFps.num, den: selectedFps.den },
         videoBitrateKbps: videoBitrateMbps * 1000,
         audioBitrateKbps,
+        burnCaptions,
       });
       if (res.canceled) {
         setErrorMsg(null);
@@ -138,6 +155,23 @@ export const ExportModal: React.FC<Props> = ({ project, totalDurationUs, onClose
     await window.electronAPI?.editorCancelExport?.();
     setIsExporting(false);
     setProgressPct(0);
+  };
+
+  const handleExportSubtitles = async (format: 'srt' | 'vtt') => {
+    if (!window.electronAPI?.editorExportSubtitles) {
+      setErrorMsg('Subtitle export API is unavailable.');
+      return;
+    }
+    setErrorMsg(null);
+    const base = fileName.replace(/\.mp4$/i, '').trim() || project.name;
+    const res = await window.electronAPI.editorExportSubtitles(project, format, base);
+    if (res.canceled) return;
+    if (!res.ok) {
+      setErrorMsg(res.error || `Failed to export ${format.toUpperCase()}.`);
+    } else if (res.outputPath) {
+      setDonePath(res.outputPath);
+      setActiveEncoder(`${format.toUpperCase()} (${res.cueCount ?? 0} cues)`);
+    }
   };
 
   return (
@@ -218,7 +252,7 @@ export const ExportModal: React.FC<Props> = ({ project, totalDurationUs, onClose
                 onChange={(e) => setResIdx(Number(e.target.value))}
                 className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-[#2F333B] bg-slate-50 dark:bg-[#141518]"
               >
-                {RESOLUTIONS.map((r, i) => (
+                {resolutions.map((r, i) => (
                   <option key={r.label} value={i}>{r.label}</option>
                 ))}
               </select>
@@ -232,7 +266,7 @@ export const ExportModal: React.FC<Props> = ({ project, totalDurationUs, onClose
                 onChange={(e) => setFpsIdx(Number(e.target.value))}
                 className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-[#2F333B] bg-slate-50 dark:bg-[#141518]"
               >
-                {FPS_OPTIONS.map((f, i) => (
+                {fpsOptions.map((f, i) => (
                   <option key={f.label} value={i}>{f.label}</option>
                 ))}
               </select>
@@ -268,6 +302,40 @@ export const ExportModal: React.FC<Props> = ({ project, totalDurationUs, onClose
 
             <div className="px-2.5 py-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900 text-[10.5px] text-emerald-700 dark:text-emerald-300">
               Encoder chain (LGPL v3): QSV → NVENC → AMF → MF → OpenH264
+            </div>
+
+            <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-[#141518] border border-slate-200 dark:border-[#2A2D34] space-y-2">
+              <label className="flex items-center gap-2 text-[11px] font-semibold cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={burnCaptions}
+                  disabled={isExporting || captionCueCount === 0}
+                  onChange={(e) => setBurnCaptions(e.target.checked)}
+                  className="rounded border-slate-300 accent-blue-600"
+                />
+                <span>
+                  Burn captions into video{' '}
+                  <span className="font-normal text-slate-500">
+                    ({captionCueCount} cue{captionCueCount === 1 ? '' : 's'})
+                  </span>
+                </span>
+              </label>
+              <div className="flex gap-1.5">
+                <button
+                  onClick={() => handleExportSubtitles('srt')}
+                  disabled={isExporting || captionCueCount === 0}
+                  className="flex-1 px-2 py-1 rounded border border-slate-200 dark:border-[#2F333B] hover:bg-slate-100 dark:hover:bg-[#252830] disabled:opacity-40 text-[10.5px] font-semibold cursor-pointer"
+                >
+                  Export SRT
+                </button>
+                <button
+                  onClick={() => handleExportSubtitles('vtt')}
+                  disabled={isExporting || captionCueCount === 0}
+                  className="flex-1 px-2 py-1 rounded border border-slate-200 dark:border-[#2F333B] hover:bg-slate-100 dark:hover:bg-[#252830] disabled:opacity-40 text-[10.5px] font-semibold cursor-pointer"
+                >
+                  Export VTT
+                </button>
+              </div>
             </div>
           </div>
         </div>

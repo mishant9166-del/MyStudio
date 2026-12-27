@@ -375,6 +375,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('editor:check-disk-space', folderPath, requiredBytes),
   editorStartExport: (project: any, options: any) =>
     ipcRenderer.invoke('editor:start-export', project, options),
+  editorExportSubtitles: (project: any, format: 'srt' | 'vtt', defaultName?: string) =>
+    ipcRenderer.invoke('editor:export-subtitles', project, format, defaultName),
   editorCancelExport: () => ipcRenderer.invoke('editor:cancel-export'),
   onEditorExportProgress: (callback: (payload: any) => void) => {
     const handler = (_event: Electron.IpcRendererEvent, payload: any) => callback(payload);
@@ -409,5 +411,40 @@ contextBridge.exposeInMainWorld('electronAPI', {
     const handler = (_event: Electron.IpcRendererEvent, payload: { message: string }) => callback(payload);
     ipcRenderer.on('session:iso-warning', handler);
     return () => ipcRenderer.removeListener('session:iso-warning', handler);
+  },
+
+  // Video Editor Noise Reduction Cache IPC (Batch 8)
+  editorPrepareNrCache: (params: { mediaId: string; filePath: string; durationUs: number }) =>
+    ipcRenderer.invoke('editor:prepare-nr-cache', params),
+  editorCancelNrCache: (mediaId?: string) => ipcRenderer.invoke('editor:cancel-nr-cache', mediaId),
+  onEditorNrProgress: (
+    callback: (payload: { mediaId: string; percent: number; status: string; error?: string }) => void
+  ) => {
+    const handler = (_event: Electron.IpcRendererEvent, payload: any) => callback(payload);
+    ipcRenderer.on('editor:nr-progress', handler);
+    return () => ipcRenderer.removeListener('editor:nr-progress', handler);
+  },
+
+  // Whisper Local Transcription IPC (Batch 9 Stage 9A)
+  whisperGetStatus: () => ipcRenderer.invoke('whisper:get-status'),
+  whisperDownloadRuntime: () => ipcRenderer.invoke('whisper:download-runtime'),
+  whisperDownloadModel: () => ipcRenderer.invoke('whisper:download-model'),
+  whisperTranscribeMedia: (params: { mediaId: string; filePath: string; language?: string }) =>
+    ipcRenderer.invoke('whisper:transcribe-media', params),
+  whisperCancel: () => ipcRenderer.invoke('whisper:cancel'),
+  onWhisperProgress: (callback: (payload: any) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, payload: any) => callback(payload);
+    ipcRenderer.on('whisper:progress', handler);
+    return () => ipcRenderer.removeListener('whisper:progress', handler);
+  },
+
+  // Video Editor Silence Removal IPC (Batch 10)
+  editorDetectSilences: (params: { project: any; primaryTrackId: string; settings: any }) =>
+    ipcRenderer.invoke('editor:detect-silences', params),
+  editorCancelSilenceDetect: () => ipcRenderer.invoke('editor:cancel-silence-detect'),
+  onEditorSilenceProgress: (callback: (payload: any) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, payload: any) => callback(payload);
+    ipcRenderer.on('editor:silence-progress', handler);
+    return () => ipcRenderer.removeListener('editor:silence-progress', handler);
   },
 });

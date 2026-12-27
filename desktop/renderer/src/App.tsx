@@ -18,8 +18,15 @@ import { ArrangementPanel } from './components/sidebar/ArrangementPanel';
 import { Controls } from './components/controls/Controls';
 import { SettingsModal } from './components/settings/SettingsModal';
 import { AuthModal } from './components/auth/AuthModal';
+import { v4 as uuidv4 } from 'uuid';
 import { EditorWorkspace } from './editor/EditorWorkspace';
 import { SceneAudioBridge } from './services/SceneAudioBridge';
+import { SessionBridge } from './services/SessionBridge';
+import {
+  buildProjectFromSession,
+  type EditorProject,
+  type LiveSessionManifest,
+} from '../../../shared/editor/browser';
 import { SceneProvider } from './context/SceneContext';
 import { AudioProvider } from './context/AudioContext';
 import { RecordingProvider } from './context/RecordingContext';
@@ -73,6 +80,8 @@ function App() {
   const [recoverableRec, setRecoverableRec] = useState<{ id: string; targetPath: string; bytesWritten: number } | null>(null);
   const [recWarning, setRecWarning] = useState<{ level: 'warn' | 'error'; message: string } | null>(null);
   const [recSaveProgress, setRecSaveProgress] = useState<{ percent: number; encoder?: string } | null>(null);
+  const [readySession, setReadySession] = useState<{ manifest: LiveSessionManifest; manifestPath: string } | null>(null);
+  const [editorInitialProject, setEditorInitialProject] = useState<{ project: EditorProject; warnings: string[] } | null>(null);
   const [authModalConfig, setAuthModalConfig] = useState<{ isOpen: boolean, mode: 'login' | 'signup' }>({ isOpen: false, mode: 'login' });
 
   useEffect(() => {
@@ -86,6 +95,14 @@ function App() {
     };
     window.addEventListener('recording-warning', onWarn);
 
+    const onSessionReady = (e: Event) => {
+      const detail = (e as CustomEvent)?.detail;
+      if (detail?.manifest) {
+        setReadySession({ manifest: detail.manifest, manifestPath: detail.manifestPath || '' });
+      }
+    };
+    window.addEventListener('session-ready-for-editor', onSessionReady);
+
     const unsubSave = window.electronAPI?.onRecordingSaveProgress?.((payload) => {
       if (payload.status === 'saving') {
         setRecSaveProgress({ percent: payload.percent ?? 0, encoder: payload.encoder });
@@ -96,6 +113,7 @@ function App() {
 
     return () => {
       window.removeEventListener('recording-warning', onWarn);
+      window.removeEventListener('session-ready-for-editor', onSessionReady);
       unsubSave?.();
     };
   }, []);
@@ -276,6 +294,7 @@ function App() {
           <AudioProvider>
             <SceneProvider>
               <SceneAudioBridge />
+              <SessionBridge />
               <TimeProvider>
                 <FilterProvider>
                 <div className={appMode === 'studio' ? 'flex flex-col h-screen' : 'hidden'}>
@@ -332,7 +351,11 @@ function App() {
                         }}
                       />
                     </header>
-                    <EditorWorkspace />
+                    <EditorWorkspace
+                      initialProject={editorInitialProject?.project ?? null}
+                      initialWarnings={editorInitialProject?.warnings}
+                      onConsumeInitialProject={() => setEditorInitialProject(null)}
+                    />
                   </div>
                 )}
                 {isSettingsModalOpen && <SettingsModal 
@@ -347,6 +370,35 @@ function App() {
                     setAuthModalConfig({ isOpen: true, mode });
                   }}
                 />}
+                {readySession && (
+                  <div className="fixed bottom-4 left-4 z-[9998] max-w-sm rounded-xl bg-white dark:bg-[#1B1D21] border border-emerald-300 dark:border-emerald-700 shadow-2xl p-3.5 text-[12px] text-slate-800 dark:text-slate-100">
+                    <p className="font-bold text-emerald-700 dark:text-emerald-300">Recording Saved</p>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-300 mt-0.5 truncate">
+                      {readySession.manifest.mainRecording.name || readySession.manifest.name}
+                      {readySession.manifest.markers.length > 0 ? ` · ${readySession.manifest.markers.length} marker(s)` : ''}
+                      {readySession.manifest.sceneSwitches.length > 1 ? ` · ${readySession.manifest.sceneSwitches.length} scenes` : ''}
+                    </p>
+                    <div className="flex gap-2 mt-2.5 justify-end">
+                      <button
+                        onClick={() => setReadySession(null)}
+                        className="px-2.5 py-1 rounded border border-slate-200 dark:border-[#2F333B] text-[11px] cursor-pointer"
+                      >
+                        Dismiss
+                      </button>
+                      <button
+                        onClick={() => {
+                          const built = buildProjectFromSession(readySession.manifest, uuidv4());
+                          setEditorInitialProject(built);
+                          setReadySession(null);
+                          setAppMode('editor');
+                        }}
+                        className="px-2.5 py-1 rounded bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-semibold cursor-pointer"
+                      >
+                        Open in Editor
+                      </button>
+                    </div>
+                  </div>
+                )}
                 {recSaveProgress && (
                   <div className="fixed bottom-4 left-4 z-[9999] w-72 rounded-xl bg-white dark:bg-[#1B1D21] border border-blue-300 dark:border-cyan-700 shadow-2xl p-3 text-[11.5px] text-slate-800 dark:text-slate-100">
                     <div className="flex justify-between mb-1">

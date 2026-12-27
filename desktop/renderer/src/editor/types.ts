@@ -16,6 +16,7 @@ export interface ProbedImportItem {
   durationUs: number;
   width?: number;
   height?: number;
+  rotationDeg?: number;
   fps?: { num: number; den: number };
   hasAudio?: boolean;
   thumbnailDataUrl?: string | null;

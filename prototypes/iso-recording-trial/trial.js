@@ -3,8 +3,10 @@
 // with monotonic integer microseconds from performance.now() and clap spike detection.
 const startBtn = document.getElementById('startBtn');
 const stopBtn = document.getElementById('stopBtn');
+const flashBeepBtn = document.getElementById('flashBeepBtn');
 const markerBtn = document.getElementById('markerBtn');
 const downloadReportBtn = document.getElementById('downloadReportBtn');
+const flashOverlay = document.getElementById('flashOverlay');
 const useCameraEl = document.getElementById('useCamera');
 const useDesktopEl = document.getElementById('useDesktop');
 const useMicEl = document.getElementById('useMic');
@@ -47,6 +49,7 @@ let totalBytes = 0;
 let errorCount = 0;
 let markers = [];
 let claps = [];
+let syncFlashes = [];
 let maxOffsetMs = 0;
 let lastReport = null;
 
@@ -133,6 +136,39 @@ function drawScene(entry, nowMs) {
       ctx.font = '28px Consolas, monospace';
       ctx.fillText(`Last clap: ${(last.timeUs / 1_000_000).toFixed(3)}s`, 48, 270);
     }
+  }
+}
+
+function triggerFlashAndBeep() {
+  if (!running) return;
+  const timeUs = nowUs() - sessionStartUs;
+  syncFlashes.push({ timeUs });
+  log(`FLASH + BEEP triggered #${syncFlashes.length} @ ${(timeUs / 1_000_000).toFixed(3)}s`);
+
+  // Full-screen white flash for 150 ms (clearly visible in desktop capture and camera reflections)
+  if (flashOverlay) {
+    flashOverlay.style.display = 'block';
+    setTimeout(() => {
+      flashOverlay.style.display = 'none';
+    }, 150);
+  }
+
+  // Simultaneous 1000 Hz beep for 150 ms (audible to desktop loopback and microphone via speakers)
+  try {
+    const ctx = audioCtx || new AudioContext();
+    if (!audioCtx) audioCtx = ctx;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.value = 1000;
+    gain.gain.value = 0.8;
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    const t0 = ctx.currentTime;
+    osc.start(t0);
+    osc.stop(t0 + 0.15);
+  } catch (err) {
+    log(`WARNING: Could not play sync beep: ${err.message}`);
   }
 }
 
@@ -240,6 +276,7 @@ async function startTrial() {
   errorCount = 0;
   markers = [];
   claps = [];
+  syncFlashes = [];
   maxOffsetMs = 0;
   lastReport = null;
   lastClapMs = -10000;
@@ -294,6 +331,7 @@ async function startTrial() {
   running = true;
   startBtn.disabled = true;
   stopBtn.disabled = false;
+  flashBeepBtn.disabled = false;
   markerBtn.disabled = false;
 
   const mainEntry = { canvas: mainCanvas, ctx: mainCtx, label: 'STAGE 1 MAIN', color: '#1e3a8a' };
@@ -430,6 +468,7 @@ function stopTrial() {
     errorCount,
     markers,
     claps,
+    syncFlashes,
     recorders: recorders.map((r) => ({
       label: r.label,
       mimeType: r.mimeType,
@@ -441,6 +480,7 @@ function stopTrial() {
 
   startBtn.disabled = false;
   stopBtn.disabled = true;
+  flashBeepBtn.disabled = true;
   markerBtn.disabled = true;
   downloadReportBtn.disabled = false;
 
@@ -451,16 +491,21 @@ function stopTrial() {
 
 startBtn.addEventListener('click', startTrial);
 stopBtn.addEventListener('click', stopTrial);
+flashBeepBtn.addEventListener('click', triggerFlashAndBeep);
 markerBtn.addEventListener('click', addMarker);
 downloadReportBtn.addEventListener('click', () => {
   if (!lastReport) return;
   downloadBlob(new Blob([JSON.stringify(lastReport, null, 2)], { type: 'application/json' }), 'batch7_stage1_report.json');
 });
 
-// Default hotkey: Ctrl+Shift+M
+// Default hotkeys: Ctrl+Shift+M (marker), Ctrl+Shift+F (flash + beep sync pulse)
 window.addEventListener('keydown', (e) => {
   if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'm') {
     e.preventDefault();
     addMarker();
+  }
+  if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'f') {
+    e.preventDefault();
+    triggerFlashAndBeep();
   }
 });
