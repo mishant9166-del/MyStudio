@@ -1,7 +1,8 @@
 import { useState, useRef, useEffect } from 'react';
-import { Crop, ZoomIn, Sun, Moon, RotateCcw, RotateCw, FlipHorizontal, FlipVertical, RefreshCw, ChevronDown, Plus, Minus } from 'lucide-react';
+import { Crop, ZoomIn, Sun, Moon, RotateCcw, RotateCw, FlipHorizontal, FlipVertical, RefreshCw, ChevronDown, Plus, Minus, Settings } from 'lucide-react';
 import { useScenes } from '../../context/SceneContext';
 import { useLanguage } from '../../context/LanguageContext';
+import { useAiCopilot } from '../../ai/useAiCopilot';
 
 const SmoothSlider = ({ value, min, max, onChange, className, style }: any) => {
   const [localValue, setLocalValue] = useState(value);
@@ -62,6 +63,7 @@ export function Header({ selectedSourceId, onOpenAuth, user, isBlocked = false, 
   const timeoutRef = useRef<number | null>(null);
   const { state, dispatch } = useScenes();
   const { t } = useLanguage();
+  const { isOpen: isAiOpen, setIsOpen: setAiOpen, isListening: isAiListening } = useAiCopilot();
 
   const activeScene = state.scenes.find(s => s.id === state.activeSceneId);
   const selectedSource = activeScene?.sources.find(s => s.id === selectedSourceId);
@@ -457,6 +459,49 @@ export function Header({ selectedSourceId, onOpenAuth, user, isBlocked = false, 
           )}
         </div>
 
+        {/* MyStudio AI Button */}
+        <div className="relative h-full flex items-center px-2 border-r border-slate-200 dark:border-[#2A2D34]">
+          <button
+            onClick={() => setAiOpen(!isAiOpen)}
+            style={{ WebkitAppRegion: 'no-drag' } as any}
+            className={`h-7 px-2.5 rounded-md flex items-center gap-1.5 text-[11.5px] font-semibold transition-all cursor-pointer ${
+              isAiListening
+                ? 'bg-red-500/15 text-red-500 ring-1 ring-red-500/40 animate-pulse'
+                : isAiOpen
+                  ? 'bg-[#00C4CC]/15 text-[#008C99] dark:text-[#00C4CC] ring-1 ring-[#00C4CC]/40'
+                  : 'text-slate-600 hover:text-[#008C99] hover:bg-slate-100 dark:text-slate-300 dark:hover:text-[#00C4CC] dark:hover:bg-[#252830]'
+            }`}
+            title={t('MyStudio AI')}
+          >
+            <svg
+              className="w-4 h-4 shrink-0"
+              viewBox="0 0 24 24"
+              fill="none"
+              aria-hidden="true"
+            >
+              <defs>
+                <linearGradient id="mystudio-ai-btn-grad" x1="3" y1="3" x2="21" y2="21" gradientUnits="userSpaceOnUse">
+                  <stop offset="0%" stopColor="#00C4CC" />
+                  <stop offset="55%" stopColor="#0EA5E9" />
+                  <stop offset="100%" stopColor="#6366F1" />
+                </linearGradient>
+              </defs>
+              {/* Main sculpted 4-point AI star */}
+              <path
+                d="M11 2.5C11.4 7.2 13.8 9.6 18.5 10C13.8 10.4 11.4 12.8 11 17.5C10.6 12.8 8.2 10.4 3.5 10C8.2 9.6 10.6 7.2 11 2.5Z"
+                fill={isAiListening ? 'currentColor' : 'url(#mystudio-ai-btn-grad)'}
+              />
+              {/* Secondary accent glint */}
+              <path
+                d="M18.5 14.5C18.7 16.5 19.7 17.5 21.5 17.7C19.7 17.9 18.7 18.9 18.5 20.7C18.3 18.9 17.3 17.9 15.5 17.7C17.3 17.5 18.3 16.5 18.5 14.5Z"
+                fill={isAiListening ? 'currentColor' : 'url(#mystudio-ai-btn-grad)'}
+                opacity="0.85"
+              />
+            </svg>
+            <span className="hidden sm:inline">{t('AI')}</span>
+          </button>
+        </div>
+
         {/* Theme Toggle Button */}
         <div className="relative h-full flex items-center px-2 border-r border-slate-200 dark:border-[#2A2D34]">
           <button
@@ -470,6 +515,18 @@ export function Header({ selectedSourceId, onOpenAuth, user, isBlocked = false, 
             ) : (
               <Moon className="w-4 h-4" strokeWidth={1.8} />
             )}
+          </button>
+        </div>
+
+        {/* Settings Button */}
+        <div className="relative h-full flex items-center px-2 border-r border-slate-200 dark:border-[#2A2D34]">
+          <button
+            onClick={() => onOpenSettings?.('general')}
+            style={{ WebkitAppRegion: 'no-drag' } as any}
+            className="w-7 h-7 rounded-md flex items-center justify-center text-slate-500 hover:text-slate-800 hover:bg-slate-100 dark:text-slate-400 dark:hover:text-[#00C4CC] dark:hover:bg-[#252830] transition-colors cursor-pointer"
+            title={t('Settings')}
+          >
+            <Settings className="w-4 h-4" strokeWidth={1.8} />
           </button>
         </div>
 

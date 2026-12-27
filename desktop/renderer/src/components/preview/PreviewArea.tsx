@@ -4,6 +4,7 @@ import { useTime } from '../../context/TimeContext';
 import { useLanguage } from '../../context/LanguageContext';
 import { drawLowerThird } from '../effects/LowerThirdRenderer';
 import { drawTimeOverlays, activeTimeOverlayBounds } from '../time/TimeRenderer';
+import { drawCameraWithAiEnhancements, drawLiveCaptionsOnCanvas } from '../../ai/faceAutoFrame';
 import {
   GENERAL_SETTINGS_EVENT,
   hydrateGeneralSettings,
@@ -117,7 +118,7 @@ const drawEmptyPreviewOverlay = (ctx: CanvasRenderingContext2D, showWatermark: b
   // Bottom Center "My Studio" Watermark
   const cx = 960;
   const wy = 945;
-  const text = 'my studio';
+  const text = 'MY STUDIO';
 
   ctx.save();
   ctx.font = '400 50px "Segoe UI", Arial, sans-serif';
@@ -1105,7 +1106,9 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
               const sh = fh - source.crop.top - source.crop.bottom;
               
               if (sw > 0 && sh > 0) {
-                if (zoom !== 1) {
+                if (source.type === 'camera') {
+                  drawCameraWithAiEnhancements(ctx, source.id, frame, sx, sy, sw, sh, x, y, w, h, zoom);
+                } else if (zoom !== 1) {
                   const drawW = w * zoom;
                   const drawH = h * zoom;
                   const offsetX = (w - drawW) / 2;
@@ -1513,6 +1516,9 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
       if (timeStateRef.current) {
         drawTimeOverlays(ctx, timeStateRef.current, 1920, 1080);
       }
+
+      // Draw Live AI Captions (when enabled & burn-in active)
+      drawLiveCaptionsOnCanvas(ctx, 1920, 1080);
 
       if (hasPrimaryVisibleSource && generalSettingsRef.current.showLogo) {
         drawCornerLogoWatermark(ctx);

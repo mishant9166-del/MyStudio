@@ -1,0 +1,127 @@
+export type AutoFrameStrength = 'subtle' | 'medium' | 'tight';
+export type AiSmartPreset = 'none' | 'podcast' | 'lowlight' | 'presentation' | 'shorts_ready';
+
+export interface AiVisualSettings {
+  autoFraming: boolean;
+  autoFramingStrength: AutoFrameStrength;
+  relighting: boolean;
+  relightingIntensity: number; // 0 - 100
+  eyeContactGlow: boolean;
+  skinSmooth: boolean;
+  portraitFocusBlur: boolean;
+  liveCaptions: boolean;
+  liveCaptionLanguage: string; // 'auto' or target language label like 'English', 'Hindi', 'Spanish'
+  burnCaptionsIntoCanvas: boolean;
+  smartPreset: AiSmartPreset;
+}
+
+export const AI_VISUAL_STORAGE_KEY = 'mystudio_ai_visual_settings_v1';
+export const AI_VISUAL_EVENT = 'mystudio-ai-visual-change';
+export const AI_LIVE_CAPTION_TEXT_EVENT = 'mystudio-ai-live-caption-text';
+
+export const DEFAULT_AI_VISUAL_SETTINGS: AiVisualSettings = {
+  autoFraming: false,
+  autoFramingStrength: 'medium',
+  relighting: false,
+  relightingIntensity: 65,
+  eyeContactGlow: false,
+  skinSmooth: false,
+  portraitFocusBlur: false,
+  liveCaptions: false,
+  liveCaptionLanguage: 'auto',
+  burnCaptionsIntoCanvas: true,
+  smartPreset: 'none',
+};
+
+let currentVisualSettings: AiVisualSettings = (() => {
+  try {
+    const raw = localStorage.getItem(AI_VISUAL_STORAGE_KEY);
+    if (raw) {
+      return { ...DEFAULT_AI_VISUAL_SETTINGS, ...JSON.parse(raw) };
+    }
+  } catch {}
+  return { ...DEFAULT_AI_VISUAL_SETTINGS };
+})();
+
+let currentLiveCaptionText = '';
+
+export function getAiVisualSettings(): AiVisualSettings {
+  return currentVisualSettings;
+}
+
+export function updateAiVisualSettings(patch: Partial<AiVisualSettings>): AiVisualSettings {
+  currentVisualSettings = { ...currentVisualSettings, ...patch };
+  try {
+    localStorage.setItem(AI_VISUAL_STORAGE_KEY, JSON.stringify(currentVisualSettings));
+  } catch {}
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(AI_VISUAL_EVENT, { detail: currentVisualSettings }));
+  }
+  return currentVisualSettings;
+}
+
+export function applyAiSmartPreset(preset: AiSmartPreset): AiVisualSettings {
+  switch (preset) {
+    case 'podcast':
+      return updateAiVisualSettings({
+        smartPreset: 'podcast',
+        autoFraming: true,
+        autoFramingStrength: 'medium',
+        relighting: true,
+        relightingIntensity: 60,
+        eyeContactGlow: true,
+        skinSmooth: true,
+        portraitFocusBlur: true,
+      });
+    case 'lowlight':
+      return updateAiVisualSettings({
+        smartPreset: 'lowlight',
+        relighting: true,
+        relightingIntensity: 90,
+        eyeContactGlow: true,
+        skinSmooth: false,
+      });
+    case 'presentation':
+      return updateAiVisualSettings({
+        smartPreset: 'presentation',
+        autoFraming: true,
+        autoFramingStrength: 'subtle',
+        relighting: true,
+        relightingIntensity: 50,
+        liveCaptions: true,
+        portraitFocusBlur: false,
+      });
+    case 'shorts_ready':
+      return updateAiVisualSettings({
+        smartPreset: 'shorts_ready',
+        autoFraming: true,
+        autoFramingStrength: 'tight',
+        relighting: true,
+        relightingIntensity: 70,
+        eyeContactGlow: true,
+        liveCaptions: true,
+        burnCaptionsIntoCanvas: true,
+      });
+    case 'none':
+    default:
+      return updateAiVisualSettings({
+        smartPreset: 'none',
+        autoFraming: false,
+        relighting: false,
+        eyeContactGlow: false,
+        skinSmooth: false,
+        portraitFocusBlur: false,
+      });
+  }
+}
+
+export function getLiveCaptionText(): string {
+  return currentLiveCaptionText;
+}
+
+export function setLiveCaptionText(text: string): void {
+  currentLiveCaptionText = text;
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(AI_LIVE_CAPTION_TEXT_EVENT, { detail: text }));
+  }
+}

@@ -325,6 +325,215 @@ declare global {
       // Filters IPC
       updateSourceFilters: (sourceId: string, filters: any[]) => Promise<void>;
 
+      // AI Copilot IPC
+      listRecordings?: (folderPath: string, prefix: string) => Promise<Array<{ name: string; path: string }>>;
+      aiGetStatus?: () => Promise<{ hasKey: boolean; source: 'env' | 'saved' | 'none'; model: string }>;
+      aiWarmUp?: () => Promise<{ ok: boolean }>;
+      aiSaveKey?: (apiKey: string) => Promise<{ success: boolean; error?: string }>;
+      aiClearKey?: () => Promise<{ success: boolean }>;
+      aiRunInteraction?: (payload: {
+        requestId?: string;
+        text?: string;
+        audioBase64?: string;
+        audioMimeType?: string;
+        attachments?: Array<{
+          kind: 'image' | 'document' | 'text' | 'video' | 'audio';
+          mimeType: string;
+          data: string;
+          name?: string;
+          filePath?: string;
+        }>;
+        systemInstruction: string;
+        tools: any[];
+        previousInteractionId?: string;
+        functionResults?: Array<{ callId: string; name: string; result: string; isError?: boolean }>;
+        stream?: boolean;
+      }) => Promise<{
+        success: boolean;
+        cancelled?: boolean;
+        interactionId?: string;
+        outputText?: string | null;
+        functionCalls?: Array<{ id: string; name: string; arguments: Record<string, any> }>;
+        errorCode?: string;
+        error?: string;
+      }>;
+      aiCancelInteraction?: (requestId?: string) => Promise<{ cancelled: boolean }>;
+      onAiStreamDelta?: (callback: (data: { requestId: string; textDelta: string }) => void) => () => void;
+      aiSpeak?: (text: string, voice?: string) => Promise<{ success: boolean; data?: string; mimeType?: string }>;
+      aiAnalyzeRecording?: (payload: {
+        filePath?: string;
+        transcriptText?: string;
+        targetLanguage?: string;
+      }) => Promise<{
+        success: boolean;
+        error?: string;
+        analysis?: {
+          title: string;
+          detectedLanguage: string;
+          summary: string;
+          chapters: Array<{ timestamp: string; startSec: number; title: string; summary: string }>;
+          highlights: Array<{
+            title: string;
+            startSec: number;
+            endSec: number;
+            score: number;
+            hook: string;
+            caption: string;
+            reason: string;
+          }>;
+          markdownNotes: string;
+          transcript: string;
+        };
+      }>;
+      aiExportShortClip?: (payload: {
+        sourcePath: string;
+        startSec: number;
+        endSec: number;
+        title?: string;
+        vertical916?: boolean;
+      }) => Promise<{ success: boolean; outputPath?: string; error?: string }>;
+      aiPickMediaFile?: () => Promise<{ canceled: boolean; filePath?: string; name?: string }>;
+      getVideoThumbnail?: (filePath: string) => Promise<{ dataUrl?: string; durationStr?: string } | null>;
+      aiPickChatAttachments?: () => Promise<{
+        canceled: boolean;
+        items: Array<{
+          name: string;
+          kind: 'image' | 'document' | 'text' | 'video';
+          mimeType: string;
+          data: string;
+          previewUrl?: string;
+          filePath?: string;
+          duration?: string;
+        }>;
+      }>;
+      aiTranscribeDictation?: (audioBase64: string, audioMimeType?: string) => Promise<{
+        success: boolean;
+        text: string;
+        status?: 'ok' | 'no_speech' | 'unintelligible' | 'error';
+        error?: string;
+      }>;
+      aiLiveTranscribeStart?: () => Promise<{ success: boolean; error?: string }>;
+      aiLiveTranscribeChunk?: (base64Pcm: string) => void;
+      aiLiveTranscribeStop?: () => Promise<{ success: boolean }>;
+      onAiLiveTranscribeEvent?: (
+        callback: (ev: { type: 'interim' | 'final' | 'error' | 'closed'; text?: string; error?: string }) => void
+      ) => () => void;
+      aiSaveMarkdownFile?: (defaultName: string, content: string) => Promise<{ success: boolean; canceled?: boolean; filePath?: string }>;
+      aiCopyImage?: (dataUrl: string) => Promise<{ success: boolean; error?: string }>;
+      aiCopyFile?: (filePath: string) => Promise<{ success: boolean; error?: string }>;
+      aiDownloadImage?: (
+        dataUrl: string,
+        suggestedName?: string
+      ) => Promise<{ success: boolean; canceled?: boolean; filePath?: string; fileName?: string; error?: string }>;
+      aiDownloadVideo?: (payload: {
+        filePath?: string;
+        dataBase64?: string;
+        suggestedName?: string;
+        mimeType?: string;
+      }) => Promise<{ success: boolean; canceled?: boolean; filePath?: string; fileName?: string; error?: string }>;
+      aiLoadChatStore?: () => Promise<{ success: boolean; store: any | null }>;
+      aiSaveChatStore?: (store: any) => Promise<{ success: boolean; error?: string }>;
+      aiGenerateTitle?: (promptText: string) => Promise<{ success: boolean; title: string }>;
+      aiGenerateImage?: (payload: {
+        requestId?: string;
+        prompt: string;
+        aspectRatio?: string;
+        imageSize?: '512' | '1K' | '2K' | '4K';
+        transparent?: boolean;
+        referenceImages?: Array<{ mimeType?: string; data?: string; filePath?: string }>;
+      }) => Promise<{
+        success: boolean;
+        cancelled?: boolean;
+        filePath?: string;
+        name?: string;
+        mimeType?: string;
+        data?: string;
+        previewUrl?: string;
+        text?: string;
+        modelUsed?: string;
+        error?: string;
+      }>;
+      aiGenerateVideo?: (payload: {
+        requestId?: string;
+        prompt: string;
+        aspectRatio?: '16:9' | '9:16';
+        resolution?: '360p' | '720p' | '1080p';
+        durationSeconds?: number;
+        referenceImages?: Array<{ mimeType?: string; data?: string; filePath?: string }>;
+        sourceVideoPath?: string;
+      }) => Promise<{
+        success: boolean;
+        cancelled?: boolean;
+        filePath?: string;
+        name?: string;
+        mimeType?: string;
+        previewUrl?: string;
+        duration?: string;
+        text?: string;
+        modelUsed?: string;
+        error?: string;
+      }>;
+      aiGenerateMusic?: (payload: {
+        requestId?: string;
+        prompt: string;
+        format?: 'mp3' | 'wav';
+        clipOnly?: boolean;
+        referenceImages?: Array<{ mimeType?: string; data?: string; filePath?: string }>;
+      }) => Promise<{
+        success: boolean;
+        cancelled?: boolean;
+        filePath?: string;
+        name?: string;
+        mimeType?: string;
+        text?: string;
+        modelUsed?: string;
+        error?: string;
+      }>;
+      aiGenerateVoiceover?: (payload: {
+        requestId?: string;
+        text: string;
+        voice?: string;
+      }) => Promise<{
+        success: boolean;
+        cancelled?: boolean;
+        filePath?: string;
+        name?: string;
+        mimeType?: string;
+        modelUsed?: string;
+        error?: string;
+      }>;
+      aiWebSearch?: (payload: { requestId?: string; query: string }) => Promise<{
+        success: boolean;
+        cancelled?: boolean;
+        answer?: string;
+        sources?: Array<{ title: string; url: string }>;
+        error?: string;
+      }>;
+      aiSaveTextFile?: (
+        defaultName: string,
+        content: string
+      ) => Promise<{ success: boolean; canceled?: boolean; filePath?: string; error?: string }>;
+      aiDownloadAudio?: (payload: {
+        filePath?: string;
+        suggestedName?: string;
+        mimeType?: string;
+      }) => Promise<{ success: boolean; canceled?: boolean; filePath?: string; error?: string }>;
+      aiLiveCallStart?: (payload?: {
+        systemInstruction?: string;
+        voice?: string;
+      }) => Promise<{ success: boolean; error?: string }>;
+      aiLiveCallChunk?: (base64Pcm16k: string) => void;
+      aiLiveCallStop?: () => Promise<{ success: boolean }>;
+      onAiLiveCallEvent?: (
+        callback: (ev: {
+          type: 'audio' | 'input-transcript' | 'output-transcript' | 'interrupted' | 'turn-complete' | 'error' | 'closed';
+          data?: string;
+          mimeType?: string;
+          text?: string;
+          error?: string;
+        }) => void
+      ) => () => void;
+
       // Window State IPC
       toggleFullscreen?: () => Promise<boolean>;
       isFullScreen?: () => Promise<boolean>;
