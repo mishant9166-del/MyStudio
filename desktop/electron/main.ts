@@ -752,8 +752,8 @@ ipcMain.handle('camera:start', async (event, deviceId: string, sourceId: string)
   if (!activeCameras.has(deviceId)) {
     activeCameras.set(deviceId, new Set([sourceId]));
     
-    // Start native capture once
-    nativeEngine.startCamera(deviceId, (frameBuffer: Buffer, width: number, height: number) => {
+    // Start native capture once; if it returns false, clean up and let renderer use WebRTC fallback
+    const ok = nativeEngine.startCamera(deviceId, (frameBuffer: Buffer, width: number, height: number) => {
       // Fan out to all sources using this camera
       const sources = activeCameras.get(deviceId);
       if (sources) {
@@ -762,6 +762,10 @@ ipcMain.handle('camera:start', async (event, deviceId: string, sourceId: string)
         }
       }
     });
+    if (!ok) {
+      activeCameras.delete(deviceId);
+      return false;
+    }
   } else {
     // Already running, just add the source to the fan-out
     activeCameras.get(deviceId)?.add(sourceId);
