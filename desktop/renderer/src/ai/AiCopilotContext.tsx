@@ -1143,7 +1143,7 @@ export const AiCopilotProvider: React.FC<Props> = ({
             .filter((a) => a.kind === 'image')
             .map((a) => ({ mimeType: a.mimeType, data: a.data, filePath: a.filePath }));
           setGenerationStatus('image');
-          let res: Awaited<ReturnType<NonNullable<typeof window.electronAPI>['aiGenerateImage']>> | undefined;
+          let res: Awaited<ReturnType<NonNullable<NonNullable<typeof window.electronAPI>['aiGenerateImage']>>> | undefined;
           try {
             res = await window.electronAPI.aiGenerateImage({
               requestId: imgReqId,
@@ -1219,7 +1219,7 @@ export const AiCopilotProvider: React.FC<Props> = ({
             .map((a) => ({ mimeType: a.mimeType, data: a.data, filePath: a.filePath }));
           const refVideo = turnAttachmentsRef.current.find((a) => a.kind === 'video' && a.filePath);
           setGenerationStatus('video');
-          let res: Awaited<ReturnType<NonNullable<typeof window.electronAPI>['aiGenerateVideo']>> | undefined;
+          let res: Awaited<ReturnType<NonNullable<NonNullable<typeof window.electronAPI>['aiGenerateVideo']>>> | undefined;
           try {
             res = await window.electronAPI.aiGenerateVideo({
               requestId: vidReqId,
@@ -1532,8 +1532,10 @@ export const AiCopilotProvider: React.FC<Props> = ({
 
           const prevActiveId = sceneState.activeSceneId;
           if (args.switchToPreset && targetScene.id !== prevActiveId) {
-            sceneDispatch({ type: 'SET_ACTIVE_SCENE', payload: targetScene.id });
-            undoActions.push(() => sceneDispatch({ type: 'SET_ACTIVE_SCENE', payload: prevActiveId }));
+            sceneDispatch({ type: 'SELECT_SCENE', payload: { id: targetScene.id } });
+            if (prevActiveId) {
+              undoActions.push(() => sceneDispatch({ type: 'SELECT_SCENE', payload: { id: prevActiveId } }));
+            }
           }
 
           return {
