@@ -552,36 +552,56 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
         neededStreams.add(source.id);
         if (!activeStreams.current.has(source.id)) {
           activeStreams.current.add(source.id);
+          const startWebRtcCamera = () => {
+            const startStream = (c: MediaStreamConstraints) => {
+              return navigator.mediaDevices.getUserMedia(c).then(async stream => {
+                if (!activeStreams.current.has(source.id)) {
+                  stream.getTracks().forEach(t => t.stop());
+                  return;
+                }
+                const shouldPause = isWindowHiddenRef.current && !generalSettingsRef.current.keepSources;
+                if (shouldPause) {
+                  stream.getVideoTracks().forEach(track => { track.enabled = false; });
+                }
+                const video = document.createElement('video');
+                video.srcObject = stream;
+                video.muted = true;
+                video.playsInline = true;
+                if (!shouldPause) await video.play();
+                frameCache.current[source.id] = video;
+              });
+            };
+            const constraints: MediaStreamConstraints = {
+              audio: false,
+              video: source.deviceId ? { deviceId: { exact: source.deviceId } } : true
+            };
+            startStream(constraints).catch(() => {
+              startStream({ audio: false, video: true }).catch((err) => {
+                console.error(err);
+                activeStreams.current.delete(source.id);
+              });
+            });
+          };
+
           window.electronAPI.startCamera(source.deviceId, source.id).then(started => {
             if (started) {
               window.electronAPI.onVideoFrame(source.id, (buffer, width, height) => {
                 decodeNativeFrame(source.id, buffer, width, height);
               });
+              // Watchdog: if native engine delivers no frame within 2.5s, fall back to WebRTC
+              window.setTimeout(() => {
+                if (activeStreams.current.has(source.id) && !frameCache.current[source.id]) {
+                  window.electronAPI.removeVideoFrameListener(source.id);
+                  window.electronAPI.stopCamera(source.id).catch(() => {});
+                  startWebRtcCamera();
+                }
+              }, 2500);
             } else {
-              // WebRTC camera fallback (macOS or Windows when native C++ engine is absent)
-              const startStream = (c: MediaStreamConstraints) => {
-                return navigator.mediaDevices.getUserMedia(c).then(async stream => {
-                  const shouldPause = isWindowHiddenRef.current && !generalSettingsRef.current.keepSources;
-                  if (shouldPause) {
-                    stream.getVideoTracks().forEach(track => { track.enabled = false; });
-                  }
-                  const video = document.createElement('video');
-                  video.srcObject = stream;
-                  video.muted = true;
-                  video.playsInline = true;
-                  if (!shouldPause) await video.play();
-                  frameCache.current[source.id] = video;
-                });
-              };
-              const constraints: MediaStreamConstraints = {
-                audio: false,
-                video: source.deviceId ? { deviceId: { exact: source.deviceId } } : true
-              };
-              startStream(constraints).catch(() => {
-                startStream({ audio: false, video: true }).catch(console.error);
-              });
+              startWebRtcCamera();
             }
-          }).catch(console.error);
+          }).catch(() => {
+            startWebRtcCamera();
+          });
         }
       } else if (source.type === 'screen') {
         neededStreams.add(source.id);
@@ -673,12 +693,20 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
                       chromeMediaSource: 'desktop',
                       chromeMediaSourceId: windowId,
                       minWidth: 1280, maxWidth: 1920,
-                      minHeight: 720, maxHeight: 1080
-                    }
-                  } as any
-                }).then(attachStream).catch(console.error);
+                    minHeight: 720, maxHeight: 1080
+                  }
+                } as any
+              }).then(attachStream).catch((err) => {
+                console.error(err);
+                activeStreams.current.delete(source.id);
               });
+            });
+            } else {
+              activeStreams.current.delete(source.id);
             }
+          }).catch((err) => {
+            console.error(err);
+            activeStreams.current.delete(source.id);
           });
         }
       } else if (source.type === 'image') {
@@ -755,6 +783,8 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
                 } else {
                   delete frameCache.current[cacheKey];
                 }
+              }).catch(() => {
+                delete frameCache.current[cacheKey];
               });
             };
 
@@ -764,6 +794,8 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
               window.electronAPI.readDocumentFile(source.file).then(base64Data => {
                 if (base64Data) loadPage(base64Data);
                 else delete frameCache.current[cacheKey];
+              }).catch(() => {
+                delete frameCache.current[cacheKey];
               });
             }
           }
@@ -1361,7 +1393,7 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
               
               if (sw > 0 && sh > 0) {
                 if (source.type === 'camera') {
-                  drawCameraWithAiEnhancements(ctx, source.id, frame, sx, sy, sw, sh, x, y, w, h, zoom);
+                  drawCameraWithAiEnhancements(ctx, source.id, frame, sx, sy, sw, sh, x, y, w, h, zoom, Boolean(source.flipX), Boolean(source.flipY));
                 } else if (zoom !== 1) {
                   const drawW = w * zoom;
                   const drawH = h * zoom;
@@ -1382,9 +1414,17 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
           } else {
             ctx.fillStyle = '#222';
             ctx.fillRect(x, y, w, h);
-            ctx.fillStyle = '#555';
+            ctx.save();
+            if (source.flipX || source.flipY) {
+              ctx.translate(cx, cy);
+              if (source.flipX) ctx.scale(-1, 1);
+              if (source.flipY) ctx.scale(1, -1);
+              ctx.translate(-cx, -cy);
+            }
+            ctx.fillStyle = '#777';
             ctx.font = '24px Arial';
             ctx.fillText('Loading...', x + 20, y + 40);
+            ctx.restore();
           }
         } 
         else if (source.type === 'text') {
