@@ -27,12 +27,30 @@ export interface OriginMigrationRunResult {
  */
 export async function runPreLaunchOriginMigration(
   _rendererIndexHtmlPath: string,
-  logger: FileLogger
+  logger: FileLogger,
+  hadLegacyStorageBeforeSession?: boolean
 ): Promise<OriginMigrationRunResult> {
   const userDataDir = app.getPath('userData');
   const isPackaged = app.isPackaged || process.env.MYSTUDIO_FORCE_ORIGIN_MIGRATION === '1';
 
-  if (!shouldRunOriginMigration(userDataDir, isPackaged)) {
+  const needsMigration =
+    hadLegacyStorageBeforeSession === false
+      ? false
+      : shouldRunOriginMigration(userDataDir, isPackaged);
+
+  if (!needsMigration) {
+    if (isPackaged && !loadMigrationState(userDataDir).migratedFromFileOrigin) {
+      try {
+        saveMigrationState(userDataDir, {
+          migratedFromFileOrigin: true,
+          migratedAt: new Date().toISOString(),
+          keysMigrated: 0,
+        });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        logger.warn('origin-migration', `Could not save fresh-profile migration marker: ${msg}`);
+      }
+    }
     return { ok: true, ran: false };
   }
 

@@ -36,6 +36,8 @@ export interface PlaybackSyncInput {
   targetTimeSec: number;
   /** Optional current playbackRate of the element for hysteresis. */
   currentPlaybackRate?: number;
+  /** Optional base clip speed multiplier (default 1.0). Drift correction multiplies around this rate. */
+  basePlaybackRate?: number;
 }
 
 export interface PlaybackSyncResult {
@@ -54,13 +56,17 @@ export function isAbortError(err: unknown): boolean {
 }
 
 export function computePlaybackSync(input: PlaybackSyncInput): PlaybackSyncResult {
+  const baseRate =
+    typeof input.basePlaybackRate === 'number' && Number.isFinite(input.basePlaybackRate) && input.basePlaybackRate > 0
+      ? input.basePlaybackRate
+      : 1.0;
   const driftSec = input.targetTimeSec - input.currentTimeSec;
   const absDrift = Math.abs(driftSec);
 
   if (!input.isPlaying || input.clipChanged || input.isUserSeek) {
     return {
       shouldSeek: absDrift > PAUSED_SEEK_THRESHOLD_SEC,
-      playbackRate: 1.0,
+      playbackRate: baseRate,
       driftSec,
     };
   }
@@ -68,30 +74,30 @@ export function computePlaybackSync(input: PlaybackSyncInput): PlaybackSyncResul
   if (absDrift > PLAYING_HARD_SEEK_SEC) {
     return {
       shouldSeek: true,
-      playbackRate: 1.0,
+      playbackRate: baseRate,
       driftSec,
     };
   }
 
   const isCurrentlyNudging =
     typeof input.currentPlaybackRate === 'number' &&
-    Math.abs(input.currentPlaybackRate - 1.0) >= 0.001;
+    Math.abs(input.currentPlaybackRate / baseRate - 1.0) >= 0.001;
   const activeThreshold = isCurrentlyNudging ? PLAYING_DEADZONE_SEC : PLAYING_NUDGE_START_SEC;
 
   if (absDrift > activeThreshold) {
-    const rawRate = clamp(1.0 + driftSec * PLAYBACK_RATE_GAIN, MIN_PLAYBACK_RATE, MAX_PLAYBACK_RATE);
+    const rawFactor = clamp(1.0 + driftSec * PLAYBACK_RATE_GAIN, MIN_PLAYBACK_RATE, MAX_PLAYBACK_RATE);
     // Quantize to 0.005 steps so Chromium's time-stretcher isn't reset every frame.
-    const quantizedRate = Math.round(rawRate / 0.005) * 0.005;
+    const quantizedFactor = Math.round(rawFactor / 0.005) * 0.005;
     return {
       shouldSeek: false,
-      playbackRate: clamp(quantizedRate, MIN_PLAYBACK_RATE, MAX_PLAYBACK_RATE),
+      playbackRate: baseRate * clamp(quantizedFactor, MIN_PLAYBACK_RATE, MAX_PLAYBACK_RATE),
       driftSec,
     };
   }
 
   return {
     shouldSeek: false,
-    playbackRate: 1.0,
+    playbackRate: baseRate,
     driftSec,
   };
 }
@@ -116,6 +122,7 @@ export interface ClipTimingSpan {
   timelineStartUs: number;
   sourceInUs: number;
   sourceOutUs: number;
+  speedBp?: number;
 }
 
 export interface AdvanceFromVideoInput {
@@ -141,7 +148,15 @@ export interface AdvanceFromVideoResult {
 export function advancePlayheadFromVideo(input: AdvanceFromVideoInput): AdvanceFromVideoResult {
   const { activeClip, trackOffsetUs, assetOffsetUs, videoCurrentTimeSec, totalDurationUs } = input;
   const totalOffsetUs = trackOffsetUs + assetOffsetUs;
-  const clipDurationUs = Math.max(0, activeClip.sourceOutUs - activeClip.sourceInUs);
+  const speedBp =
+    typeof activeClip.speedBp === 'number' && Number.isInteger(activeClip.speedBp) && activeClip.speedBp > 0
+      ? activeClip.speedBp
+      : 10000;
+  const srcDurUs = Math.max(0, activeClip.sourceOutUs - activeClip.sourceInUs);
+  const clipDurationUs =
+    speedBp === 10000
+      ? srcDurUs
+      : Number((BigInt(srcDurUs) * 10000n + BigInt(speedBp) / 2n) / BigInt(speedBp));
   const clipEndUs = activeClip.timelineStartUs + clipDurationUs;
   const srcUs = Math.round(videoCurrentTimeSec * US_PER_SEC);
   const trimOutSrcUs = Math.max(0, activeClip.sourceOutUs + totalOffsetUs);
@@ -154,7 +169,12 @@ export function advancePlayheadFromVideo(input: AdvanceFromVideoInput): AdvanceF
     };
   }
 
-  const rawTimelineUs = activeClip.timelineStartUs + (srcUs - activeClip.sourceInUs - totalOffsetUs);
+  const srcDeltaUs = Math.max(0, srcUs - activeClip.sourceInUs - totalOffsetUs);
+  const timelineDeltaUs =
+    speedBp === 10000
+      ? srcDeltaUs
+      : Number((BigInt(srcDeltaUs) * 10000n + BigInt(speedBp) / 2n) / BigInt(speedBp));
+  const rawTimelineUs = activeClip.timelineStartUs + timelineDeltaUs;
   const nextPlayheadUs = Math.trunc(clamp(rawTimelineUs, activeClip.timelineStartUs, clipEndUs));
 
   return {

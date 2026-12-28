@@ -8,28 +8,38 @@ import {
   applySilenceCuts,
   applyTransitionToAllCuts,
   buildCaptionCues,
+  computeContentEndUs,
   createEmptyProject,
   createProjectHistory,
   cutWordFromTimeline,
   deriveVisibleWords,
   editTranscriptWordText,
+  findNextAvailableSlotUs,
+  findOverlappingClipPairs,
   framesToTimeUs,
   getActiveCaptionCueAtTime,
   getClipDurationUs,
+  getProjectTotalDurationUs,
   getSilenceTimelineFingerprint,
   moveClip,
+  placeVoiceoverRecording,
   reflowCaptionCuesForFrame,
   removeClip,
+  removeMedia,
   removeTextOverlay,
   removeTransition,
   rippleDeleteClip,
+  setClipBlurRegions,
+  setClipEffect,
   setClipFades,
   setClipFraming,
+  setClipSpeed,
   setClipVolumeBp,
   setMediaSyncOffset,
   setMediaTranscript,
   setProjectAspect,
   setProjectCaptionsEnabled,
+  setProjectEndScreen,
   setTrackMuted,
   setTrackNoiseReduction,
   setTrackSolo,
@@ -53,6 +63,9 @@ import { TranscriptPanel } from './TranscriptPanel';
 import { SilenceRemovalPanel } from './SilenceRemovalPanel';
 import { TitlesPanel } from './TitlesPanel';
 import { TransitionsPanel } from './TransitionsPanel';
+import { EffectsPanel } from './EffectsPanel';
+import { EndScreenPanel } from './EndScreenPanel';
+import { VoiceoverPanel, type FinishedVoiceoverPayload } from './VoiceoverPanel';
 import { EditorTimeline } from './EditorTimeline';
 import { ExportModal } from './ExportModal';
 import type { MediaUiMeta, ProbedImportItem } from './types';
@@ -81,9 +94,15 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
   const [isPlaying, setIsPlaying] = useState(false);
   const [snapEnabled, setSnapEnabled] = useState(true);
   const [importing, setImporting] = useState(false);
+  const [importProgress, setImportProgress] = useState<{ index: number; total: number; fileName: string } | null>(null);
+  const [removeMediaConfirmId, setRemoveMediaConfirmId] = useState<string | null>(null);
+  const [showTitleOutline, setShowTitleOutline] = useState(false);
+  const [isRecordingVoice, setIsRecordingVoice] = useState(false);
+  const [mutePreviewForRecording, setMutePreviewForRecording] = useState(false);
   const [saving, setSaving] = useState(false);
   const [showExportModal, setShowExportModal] = useState(false);
-  const [rightTab, setRightTab] = useState<'properties' | 'transcript' | 'silences' | 'titles' | 'transitions'>('properties');
+  const [railTool, setRailTool] = useState<'media' | 'titles' | 'transitions' | 'effects' | 'voice' | 'end' | 'ai'>('media');
+  const [aiMode, setAiMode] = useState<'captions' | 'silences'>('captions');
   const [selectedOverlayId, setSelectedOverlayId] = useState<string | null>(null);
   const [silenceRegions, setSilenceRegions] = useState<DetectedSilenceRegion[]>([]);
   const [silenceTrackId, setSilenceTrackId] = useState<string | null>(null);
@@ -101,6 +120,28 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
     }
   }, [currentTimelineFingerprint, silenceFingerprint, silenceRegions.length]);
   const [statusMessage, setStatusMessage] = useState('Ready');
+  const [statusToast, setStatusToast] = useState<string | null>(null);
+  const statusToastTimerRef = useRef<number | null>(null);
+  const isFirstStatusRef = useRef(true);
+  useEffect(() => {
+    if (isFirstStatusRef.current) {
+      isFirstStatusRef.current = false;
+      return;
+    }
+    if (!statusMessage || statusMessage === 'Ready') return;
+    setStatusToast(statusMessage);
+    if (statusToastTimerRef.current) window.clearTimeout(statusToastTimerRef.current);
+    statusToastTimerRef.current = window.setTimeout(() => {
+      setStatusToast(null);
+      statusToastTimerRef.current = null;
+    }, 3500);
+    return () => {
+      if (statusToastTimerRef.current) {
+        window.clearTimeout(statusToastTimerRef.current);
+        statusToastTimerRef.current = null;
+      }
+    };
+  }, [statusMessage]);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [nrCachePaths, setNrCachePaths] = useState<Record<string, string>>({});
   const [nrProgress, setNrProgress] = useState<{ mediaId: string; percent: number; label: string } | null>(null);
@@ -120,6 +161,19 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
           setErrorBanner(payload.error);
         }
       }
+    });
+    return () => {
+      unsub?.();
+    };
+  }, []);
+
+  useEffect(() => {
+    const unsub = window.electronAPI?.onEditorImportProgress?.((payload) => {
+      setImportProgress({
+        index: payload.index,
+        total: payload.total,
+        fileName: payload.fileName,
+      });
     });
     return () => {
       unsub?.();
@@ -148,15 +202,24 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
     setStatusMessage('Redid action');
   }, []);
 
-  const totalDurationUs = project.clips.reduce(
-    (max, c) => Math.max(max, c.timelineStartUs + getClipDurationUs(c)),
-    0
-  );
+  const endScreenStartUs = project.endScreen?.enabled ? computeContentEndUs(project) : null;
+  const totalDurationUs = getProjectTotalDurationUs(project);
 
   // Autosave to recovery folder whenever project changes (debounced)
   useEffect(() => {
     const timer = window.setTimeout(() => {
-      window.electronAPI?.editorAutosave?.(project).catch(() => {});
+      if (!window.electronAPI?.editorAutosave) return;
+      window.electronAPI
+        .editorAutosave(project)
+        .then((res) => {
+          if (res && !res.ok) {
+            setErrorBanner(`Autosave failed: ${res.error || 'Could not write recovery file.'}`);
+          }
+        })
+        .catch((err) => {
+          const msg = err instanceof Error ? err.message : String(err);
+          setErrorBanner(`Autosave failed: ${msg}`);
+        });
     }, 1500);
     return () => window.clearTimeout(timer);
   }, [project]);
@@ -171,8 +234,15 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
     setPlayheadUs(0);
     setSelectedMediaId(initialProject.media[0]?.id ?? null);
     setStatusMessage(`Opened session: ${initialProject.name}`);
-    if (initialWarnings && initialWarnings.length > 0) {
-      setErrorBanner(initialWarnings.join(' | '));
+    const warnings = [...(initialWarnings ?? [])];
+    const overlaps = findOverlappingClipPairs(initialProject.clips);
+    if (overlaps.length > 0) {
+      warnings.push(
+        `This project contains ${overlaps.length} overlapping clip pair(s) on the same track. They were kept in place — move or trim them manually if needed.`
+      );
+    }
+    if (warnings.length > 0) {
+      setErrorBanner(warnings.join(' | '));
     } else {
       setErrorBanner(null);
     }
@@ -216,10 +286,21 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
     }
   }, [selectedClipId, commitProject]);
 
-  // Keyboard shortcuts (ignored while typing inside inputs/textareas)
+  // Warn before closing the app/window while recording voiceover
+  useEffect(() => {
+    if (!isRecordingVoice) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = 'Voiceover recording is in progress. Are you sure you want to close?';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [isRecordingVoice]);
+
+  // Keyboard shortcuts (ignored while typing inside inputs/textareas or recording voiceover)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (showExportModal) return;
+      if (showExportModal || isRecordingVoice) return;
       const target = e.target as HTMLElement | null;
       if (
         target &&
@@ -279,6 +360,7 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
     handleRippleDeleteClip,
     selectedClipId,
     showExportModal,
+    isRecordingVoice,
     project.settings.fps,
     totalDurationUs,
   ]);
@@ -311,6 +393,7 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
       return;
     }
     setImporting(true);
+    setImportProgress(null);
     setErrorBanner(null);
     try {
       const result = await window.electronAPI.editorImportMediaDialog();
@@ -364,6 +447,25 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
       setErrorBanner(err instanceof Error ? err.message : String(err));
     } finally {
       setImporting(false);
+      setImportProgress(null);
+    }
+  };
+
+  const handleConfirmRemoveMedia = () => {
+    if (!removeMediaConfirmId) return;
+    const targetId = removeMediaConfirmId;
+    setRemoveMediaConfirmId(null);
+    const current = historyRef.current.current();
+    const asset = current.media.find((m) => m.id === targetId);
+    if (!asset) return;
+    try {
+      const removedClipIds = new Set(current.clips.filter((c) => c.mediaId === targetId).map((c) => c.id));
+      commitProject(removeMedia(current, targetId));
+      if (selectedMediaId === targetId) setSelectedMediaId(null);
+      if (selectedClipId && removedClipIds.has(selectedClipId)) setSelectedClipId(null);
+      setStatusMessage(`Removed "${asset.name}" from library (Ctrl+Z to undo)`);
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : String(err));
     }
   };
 
@@ -372,9 +474,8 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
     const asset = current.media.find((m) => m.id === mediaId);
     if (!asset) return;
     const trackId = asset.kind === 'audio' ? 'track-a1' : 'track-v1';
-    const existingEnd = current.clips
-      .filter((c) => c.trackId === trackId)
-      .reduce((max, c) => Math.max(max, c.timelineStartUs + getClipDurationUs(c)), 0);
+    const clipDurationUs = Math.max(1000, asset.durationUs);
+    const startUs = findNextAvailableSlotUs(current.clips, trackId, clipDurationUs, 0);
 
     try {
       const clipId = uuidv4();
@@ -383,9 +484,9 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
           id: clipId,
           trackId,
           mediaId: asset.id,
-          timelineStartUs: existingEnd,
+          timelineStartUs: startUs,
           sourceInUs: 0,
-          sourceOutUs: Math.max(1000, asset.durationUs),
+          sourceOutUs: clipDurationUs,
           opacityBp: 10000,
           volumeBp: 10000,
           layout: 'fit',
@@ -406,6 +507,37 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
   const handleGestureEnd = useCallback(() => {
     setProject(historyRef.current.commitGesture());
   }, []);
+
+  const speedDragBaseRef = useRef<EditorProject | null>(null);
+  const handleSpeedDragStart = useCallback(() => {
+    speedDragBaseRef.current = historyRef.current.current();
+    historyRef.current.beginGesture();
+  }, []);
+  const handleSpeedDragChange = useCallback((clipId: string, speedBp: number) => {
+    try {
+      const base = speedDragBaseRef.current ?? historyRef.current.current();
+      const next = setClipSpeed(base, clipId, speedBp);
+      setProject(historyRef.current.updateGesture(next));
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : String(err));
+    }
+  }, []);
+  const handleSpeedDragEnd = useCallback(() => {
+    if (!speedDragBaseRef.current) return;
+    speedDragBaseRef.current = null;
+    setProject(historyRef.current.commitGesture());
+  }, []);
+  const handleUpdateClipSpeed = useCallback(
+    (clipId: string, speedBp: number) => {
+      try {
+        commitProject(setClipSpeed(historyRef.current.current(), clipId, speedBp));
+        setStatusMessage(`Clip speed set to ${(speedBp / 10000).toFixed(2).replace(/\.?0+$/, '')}x`);
+      } catch (err) {
+        setErrorBanner(err instanceof Error ? err.message : String(err));
+      }
+    },
+    [commitProject]
+  );
 
   const handleMoveClip = (clipId: string, newStartUs: number) => {
     try {
@@ -476,11 +608,21 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
       setPlayheadUs(0);
       setSelectedMediaId(res.project.media[0]?.id ?? null);
       setStatusMessage(`Opened: ${res.filePath}`);
+      const openWarnings: string[] = [];
       if (Array.isArray((res as any).refusedFiles) && (res as any).refusedFiles.length > 0) {
         const refusedMsg = (res as any).refusedFiles
           .map((f: { filePath: string; reason: string }) => `${f.filePath} (${f.reason})`)
           .join(' | ');
-        setErrorBanner(`Refused unverified media file(s): ${refusedMsg}`);
+        openWarnings.push(`Refused unverified media file(s): ${refusedMsg}`);
+      }
+      const overlaps = findOverlappingClipPairs(res.project.clips);
+      if (overlaps.length > 0) {
+        openWarnings.push(
+          `This project contains ${overlaps.length} overlapping clip pair(s) on the same track. They were kept in place — move or trim them manually if needed.`
+        );
+      }
+      if (openWarnings.length > 0) {
+        setErrorBanner(openWarnings.join(' | '));
       }
       probeLoadedProjectMedia(res.project);
     } catch (err) {
@@ -596,46 +738,95 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
     }
   };
 
+  const handleRecordingStateChange = useCallback((recording: boolean, muteSpeakers: boolean) => {
+    setIsRecordingVoice(recording);
+    setMutePreviewForRecording(recording && muteSpeakers);
+  }, []);
+
+  const handleRecordingFinished = useCallback(
+    async (payload: FinishedVoiceoverPayload) => {
+      try {
+        const mediaId = uuidv4();
+        const clipId = uuidv4();
+        const current = historyRef.current.current();
+        const placed = placeVoiceoverRecording(current, {
+          mediaId,
+          clipId,
+          name: payload.name,
+          filePath: payload.filePath,
+          durationUs: payload.durationUs,
+          startUs: payload.startUs,
+          syncOffsetUs: payload.syncOffsetUs,
+        });
+        commitProject(placed.project);
+        setSelectedMediaId(mediaId);
+        setSelectedClipId(clipId);
+        setStatusMessage(
+          `Saved voiceover "${payload.name}" on ${placed.project.tracks.find((t) => t.id === placed.trackId)?.name || placed.trackId}${placed.createdTrack ? ' (new track)' : ''}`
+        );
+        if (window.electronAPI?.editorProbeMedia) {
+          window.electronAPI
+            .editorProbeMedia(payload.filePath)
+            .then((res: ProbedImportItem) => {
+              setMediaMeta((prev) => ({
+                ...prev,
+                [mediaId]: {
+                  status: res.status,
+                  error: res.error,
+                  thumbnailDataUrl: res.thumbnailDataUrl,
+                  waveformPeaks: res.waveformPeaks,
+                },
+              }));
+            })
+            .catch(() => {});
+        }
+      } catch (err) {
+        setErrorBanner(err instanceof Error ? err.message : String(err));
+      }
+    },
+    [commitProject]
+  );
+
   const selectedMedia = project.media.find((m) => m.id === selectedMediaId) ?? null;
   const selectedClip = project.clips.find((c) => c.id === selectedClipId) ?? null;
 
   return (
-    <div className="flex flex-col flex-1 min-h-0 bg-slate-50 dark:bg-[#141518] text-slate-800 dark:text-slate-100">
-      <div className="h-9 px-3.5 bg-white dark:bg-[#1B1D21] border-b border-slate-200 dark:border-[#2A2D34] flex items-center justify-between shrink-0">
-        <div className="flex items-center gap-2 text-[12px]">
-          <span className="font-bold text-slate-800 dark:text-slate-100">{project.name}</span>
+    <div className="flex flex-col flex-1 min-h-0 bg-[#F3F4F6] dark:bg-[#121214] text-slate-800 dark:text-[#E6E7EA]">
+      <div className="h-8 px-3 bg-white dark:bg-[#191A1D] border-b border-slate-200 dark:border-[#2A2C31] flex items-center justify-between gap-2 shrink-0">
+        <div className="flex items-center gap-2 text-[11.5px] min-w-0">
+          <span className="font-semibold text-slate-800 dark:text-[#E6E7EA] truncate">{project.name}</span>
           {projectFilePath && (
-            <span className="text-[10.5px] font-mono text-slate-400 truncate max-w-[320px]" title={projectFilePath}>
+            <span className="text-[10px] font-mono text-slate-400 dark:text-[#686B73] truncate max-w-[260px]" title={projectFilePath}>
               {projectFilePath}
             </span>
           )}
         </div>
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1.5 shrink-0">
           <button
             onClick={handleNew}
-            className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-200 dark:border-[#2F333B] hover:bg-slate-100 dark:hover:bg-[#252830] text-[11px] font-medium cursor-pointer"
+            className="inline-flex items-center gap-1 px-2 h-6 rounded border border-slate-200 dark:border-[#2E3036] hover:bg-slate-100 dark:hover:bg-[#242529] text-slate-700 dark:text-[#C4C6CC] text-[10.5px] font-medium cursor-pointer whitespace-nowrap"
           >
-            <FilePlus className="w-3.5 h-3.5" /> New
+            <FilePlus className="w-3 h-3" /> New
           </button>
           <button
             onClick={handleOpen}
-            className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-200 dark:border-[#2F333B] hover:bg-slate-100 dark:hover:bg-[#252830] text-[11px] font-medium cursor-pointer"
+            className="inline-flex items-center gap-1 px-2 h-6 rounded border border-slate-200 dark:border-[#2E3036] hover:bg-slate-100 dark:hover:bg-[#242529] text-slate-700 dark:text-[#C4C6CC] text-[10.5px] font-medium cursor-pointer whitespace-nowrap"
           >
-            <FolderOpen className="w-3.5 h-3.5" /> Open
+            <FolderOpen className="w-3 h-3" /> Open
           </button>
           <button
             onClick={handleSave}
             disabled={saving}
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-slate-200 dark:border-[#2F333B] hover:bg-slate-100 dark:hover:bg-[#252830] disabled:opacity-50 text-[11px] font-semibold cursor-pointer"
+            className="inline-flex items-center gap-1 px-2 h-6 rounded border border-slate-200 dark:border-[#2E3036] hover:bg-slate-100 dark:hover:bg-[#242529] text-slate-700 dark:text-[#C4C6CC] disabled:opacity-50 text-[10.5px] font-medium cursor-pointer whitespace-nowrap"
           >
-            <Save className="w-3.5 h-3.5" /> {saving ? 'Saving...' : 'Save'}
+            <Save className="w-3 h-3" /> {saving ? 'Saving...' : 'Save'}
           </button>
           <button
             onClick={() => setShowExportModal(true)}
             disabled={project.clips.length === 0}
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-blue-600 hover:bg-blue-700 disabled:opacity-40 text-white text-[11px] font-semibold cursor-pointer"
+            className="inline-flex items-center gap-1 px-2.5 h-6 rounded bg-[#2F7CF6] hover:bg-[#2563EB] disabled:opacity-45 text-white text-[10.5px] font-semibold cursor-pointer whitespace-nowrap shrink-0"
           >
-            <Download className="w-3.5 h-3.5" /> Export Video
+            <Download className="w-3 h-3" /> Export Video
           </button>
         </div>
       </div>
@@ -656,31 +847,286 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
         </div>
       )}
 
+      <div className="editor-light-shell flex flex-col flex-1 min-h-0 bg-[#EEF0F4] p-2 gap-2 overflow-hidden text-[#1F2937]">
+      {nrProgress && (
+        <div className="px-3 py-1.5 rounded-[10px] bg-[#EAF1FD] border border-[#BFD5FA] flex items-center justify-between gap-3 text-[11px] text-[#1D4ED8] shrink-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="truncate">
+              Preparing noise reduction preview ({nrProgress.label}) — {nrProgress.percent}%
+            </span>
+          </div>
+          <button
+            onClick={() => window.electronAPI?.editorCancelNrCache?.(nrProgress.mediaId)}
+            className="h-7 px-2.5 rounded-[6px] border border-[#93C5FD] bg-white hover:bg-[#F3F5F8] text-[#1D4ED8] cursor-pointer shrink-0 font-medium"
+          >
+            Cancel
+          </button>
+        </div>
+      )}
+
       {errorBanner && (
-        <div className="px-3.5 py-2 bg-red-50 dark:bg-red-950/60 border-b border-red-200 dark:border-red-900 flex items-center justify-between gap-2 text-[11.5px] text-red-700 dark:text-red-200 shrink-0">
+        <div className="px-3 py-1.5 rounded-[10px] bg-[#FEF2F2] border border-[#FECACA] flex items-center justify-between gap-2 text-[11.5px] text-[#B91C1C] shrink-0">
           <div className="flex items-center gap-2 min-w-0">
             <AlertCircle className="w-4 h-4 shrink-0" />
             <span className="truncate" title={errorBanner}>{errorBanner}</span>
           </div>
-          <button onClick={() => setErrorBanner(null)} className="p-0.5 hover:bg-red-200/50 rounded cursor-pointer">
+          <button onClick={() => setErrorBanner(null)} className="p-0.5 hover:bg-red-100 rounded cursor-pointer">
             <X className="w-3.5 h-3.5" />
           </button>
         </div>
       )}
 
-      <div className="flex flex-1 min-h-0 overflow-hidden">
-        <MediaLibraryPanel
-          media={project.media}
-          mediaMeta={mediaMeta}
-          selectedMediaId={selectedMediaId}
-          importing={importing}
-          onSelectMedia={(id) => {
-            setSelectedMediaId(id);
-            setSelectedClipId(null);
-          }}
-          onImport={handleImport}
-          onAddToTimeline={handleAddToTimeline}
-        />
+      <div className="flex flex-1 min-h-0 gap-2 overflow-hidden">
+        {/* Left Navigation Rail */}
+        <div className="w-[76px] shrink-0 bg-white rounded-[12px] border border-[#E2E6EC] p-1.5 flex flex-col gap-1 overflow-y-auto">
+          {(
+            [
+              { id: 'media', label: 'Media' },
+              { id: 'titles', label: 'Titles' },
+              { id: 'transitions', label: 'Transitions' },
+              { id: 'effects', label: 'Effects' },
+              { id: 'voice', label: 'Voice' },
+              { id: 'end', label: 'End' },
+              { id: 'ai', label: 'AI' },
+            ] as const
+          ).map((item) => {
+            const active = railTool === item.id;
+            return (
+              <button
+                key={item.id}
+                onClick={() => setRailTool(item.id)}
+                className={`w-full h-10 px-1 rounded-[8px] text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                  active
+                    ? 'bg-[#EAF1FD] text-[#1D5FE0] font-semibold'
+                    : 'text-[#4B5563] hover:bg-[#F3F5F8] hover:text-[#1F2937]'
+                }`}
+              >
+                {item.label}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Left Tool Panel (only the selected rail tool renders here — never duplicated) */}
+        <div className="w-[224px] xl:w-[252px] shrink-0 bg-white rounded-[12px] border border-[#E2E6EC] flex flex-col min-h-0 overflow-hidden">
+          {railTool === 'media' ? (
+            <MediaLibraryPanel
+              media={project.media}
+              mediaMeta={mediaMeta}
+              selectedMediaId={selectedMediaId}
+              importing={importing}
+              importProgress={importProgress}
+              onCancelImport={() => window.electronAPI?.editorCancelImport?.()}
+              onSelectMedia={(id) => {
+                setSelectedMediaId(id);
+                setSelectedClipId(null);
+              }}
+              onImport={handleImport}
+              onAddToTimeline={handleAddToTimeline}
+              onRequestRemoveMedia={(id) => setRemoveMediaConfirmId(id)}
+            />
+          ) : railTool === 'titles' ? (
+            <>
+              <div className="px-3 pt-2.5 pb-2 border-b border-[#EEF0F4] shrink-0">
+                <h2 className="text-[12px] font-semibold text-[#1F2937]">Titles</h2>
+              </div>
+              <TitlesPanel
+                project={project}
+                playheadUs={playheadUs}
+                selectedOverlayId={selectedOverlayId}
+                onSelectOverlay={setSelectedOverlayId}
+                onAddOverlay={(ov: TextOverlayItem) => {
+                  commitProject(addTextOverlay(historyRef.current.current(), ov));
+                  setStatusMessage(`Added ${ov.template}`);
+                }}
+                onUpdateOverlay={(id, patch) => {
+                  commitProject(updateTextOverlay(historyRef.current.current(), id, patch));
+                }}
+                onRemoveOverlay={(id) => {
+                  commitProject(removeTextOverlay(historyRef.current.current(), id));
+                  setStatusMessage('Removed graphic');
+                }}
+                onSeek={(timeUs) => {
+                  setIsPlaying(false);
+                  livePlayheadUsRef.current = Math.trunc(timeUs);
+                  setPlayheadUs(Math.trunc(timeUs));
+                }}
+                showTitleOutline={showTitleOutline}
+                onToggleTitleOutline={setShowTitleOutline}
+              />
+            </>
+          ) : railTool === 'transitions' ? (
+            <>
+              <div className="px-3 pt-2.5 pb-2 border-b border-[#EEF0F4] shrink-0">
+                <h2 className="text-[12px] font-semibold text-[#1F2937]">Transitions</h2>
+              </div>
+              <TransitionsPanel
+                project={project}
+                onSetTransition={(tr: TimelineTransition) => {
+                  commitProject(setTransition(historyRef.current.current(), tr));
+                  setStatusMessage(`Added ${tr.type}`);
+                }}
+                onRemoveTransition={(trId) => {
+                  commitProject(removeTransition(historyRef.current.current(), trId));
+                  setStatusMessage('Removed transition');
+                }}
+                onApplyToAll={(type: TransitionType, durationUs: number, includeRemoved: boolean) => {
+                  const res = applyTransitionToAllCuts(historyRef.current.current(), {
+                    type,
+                    durationUs,
+                    includeRemovedFootageCuts: includeRemoved,
+                  });
+                  commitProject(res.project);
+                  setStatusMessage(
+                    `Applied to ${res.appliedCount} cut(s)${res.skippedRemovedCount > 0 ? ` (skipped ${res.skippedRemovedCount} silence/word cut(s))` : ''}`
+                  );
+                }}
+                onSeek={(timeUs) => {
+                  setIsPlaying(false);
+                  livePlayheadUsRef.current = Math.trunc(timeUs);
+                  setPlayheadUs(Math.trunc(timeUs));
+                }}
+              />
+            </>
+          ) : railTool === 'effects' ? (
+            <EffectsPanel
+              selectedClip={selectedClip}
+              selectedMedia={selectedMedia}
+              onSetClipEffect={(clipId, effect) => {
+                commitProject(setClipEffect(historyRef.current.current(), clipId, effect));
+                setStatusMessage(
+                  effect ? `Applied ${effect.id} (${Math.round(effect.strengthBp / 100)}%)` : 'Removed effect'
+                );
+              }}
+              onGestureStart={handleGestureStart}
+              onGestureEnd={handleGestureEnd}
+            />
+          ) : railTool === 'voice' ? (
+            <>
+              <div className="px-3 pt-2.5 pb-2 border-b border-[#EEF0F4] shrink-0">
+                <h2 className="text-[12px] font-semibold text-[#1F2937]">Voiceover</h2>
+              </div>
+              <VoiceoverPanel
+                playheadUs={playheadUs}
+                livePlayheadUsRef={livePlayheadUsRef}
+                hasVideoClips={project.clips.some((c) => c.trackId === 'track-v1')}
+                isRecording={isRecordingVoice}
+                onRecordingStateChange={handleRecordingStateChange}
+                onStartPreviewPlayback={() => setIsPlaying(true)}
+                onStopPreviewPlayback={() => setIsPlaying(false)}
+                onRecordingFinished={handleRecordingFinished}
+                onError={(msg) => setErrorBanner(msg)}
+                onStatus={(msg) => setStatusMessage(msg)}
+              />
+            </>
+          ) : railTool === 'end' ? (
+            <>
+              <div className="px-3 pt-2.5 pb-2 border-b border-[#EEF0F4] shrink-0">
+                <h2 className="text-[12px] font-semibold text-[#1F2937]">End Screen</h2>
+              </div>
+              <EndScreenPanel
+                project={project}
+                onChange={(cfg) => commitProject(setProjectEndScreen(historyRef.current.current(), cfg))}
+                onSeek={(timeUs) => {
+                  setIsPlaying(false);
+                  livePlayheadUsRef.current = Math.trunc(timeUs);
+                  setPlayheadUs(Math.trunc(timeUs));
+                }}
+                onStatus={(msg) => setStatusMessage(msg)}
+                onError={(msg) => setErrorBanner(msg)}
+              />
+            </>
+          ) : (
+            <div className="flex flex-col flex-1 min-h-0 overflow-hidden">
+              <div className="px-3 pt-2.5 pb-2 border-b border-[#EEF0F4] shrink-0 space-y-2">
+                <h2 className="text-[12px] font-semibold text-[#1F2937]">AI tools</h2>
+                <button
+                  onClick={() => setAiMode('captions')}
+                  className={`w-full text-left px-2.5 py-2 rounded-[8px] border transition-colors cursor-pointer ${
+                    aiMode === 'captions'
+                      ? 'bg-[#EAF1FD] border-[#1D5FE0]'
+                      : 'bg-white border-[#E2E6EC] hover:bg-[#F8FAFC]'
+                  }`}
+                >
+                  <div className="text-[11.5px] font-semibold text-[#1F2937]">Auto captions</div>
+                  <div className="text-[10px] text-[#6B7280]">English and Hindi</div>
+                </button>
+                <button
+                  onClick={() => setAiMode('silences')}
+                  className={`w-full text-left px-2.5 py-2 rounded-[8px] border transition-colors cursor-pointer ${
+                    aiMode === 'silences'
+                      ? 'bg-[#EAF1FD] border-[#1D5FE0]'
+                      : 'bg-white border-[#E2E6EC] hover:bg-[#F8FAFC]'
+                  }`}
+                >
+                  <div className="text-[11.5px] font-semibold text-[#1F2937]">Remove silences</div>
+                  <div className="text-[10px] text-[#6B7280]">Review each cut</div>
+                </button>
+              </div>
+              <div className="flex-1 min-h-0 overflow-y-auto flex flex-col">
+                {aiMode === 'captions' ? (
+                  <TranscriptPanel
+                    project={project}
+                    selectedMedia={selectedMedia}
+                    playheadUs={playheadUs}
+                    onSeek={(timeUs) => {
+                      setIsPlaying(false);
+                      livePlayheadUsRef.current = Math.trunc(timeUs);
+                      setPlayheadUs(Math.trunc(timeUs));
+                    }}
+                    onSetTranscript={(mediaId: string, words: SourceTranscriptWord[], lang: TranscriptLanguage) => {
+                      commitProject(setMediaTranscript(historyRef.current.current(), mediaId, words, lang));
+                      setStatusMessage(`Saved ${words.length} transcript word(s)`);
+                    }}
+                    onEditWordText={(mediaId: string, wordId: string, newText: string) => {
+                      commitProject(editTranscriptWordText(historyRef.current.current(), mediaId, wordId, newText));
+                      setStatusMessage('Updated transcript word (timing preserved)');
+                    }}
+                    onCutWord={(clipId: string, wordId: string, padUs: number) => {
+                      commitProject(cutWordFromTimeline(historyRef.current.current(), { clipId, wordId, padUs }));
+                      setStatusMessage('Cut word from timeline (frame-snapped, 15ms micro-fade)');
+                    }}
+                    onToggleCaptions={(enabled: boolean) => {
+                      commitProject(setProjectCaptionsEnabled(historyRef.current.current(), enabled));
+                      setStatusMessage(enabled ? 'Preview captions enabled' : 'Preview captions hidden');
+                    }}
+                    onError={(msg) => setErrorBanner(msg)}
+                  />
+                ) : (
+                  <SilenceRemovalPanel
+                    project={project}
+                    regions={silenceRegions}
+                    detectedTrackId={silenceTrackId}
+                    staleNotice={silenceStaleNotice}
+                    onRegionsChange={(nextRegions, trackId) => {
+                      setSilenceRegions(nextRegions);
+                      setSilenceTrackId(trackId);
+                      setSilenceFingerprint(nextRegions.length > 0 ? getSilenceTimelineFingerprint(project) : null);
+                    }}
+                    onApplyCuts={(regionsToApply, trackId) => {
+                      const count = regionsToApply.filter((r) => r.remove).length;
+                      const next = applySilenceCuts(historyRef.current.current(), regionsToApply, trackId);
+                      setSilenceRegions([]);
+                      setSilenceTrackId(null);
+                      setSilenceFingerprint(null);
+                      setSilenceStaleNotice(false);
+                      commitProject(next);
+                      setStatusMessage(`Removed ${count} silence(s) (1 undo step, 15ms micro-fades)`);
+                    }}
+                    onSeek={(timeUs) => {
+                      setIsPlaying(false);
+                      livePlayheadUsRef.current = Math.trunc(timeUs);
+                      setPlayheadUs(Math.trunc(timeUs));
+                    }}
+                    onClearStale={() => setSilenceStaleNotice(false)}
+                    onError={(msg) => setErrorBanner(msg)}
+                  />
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+
         <EditorPreview
           tracks={project.tracks}
           clips={project.clips}
@@ -696,10 +1142,31 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
           onStopAtEnd={() => setIsPlaying(false)}
           onError={(msg) => setErrorBanner(msg)}
           nrCachePaths={nrCachePaths}
+          forceMuteOutput={mutePreviewForRecording}
+          recordingLocked={isRecordingVoice}
           projectWidth={project.settings.width}
           projectHeight={project.settings.height}
+          onSetAspect={(w, h) => {
+            commitProject(setProjectAspect(historyRef.current.current(), w, h));
+            const label = w === h ? '1:1' : w > h ? '16:9' : '9:16';
+            setStatusMessage(`Aspect ratio set to ${label} (${w}×${h})`);
+          }}
+          statusToast={statusToast}
           textOverlays={project.textOverlays ?? []}
           transitions={project.transitions ?? []}
+          endScreen={project.endScreen}
+          endScreenStartUs={endScreenStartUs}
+          showTitleOutline={showTitleOutline}
+          selectedOverlayId={selectedOverlayId}
+          onSelectOverlay={setSelectedOverlayId}
+          onUpdateOverlay={(id, patch) => {
+            commitProject(updateTextOverlay(historyRef.current.current(), id, patch));
+          }}
+          onUpdateOverlayGesture={(id, patch) => {
+            setProject(historyRef.current.updateGesture(updateTextOverlay(historyRef.current.current(), id, patch)));
+          }}
+          onGestureStart={handleGestureStart}
+          onGestureEnd={handleGestureEnd}
           captionText={
             project.captions?.enabled
               ? getActiveCaptionCueAtTime(
@@ -713,156 +1180,33 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
               : null
           }
         />
-        <div className="w-[260px] shrink-0 bg-white dark:bg-[#1B1D21] border-l border-slate-200 dark:border-[#2A2D34] flex flex-col min-h-0 overflow-hidden">
-          <div className="flex border-b border-slate-200 dark:border-[#2A2D34] shrink-0 overflow-x-auto">
-            {(
-              [
-                { id: 'properties', label: 'Props' },
-                { id: 'titles', label: 'Titles' },
-                { id: 'transitions', label: 'Trans' },
-                { id: 'transcript', label: 'Text' },
-                { id: 'silences', label: 'Silence' },
-              ] as const
-            ).map((tab) => (
-              <button
-                key={tab.id}
-                onClick={() => setRightTab(tab.id)}
-                className={`flex-1 py-2 px-1 text-[10px] font-semibold cursor-pointer border-b-2 whitespace-nowrap transition-colors ${
-                  rightTab === tab.id
-                    ? 'border-blue-600 text-blue-600 dark:text-blue-400'
-                    : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
-          </div>
-          {rightTab === 'properties' ? (
-            <ClipPropertiesPanel
-              selectedMedia={selectedMedia}
-              selectedMediaMeta={selectedMedia ? mediaMeta[selectedMedia.id] ?? null : null}
-              selectedClip={selectedClip}
-              onUpdateMediaSyncOffset={handleUpdateSyncOffset}
-              onUpdateClipVolumeBp={handleUpdateClipVolumeBp}
-              onUpdateClipFades={handleUpdateClipFades}
-              onUpdateClipFraming={(clipId, patch) => {
-                commitProject(setClipFraming(historyRef.current.current(), clipId, patch));
-              }}
-              onGestureStart={handleGestureStart}
-              onGestureEnd={handleGestureEnd}
-            />
-          ) : rightTab === 'titles' ? (
-            <TitlesPanel
-              project={project}
-              playheadUs={playheadUs}
-              selectedOverlayId={selectedOverlayId}
-              onSelectOverlay={setSelectedOverlayId}
-              onAddOverlay={(ov: TextOverlayItem) => {
-                commitProject(addTextOverlay(historyRef.current.current(), ov));
-                setStatusMessage(`Added ${ov.template}`);
-              }}
-              onUpdateOverlay={(id, patch) => {
-                commitProject(updateTextOverlay(historyRef.current.current(), id, patch));
-              }}
-              onRemoveOverlay={(id) => {
-                commitProject(removeTextOverlay(historyRef.current.current(), id));
-                setStatusMessage('Removed graphic');
-              }}
-              onSeek={(timeUs) => {
-                setIsPlaying(false);
-                livePlayheadUsRef.current = Math.trunc(timeUs);
-                setPlayheadUs(Math.trunc(timeUs));
-              }}
-            />
-          ) : rightTab === 'transitions' ? (
-            <TransitionsPanel
-              project={project}
-              onSetTransition={(tr: TimelineTransition) => {
-                commitProject(setTransition(historyRef.current.current(), tr));
-                setStatusMessage(`Added ${tr.type}`);
-              }}
-              onRemoveTransition={(trId) => {
-                commitProject(removeTransition(historyRef.current.current(), trId));
-                setStatusMessage('Removed transition');
-              }}
-              onApplyToAll={(type: TransitionType, durationUs: number, includeRemoved: boolean) => {
-                const res = applyTransitionToAllCuts(historyRef.current.current(), {
-                  type,
-                  durationUs,
-                  includeRemovedFootageCuts: includeRemoved,
-                });
-                commitProject(res.project);
-                setStatusMessage(
-                  `Applied to ${res.appliedCount} cut(s)${res.skippedRemovedCount > 0 ? ` (skipped ${res.skippedRemovedCount} silence/word cut(s))` : ''}`
-                );
-              }}
-              onSeek={(timeUs) => {
-                setIsPlaying(false);
-                livePlayheadUsRef.current = Math.trunc(timeUs);
-                setPlayheadUs(Math.trunc(timeUs));
-              }}
-            />
-          ) : rightTab === 'transcript' ? (
-            <TranscriptPanel
-              project={project}
-              selectedMedia={selectedMedia}
-              playheadUs={playheadUs}
-              onSeek={(timeUs) => {
-                setIsPlaying(false);
-                livePlayheadUsRef.current = Math.trunc(timeUs);
-                setPlayheadUs(Math.trunc(timeUs));
-              }}
-              onSetTranscript={(mediaId: string, words: SourceTranscriptWord[], lang: TranscriptLanguage) => {
-                commitProject(setMediaTranscript(historyRef.current.current(), mediaId, words, lang));
-                setStatusMessage(`Saved ${words.length} transcript word(s)`);
-              }}
-              onEditWordText={(mediaId: string, wordId: string, newText: string) => {
-                commitProject(editTranscriptWordText(historyRef.current.current(), mediaId, wordId, newText));
-                setStatusMessage('Updated transcript word (timing preserved)');
-              }}
-              onCutWord={(clipId: string, wordId: string, padUs: number) => {
-                commitProject(cutWordFromTimeline(historyRef.current.current(), { clipId, wordId, padUs }));
-                setStatusMessage('Cut word from timeline (frame-snapped, 15ms micro-fade)');
-              }}
-              onToggleCaptions={(enabled: boolean) => {
-                commitProject(setProjectCaptionsEnabled(historyRef.current.current(), enabled));
-                setStatusMessage(enabled ? 'Preview captions enabled' : 'Preview captions hidden');
-              }}
-              onError={(msg) => setErrorBanner(msg)}
-            />
-          ) : (
-            <SilenceRemovalPanel
-              project={project}
-              regions={silenceRegions}
-              detectedTrackId={silenceTrackId}
-              staleNotice={silenceStaleNotice}
-              onRegionsChange={(nextRegions, trackId) => {
-                setSilenceRegions(nextRegions);
-                setSilenceTrackId(trackId);
-                setSilenceFingerprint(nextRegions.length > 0 ? getSilenceTimelineFingerprint(project) : null);
-              }}
-              onApplyCuts={(regionsToApply, trackId) => {
-                const count = regionsToApply.filter((r) => r.remove).length;
-                const next = applySilenceCuts(historyRef.current.current(), regionsToApply, trackId);
-                setSilenceRegions([]);
-                setSilenceTrackId(null);
-                setSilenceFingerprint(null);
-                setSilenceStaleNotice(false);
-                commitProject(next);
-                setStatusMessage(`Removed ${count} silence(s) (1 undo step, 15ms micro-fades)`);
-              }}
-              onSeek={(timeUs) => {
-                setIsPlaying(false);
-                livePlayheadUsRef.current = Math.trunc(timeUs);
-                setPlayheadUs(Math.trunc(timeUs));
-              }}
-              onClearStale={() => setSilenceStaleNotice(false)}
-              onError={(msg) => setErrorBanner(msg)}
-            />
-          )}
+
+        {/* Right Panel: Clip properties only */}
+        <div className="w-[208px] xl:w-[236px] shrink-0 bg-white rounded-[12px] border border-[#E2E6EC] flex flex-col min-h-0 overflow-hidden">
+          <ClipPropertiesPanel
+            selectedMedia={selectedMedia}
+            selectedMediaMeta={selectedMedia ? mediaMeta[selectedMedia.id] ?? null : null}
+            selectedClip={selectedClip}
+            onUpdateMediaSyncOffset={handleUpdateSyncOffset}
+            onUpdateClipVolumeBp={handleUpdateClipVolumeBp}
+            onUpdateClipFades={handleUpdateClipFades}
+            onUpdateClipSpeed={handleUpdateClipSpeed}
+            onSpeedDragStart={handleSpeedDragStart}
+            onSpeedDragChange={handleSpeedDragChange}
+            onSpeedDragEnd={handleSpeedDragEnd}
+            onUpdateClipBlurRegions={(clipId, regions) => {
+              commitProject(setClipBlurRegions(historyRef.current.current(), clipId, regions));
+            }}
+            onUpdateClipFraming={(clipId, patch) => {
+              commitProject(setClipFraming(historyRef.current.current(), clipId, patch));
+            }}
+            onGestureStart={handleGestureStart}
+            onGestureEnd={handleGestureEnd}
+          />
         </div>
       </div>
 
+      <div className={isRecordingVoice ? 'pointer-events-none opacity-65 select-none' : ''}>
       <EditorTimeline
         tracks={project.tracks}
         clips={project.clips}
@@ -902,43 +1246,10 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
         transitions={project.transitions ?? []}
         onSelectOverlay={(id) => {
           setSelectedOverlayId(id);
-          setRightTab('titles');
+          setRailTool('titles');
         }}
       />
-
-      <div className="h-6 px-3.5 bg-white dark:bg-[#1B1D21] border-t border-slate-200 dark:border-[#2A2D34] flex items-center justify-between text-[10.5px] text-slate-500 dark:text-slate-400 shrink-0">
-        <span className="flex items-center gap-1.5 truncate">
-          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
-          {statusMessage}
-        </span>
-        <span className="flex items-center gap-2 tabular-nums">
-          <span className="inline-flex items-center gap-1">
-            {[
-              { label: '16:9', w: 1920, h: 1080 },
-              { label: '9:16', w: 1080, h: 1920 },
-              { label: '1:1', w: 1080, h: 1080 },
-            ].map((preset) => {
-              const active = project.settings.width === preset.w && project.settings.height === preset.h;
-              return (
-                <button
-                  key={preset.label}
-                  onClick={() => {
-                    commitProject(setProjectAspect(historyRef.current.current(), preset.w, preset.h));
-                    setStatusMessage(`Aspect ratio set to ${preset.label} (${preset.w}×${preset.h})`);
-                  }}
-                  className={`px-1.5 py-0.5 rounded text-[9.5px] font-semibold cursor-pointer ${
-                    active
-                      ? 'bg-blue-600 text-white'
-                      : 'bg-slate-100 dark:bg-[#252830] text-slate-600 dark:text-slate-300 hover:bg-slate-200'
-                  }`}
-                >
-                  {preset.label}
-                </button>
-              );
-            })}
-          </span>
-          {project.settings.width}×{project.settings.height} · {project.settings.fps.num / project.settings.fps.den}fps · Schema v{project.schemaVersion}
-        </span>
+      </div>
       </div>
 
       {showExportModal && (
@@ -948,6 +1259,42 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
           onClose={() => setShowExportModal(false)}
         />
       )}
+
+      {removeMediaConfirmId && (() => {
+        const asset = project.media.find((m) => m.id === removeMediaConfirmId);
+        if (!asset) return null;
+        const usedCount = project.clips.filter((c) => c.mediaId === asset.id).length;
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+            <div className="w-full max-w-sm rounded-[12px] bg-white border border-[#E2E6EC] shadow-xl p-4 space-y-3 text-[#1F2937]">
+              <h3 className="text-[13px] font-semibold">Remove from Library?</h3>
+              <p className="text-[11.5px] text-[#4B5563] leading-relaxed">
+                Remove <span className="font-semibold text-[#1F2937]">{asset.name}</span> from this project library?
+                {usedCount > 0
+                  ? ` This will also remove ${usedCount} timeline clip(s) using it.`
+                  : ' No timeline clips currently use it.'}
+                {' '}The source file on disk will not be deleted. You can undo with Ctrl+Z.
+              </p>
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setRemoveMediaConfirmId(null)}
+                  className="h-8 px-3 rounded-[8px] border border-[#E2E6EC] bg-white hover:bg-[#F3F5F8] text-[#374151] text-[11.5px] font-medium cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={handleConfirmRemoveMedia}
+                  className="h-8 px-3 rounded-[8px] bg-[#DC2626] hover:bg-[#B91C1C] text-white text-[11.5px] font-semibold cursor-pointer"
+                >
+                  Remove
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 };

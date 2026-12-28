@@ -5,6 +5,7 @@ import {
   type RationalFps,
   type TimeUs,
 } from './time';
+import { isValidClipSpeedBp, sourceOffsetToTimelineUs } from './speed';
 
 export const PROJECT_SCHEMA_VERSION = 1 as const;
 
@@ -30,7 +31,7 @@ export interface ProjectCaptionsSettings {
 }
 
 export type TextOverlayTemplate = 'title' | 'lower-third' | 'callout';
-export type TextOverlayPosition = 'center' | 'bottom-left' | 'bottom-center' | 'top-center';
+export type TextOverlayPosition = 'center' | 'bottom-left' | 'bottom-center' | 'top-center' | 'custom';
 export type TextOverlayAnimation = 'none' | 'fade' | 'slide-up';
 
 export interface TextOverlayItem {
@@ -54,14 +55,31 @@ export interface TextOverlayItem {
   animation: TextOverlayAnimation;
   /** In/out animation duration in integer microseconds (e.g. 350000 = 350ms). */
   animDurationUs: TimeUs;
+  /** Optional custom X coordinate in basis points (0..10000, 5000 = horizontal center). */
+  customXbp?: number;
+  /** Optional custom Y coordinate in basis points (0..10000, 5000 = vertical center). */
+  customYbp?: number;
+  /** Prevents accidental dragging on the preview canvas (new titles default to true). */
+  locked?: boolean;
 }
 
-export type TransitionType =
-  | 'cross-dissolve'
-  | 'slide-left'
-  | 'slide-right'
-  | 'slide-up'
-  | 'slide-down';
+export const TRANSITION_TYPES = [
+  'cross-dissolve',
+  'slide-left',
+  'slide-right',
+  'slide-up',
+  'slide-down',
+  'fade-black',
+  'fade-white',
+  'wipe-left',
+  'wipe-right',
+  'wipe-up',
+  'wipe-down',
+  'circle-open',
+  'zoom-in',
+] as const;
+
+export type TransitionType = (typeof TRANSITION_TYPES)[number];
 
 export interface TimelineTransition {
   id: string;
@@ -115,6 +133,40 @@ export interface TimelineTrack {
   noiseReduction?: boolean;
 }
 
+export const CLIP_EFFECT_IDS = [
+  'bw',
+  'warm',
+  'cool',
+  'vintage',
+  'vignette',
+  'blur',
+  'sharpen',
+] as const;
+
+export type ClipEffectId = (typeof CLIP_EFFECT_IDS)[number];
+
+export interface ClipEffect {
+  id: ClipEffectId;
+  /** Strength in integer basis points: 0..10000 (0%..100%). At 0, no filter is applied. */
+  strengthBp: number;
+}
+
+export interface BlurRegion {
+  id: string;
+  /** Source-picture normalized X coordinate (0..10000 basis points). */
+  xBp: number;
+  /** Source-picture normalized Y coordinate (0..10000 basis points). */
+  yBp: number;
+  /** Source-picture normalized width (100..10000 basis points). */
+  wBp: number;
+  /** Source-picture normalized height (100..10000 basis points). */
+  hBp: number;
+  /** Blur strength in integer basis points (0..10000; default 8000 = strong blur). */
+  strengthBp: number;
+  /** Optional lock to prevent accidental drag/resize. */
+  locked?: boolean;
+}
+
 export interface TimelineClip {
   id: string;
   trackId: string;
@@ -137,6 +189,12 @@ export interface TimelineClip {
   panYBp?: number;
   /** Optional zoom in basis points: 10000..30000 (10000 = 100%). */
   zoomBp?: number;
+  /** Optional single visual effect applied strictly to this clip (never captions or titles). */
+  effect?: ClipEffect;
+  /** Optional playback speed in integer basis points: 2500..40000 in steps of 100 (10000 = 1.00x). */
+  speedBp?: number;
+  /** Optional fixed area-blur boxes tied to source picture dimensions (0..10000 bp). */
+  blurRegions?: BlurRegion[];
 }
 
 export interface TimelineMarker {
@@ -159,6 +217,26 @@ export interface ProjectSettings {
   fps: RationalFps;
 }
 
+export interface EndScreenConfig {
+  enabled: boolean;
+  /** Duration in integer microseconds (default 4_000_000 = 4s; range 1..15s). */
+  durationUs: TimeUs;
+  /** Optional fade-in duration in integer microseconds (0..durationUs). */
+  fadeInUs: TimeUs;
+  /** Solid background hex color (e.g. "#0F172A"). */
+  bgColor: string;
+  /** Optional background photo path (copied to permanent app folder). */
+  bgImagePath?: string;
+  /** Optional logo image path (copied to permanent app folder, alpha preserved). */
+  logoPath?: string;
+  /** Optional heading text (English/Hindi). */
+  heading?: string;
+  /** Optional subtext (English/Hindi). */
+  subtext?: string;
+  /** Text color hex string (e.g. "#FFFFFF"). */
+  textColor: string;
+}
+
 export interface EditorProject {
   schemaVersion: typeof PROJECT_SCHEMA_VERSION;
   id: string;
@@ -177,6 +255,8 @@ export interface EditorProject {
   textOverlays?: TextOverlayItem[];
   /** Optional video cut transitions (additive under schemaVersion: 1). */
   transitions?: TimelineTransition[];
+  /** Optional end screen appended dynamically after the last video/image/voiceover clip (Step E). */
+  endScreen?: EndScreenConfig;
 }
 
 export interface ValidationResult {
@@ -228,7 +308,8 @@ export function createEmptyProject(params: {
 }
 
 export function getClipDurationUs(clip: TimelineClip): TimeUs {
-  return clip.sourceOutUs - clip.sourceInUs;
+  const srcDur = Math.max(0, clip.sourceOutUs - clip.sourceInUs);
+  return sourceOffsetToTimelineUs(clip, srcDur);
 }
 
 export function validateProject(input: unknown): ValidationResult {
@@ -420,6 +501,52 @@ export function validateProject(input: unknown): ValidationResult {
       if (c.zoomBp !== undefined && (!Number.isInteger(c.zoomBp) || c.zoomBp < 10000 || c.zoomBp > 30000)) {
         errors.push(`Clip "${c.id}" zoomBp must be an integer between 10000 and 30000.`);
       }
+      if (c.speedBp !== undefined && !isValidClipSpeedBp(c.speedBp)) {
+        errors.push(`Clip "${c.id}" speedBp must be an integer between 2500 and 40000 in steps of 100 (1%).`);
+      }
+      if (c.blurRegions !== undefined) {
+        if (!Array.isArray(c.blurRegions)) {
+          errors.push(`Clip "${c.id}" blurRegions must be an array.`);
+        } else {
+          for (const br of c.blurRegions) {
+            if (!br || typeof br.id !== 'string' || !br.id) {
+              errors.push(`Clip "${c.id}" contains blurRegion with missing id.`);
+              continue;
+            }
+            if (!Number.isInteger(br.xBp) || br.xBp < 0 || br.xBp > 10000) {
+              errors.push(`BlurRegion "${br.id}" xBp must be integer 0..10000.`);
+            }
+            if (!Number.isInteger(br.yBp) || br.yBp < 0 || br.yBp > 10000) {
+              errors.push(`BlurRegion "${br.id}" yBp must be integer 0..10000.`);
+            }
+            if (!Number.isInteger(br.wBp) || br.wBp < 100 || br.wBp > 10000) {
+              errors.push(`BlurRegion "${br.id}" wBp must be integer 100..10000.`);
+            }
+            if (!Number.isInteger(br.hBp) || br.hBp < 100 || br.hBp > 10000) {
+              errors.push(`BlurRegion "${br.id}" hBp must be integer 100..10000.`);
+            }
+            if (br.xBp + br.wBp > 10000 || br.yBp + br.hBp > 10000) {
+              errors.push(`BlurRegion "${br.id}" exceeds source bounds (0..10000).`);
+            }
+            if (!Number.isInteger(br.strengthBp) || br.strengthBp < 0 || br.strengthBp > 10000) {
+              errors.push(`BlurRegion "${br.id}" strengthBp must be integer 0..10000.`);
+            }
+          }
+        }
+      }
+      if (c.effect !== undefined) {
+        if (!c.effect || typeof c.effect !== 'object' || !CLIP_EFFECT_IDS.includes(c.effect.id)) {
+          errors.push(`Clip "${c.id}" has invalid effect id: ${String(c.effect?.id)}.`);
+        }
+        if (
+          !c.effect ||
+          !Number.isInteger(c.effect.strengthBp) ||
+          c.effect.strengthBp < 0 ||
+          c.effect.strengthBp > 10000
+        ) {
+          errors.push(`Clip "${c.id}" effect.strengthBp must be an integer between 0 and 10000.`);
+        }
+      }
     }
   }
 
@@ -479,6 +606,12 @@ export function validateProject(input: unknown): ValidationResult {
         if (!Number.isInteger(o.bgOpacityBp) || o.bgOpacityBp < 0 || o.bgOpacityBp > 10000) {
           errors.push(`TextOverlay "${o.id}" bgOpacityBp must be an integer between 0 and 10000.`);
         }
+        if (o.customXbp !== undefined && (!Number.isInteger(o.customXbp) || o.customXbp < 0 || o.customXbp > 10000)) {
+          errors.push(`TextOverlay "${o.id}" customXbp must be an integer between 0 and 10000.`);
+        }
+        if (o.customYbp !== undefined && (!Number.isInteger(o.customYbp) || o.customYbp < 0 || o.customYbp > 10000)) {
+          errors.push(`TextOverlay "${o.id}" customYbp must be an integer between 0 and 10000.`);
+        }
       }
     }
   }
@@ -502,11 +635,7 @@ export function validateProject(input: unknown): ValidationResult {
         if (!clipIds.has(tr.toClipId)) {
           errors.push(`Transition "${tr.id}" references missing toClipId "${tr.toClipId}".`);
         }
-        if (
-          !['cross-dissolve', 'slide-left', 'slide-right', 'slide-up', 'slide-down'].includes(
-            tr.type
-          )
-        ) {
+        if (!TRANSITION_TYPES.includes(tr.type)) {
           errors.push(`Transition "${tr.id}" has invalid type: ${String(tr.type)}.`);
         }
         try {
@@ -517,6 +646,21 @@ export function validateProject(input: unknown): ValidationResult {
         } catch (err) {
           errors.push(err instanceof Error ? err.message : String(err));
         }
+      }
+    }
+  }
+
+  if (p.endScreen !== undefined) {
+    const es = p.endScreen;
+    if (!es || typeof es !== 'object') {
+      errors.push('Project endScreen must be an object.');
+    } else {
+      if (typeof es.enabled !== 'boolean') errors.push('endScreen.enabled must be a boolean.');
+      if (!Number.isInteger(es.durationUs) || es.durationUs < 1_000_000 || es.durationUs > 15_000_000) {
+        errors.push('endScreen.durationUs must be an integer between 1000000 and 15000000.');
+      }
+      if (!Number.isInteger(es.fadeInUs) || es.fadeInUs < 0 || es.fadeInUs > es.durationUs) {
+        errors.push('endScreen.fadeInUs must be an integer between 0 and durationUs.');
       }
     }
   }

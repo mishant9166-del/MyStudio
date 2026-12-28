@@ -9,6 +9,8 @@ import { pathToFileURL } from 'url';
 import { registerAiIpcHandlers } from './ai/aiService';
 import { createFileLogger, type LogLevel } from './logger';
 import { registerEditorIpcHandlers } from './editorIpc';
+import { registerVoiceoverIpcHandlers } from './voiceoverIpc';
+import { registerEndScreenIpcHandlers } from './endScreenIpc';
 import { registerEditorExportIpcHandlers } from './editorExportIpc';
 import { registerSessionIpcHandlers } from './sessionIpc';
 import { registerAudioCacheIpcHandlers } from './audioCacheIpc';
@@ -22,6 +24,7 @@ import {
   registerMediaProtocolPrivileges,
 } from './mediaProtocol';
 import { runPreLaunchOriginMigration } from './originMigration';
+import { hasLegacyLevelDbStorage } from './originMigrationHelpers';
 import { isFfmpegStreamingActive, registerFfmpegStreamingIpc } from './streamingIpc';
 import {
   createStreamingRecordingWriter,
@@ -313,11 +316,14 @@ function createWindow() {
       trafficLightPosition: { x: 16, y: 14 },
     } : {}),
     ...(process.platform === 'win32' ? {
-      titleBarOverlay: {
-        color: '#ffffff',
-        symbolColor: '#64748b',
-        height: 32
-      }
+      titleBarOverlay: (() => {
+        const dark = readPersistedAppSession().theme === 'dark';
+        return {
+          color: dark ? '#191A1D' : '#ffffff',
+          symbolColor: dark ? '#C4C6CC' : '#475569',
+          height: 32,
+        };
+      })()
     } : {}),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -412,6 +418,9 @@ function createWindow() {
 registerMediaProtocolPrivileges();
 
 app.whenReady().then(async () => {
+  // Check legacy file:// storage BEFORE registerMediaProtocolHandler() touches session.defaultSession,
+  // so fresh profiles skip backup and migration instead of racing Chromium's empty leveldb init.
+  const hadLegacyStorageBeforeSession = hasLegacyLevelDbStorage(app.getPath('userData'));
   const rendererRoot = path.join(__dirname, '../renderer');
   registerMediaProtocolHandler(
     rendererRoot,
@@ -429,7 +438,8 @@ app.whenReady().then(async () => {
   isRunningOriginMigration = true;
   const migration = await runPreLaunchOriginMigration(
     path.join(rendererRoot, 'index.html'),
-    appLogger
+    appLogger,
+    hadLegacyStorageBeforeSession
   );
   isRunningOriginMigration = false;
   if (!migration.ok) {
@@ -2154,6 +2164,22 @@ ipcMain.handle('app:save-persisted-session', async (_event, patch: Partial<Persi
   const current = readPersistedAppSession();
   const next = { ...current, ...patch };
   writePersistedAppSession(next);
+  if (
+    process.platform === 'win32' &&
+    patch.theme &&
+    mainWindowRef &&
+    !mainWindowRef.isDestroyed() &&
+    typeof mainWindowRef.setTitleBarOverlay === 'function'
+  ) {
+    try {
+      const dark = patch.theme === 'dark';
+      mainWindowRef.setTitleBarOverlay({
+        color: dark ? '#191A1D' : '#ffffff',
+        symbolColor: dark ? '#C4C6CC' : '#475569',
+        height: 32,
+      });
+    } catch {}
+  }
   return next;
 });
 
@@ -3088,6 +3114,8 @@ ipcMain.handle('log:get-path', async () => {
 });
 
 registerEditorIpcHandlers(getFfmpegPath, appLogger, () => mainWindowRef);
+registerVoiceoverIpcHandlers(getFfmpegPath, appLogger);
+registerEndScreenIpcHandlers(appLogger);
 registerEditorExportIpcHandlers(getFfmpegPath, appLogger, () => mainWindowRef);
 registerSessionIpcHandlers(getFfmpegPath, appLogger, () => mainWindowRef);
 registerAudioCacheIpcHandlers(getFfmpegPath, appLogger, () => mainWindowRef);

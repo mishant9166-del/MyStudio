@@ -98,4 +98,49 @@ describe('Origin migration (file:// -> app://mystudio) with backup', () => {
       fs.rmSync(userData, { recursive: true, force: true });
     }
   });
+
+  it('skips backup and migration on a fresh profile with empty Chromium bootstrap leveldb files', () => {
+    const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'mystudio-mig-fresh-'));
+    try {
+      const levelDbDir = path.join(userData, 'Local Storage', 'leveldb');
+      fs.mkdirSync(levelDbDir, { recursive: true });
+      // Exact empty bootstrap files Chromium creates when session.defaultSession initializes
+      const emptyVersionLog = Buffer.from([
+        0x9a, 0x1b, 0xdc, 0x35, 0x17, 0x00, 0x01, 0x01,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01,
+        0x00, 0x00, 0x00, 0x01, 0x07, 0x56, 0x45, 0x52,
+        0x53, 0x49, 0x4f, 0x4e, 0x01, 0x31,
+      ]);
+      fs.writeFileSync(path.join(levelDbDir, '000003.log'), emptyVersionLog);
+      fs.writeFileSync(path.join(levelDbDir, 'CURRENT'), 'MANIFEST-000001\n');
+      fs.writeFileSync(path.join(levelDbDir, 'LOCK'), Buffer.alloc(0));
+      fs.writeFileSync(path.join(levelDbDir, 'LOG'), 'Creating DB since it was missing.\n');
+      fs.writeFileSync(path.join(levelDbDir, 'MANIFEST-000001'), Buffer.alloc(41));
+
+      assert.equal(hasLegacyLevelDbStorage(userData), false);
+      assert.equal(shouldRunOriginMigration(userData, true), false);
+      assert.equal(fs.existsSync(path.join(userData, 'backups')), false);
+    } finally {
+      fs.rmSync(userData, { recursive: true, force: true });
+    }
+  });
+
+  it('still treats .ldb tables as legacy data and fails loudly on real backup errors', () => {
+    const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'mystudio-mig-ldb-'));
+    try {
+      const levelDbDir = path.join(userData, 'Local Storage', 'leveldb');
+      fs.mkdirSync(levelDbDir, { recursive: true });
+      fs.writeFileSync(path.join(levelDbDir, '000005.ldb'), Buffer.from('table-data'));
+
+      assert.equal(hasLegacyLevelDbStorage(userData), true);
+      assert.equal(shouldRunOriginMigration(userData, true), true);
+
+      // Block backups directory with a regular file so backupLocalStorageDir must throw
+      fs.writeFileSync(path.join(userData, 'backups'), 'not-a-directory');
+      assert.throws(() => backupLocalStorageDir(userData, '2026-12-28T05:00:00.000Z'));
+      assert.equal(loadMigrationState(userData).migratedFromFileOrigin, false);
+    } finally {
+      fs.rmSync(userData, { recursive: true, force: true });
+    }
+  });
 });

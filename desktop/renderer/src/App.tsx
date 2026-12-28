@@ -342,9 +342,9 @@ function App() {
                     />
                   </div>
                   {appMode === 'editor' && (
-                    <div className="flex flex-col h-screen bg-slate-50 dark:bg-[#141518]">
+                    <div className="flex flex-col h-screen bg-[#F3F4F6] dark:bg-[#121214]">
                       <header
-                        className="h-10 bg-white dark:bg-[#1B1D21] border-b border-slate-200 dark:border-[#2A2D34] flex items-center justify-between px-0 shrink-0 shadow-sm z-50 relative"
+                        className="h-9 bg-white dark:bg-[#191A1D] border-b border-slate-200 dark:border-[#2A2C31] flex items-center justify-between px-0 shrink-0 z-50 relative"
                         style={{ WebkitAppRegion: 'drag' } as any}
                       >
                         <Header

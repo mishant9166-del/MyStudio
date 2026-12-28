@@ -6,6 +6,7 @@ import {
   type TimelineTransition,
   type TransitionType,
 } from './schema';
+import { timelineOffsetToSourceUs } from './speed';
 import type { TimeUs } from './time';
 import { getFrameDurationUs } from './transcript';
 
@@ -66,6 +67,22 @@ export function toFfmpegXfadeName(type: TransitionType): string {
       return 'slideup';
     case 'slide-down':
       return 'slidedown';
+    case 'fade-black':
+      return 'fadeblack';
+    case 'fade-white':
+      return 'fadewhite';
+    case 'wipe-left':
+      return 'wipeleft';
+    case 'wipe-right':
+      return 'wiperight';
+    case 'wipe-up':
+      return 'wipeup';
+    case 'wipe-down':
+      return 'wipedown';
+    case 'circle-open':
+      return 'circleopen';
+    case 'zoom-in':
+      return 'zoomin';
   }
 }
 
@@ -117,6 +134,57 @@ export function discoverAdjacentVideoCuts(
 }
 
 /**
+ * Drops any transition that references a missing track, missing clip, wrong track,
+ * reversed clip order, or clips separated by more than 1 frame (or another clip).
+ * Safe to call on partially validated loaded JSON objects.
+ */
+export function sanitizeProjectTransitions(project: EditorProject): {
+  project: EditorProject;
+  removedCount: number;
+} {
+  if (!Array.isArray(project?.transitions) || project.transitions.length === 0) {
+    return { project, removedCount: 0 };
+  }
+  if (!Array.isArray(project?.tracks) || !Array.isArray(project?.clips) || !project?.settings?.fps) {
+    return { project, removedCount: 0 };
+  }
+
+  const validPairsByTrack = new Map<string, Set<string>>();
+  const getValidPairs = (trackId: string): Set<string> => {
+    let pairs = validPairsByTrack.get(trackId);
+    if (!pairs) {
+      pairs = new Set<string>();
+      const cuts = discoverAdjacentVideoCuts(project, trackId);
+      for (const cut of cuts) {
+        pairs.add(`${cut.fromClipId}\0${cut.toClipId}`);
+      }
+      validPairsByTrack.set(trackId, pairs);
+    }
+    return pairs;
+  };
+
+  const kept = project.transitions.filter((tr) => {
+    if (!tr || typeof tr.trackId !== 'string' || typeof tr.fromClipId !== 'string' || typeof tr.toClipId !== 'string') {
+      return false;
+    }
+    return getValidPairs(tr.trackId).has(`${tr.fromClipId}\0${tr.toClipId}`);
+  });
+
+  const removedCount = project.transitions.length - kept.length;
+  if (removedCount === 0) {
+    return { project, removedCount: 0 };
+  }
+  return {
+    project: { ...project, transitions: kept },
+    removedCount,
+  };
+}
+
+export function pruneInvalidTransitions(project: EditorProject): EditorProject {
+  return sanitizeProjectTransitions(project).project;
+}
+
+/**
  * Computes exact centered transition window [cutUs - halfD, cutUs + halfD] without shifting
  * timeline duration or any downstream audio/caption/clip timing.
  */
@@ -148,17 +216,20 @@ export function resolveTransitionWindow(
   const isRemoved = isEditorialRemovedFootageCut(fromClip, toClip);
   const blockRemoved = isRemoved && !transition.allowRemovedHandle;
 
+  const halfSrcFrom = timelineOffsetToSourceUs(fromClip, half);
+  const halfSrcTo = timelineOffsetToSourceUs(toClip, half);
+
   const tailHandleUs = blockRemoved
     ? 0
     : fromAsset.kind === 'image'
-      ? half
-      : Math.max(0, Math.min(half, fromAsset.durationUs - fromClip.sourceOutUs));
+      ? halfSrcFrom
+      : Math.max(0, Math.min(halfSrcFrom, fromAsset.durationUs - fromClip.sourceOutUs));
 
   const headHandleUs = blockRemoved
     ? 0
     : toAsset.kind === 'image'
-      ? half
-      : Math.max(0, Math.min(half, toClip.sourceInUs));
+      ? halfSrcTo
+      : Math.max(0, Math.min(halfSrcTo, toClip.sourceInUs));
 
   return {
     transition,
@@ -172,6 +243,57 @@ export function resolveTransitionWindow(
     tailHandleUs,
     headHandleUs,
   };
+}
+
+/**
+ * Resolves all transitions on a track and guarantees adjacent transitions at both ends
+ * of a short clip NEVER collide (`windows[i].endUs <= windows[i + 1].startUs`).
+ */
+export function resolveAllTransitionWindows(
+  transitions: TimelineTransition[],
+  clips: TimelineClip[],
+  mediaMap: Map<string, MediaAsset>,
+  trackId?: string
+): TransitionWindow[] {
+  const filtered = trackId ? transitions.filter((t) => t.trackId === trackId) : transitions;
+  const resolved = filtered
+    .map((tr) => resolveTransitionWindow(tr, clips, mediaMap))
+    .filter((w): w is TransitionWindow => w !== null)
+    .sort((a, b) => a.cutTimeUs - b.cutTimeUs || a.startUs - b.startUs);
+
+  // Prevent collisions when a short clip has transitions at both ends
+  for (let i = 0; i < resolved.length - 1; i++) {
+    const a = resolved[i];
+    const b = resolved[i + 1];
+    if (a.endUs > b.startUs) {
+      const aHalf = a.cutTimeUs - a.startUs;
+      const bHalf = b.cutTimeUs - b.startUs;
+      const avail = Math.max(0, b.cutTimeUs - a.cutTimeUs);
+      const total = aHalf + bHalf;
+      const maxAHalf = total > 0 ? Math.floor((avail * aHalf) / total) : Math.floor(avail / 2);
+      const maxBHalf = avail - maxAHalf;
+      const aNewDur = Math.max(0, maxAHalf * 2);
+      const bNewDur = Math.max(0, maxBHalf * 2);
+
+      const aUpdated = resolveTransitionWindow(
+        { ...a.transition, durationUs: Math.min(a.transition.durationUs, aNewDur) },
+        clips,
+        mediaMap
+      );
+      const bUpdated = resolveTransitionWindow(
+        { ...b.transition, durationUs: Math.min(b.transition.durationUs, bNewDur) },
+        clips,
+        mediaMap
+      );
+      if (aUpdated) resolved[i] = aUpdated;
+      if (bUpdated) resolved[i + 1] = bUpdated;
+      // Final hard safety clamp for odd 1 µs rounding
+      if (resolved[i].endUs > resolved[i + 1].startUs) {
+        resolved[i] = { ...resolved[i], endUs: resolved[i + 1].startUs, durationUs: Math.max(0, resolved[i + 1].startUs - resolved[i].startUs) };
+      }
+    }
+  }
+  return resolved.filter((w) => w.durationUs > 0);
 }
 
 /**
@@ -190,15 +312,33 @@ export function getActiveTransitionAtTime(
   return null;
 }
 
+export interface TransitionPreviewSpec {
+  fromX: number;
+  fromY: number;
+  toX: number;
+  toY: number;
+  toAlpha: number;
+  /** Optional solid dip overlay (for fade-black / fade-white). */
+  dipColor?: string;
+  dipAlpha?: number;
+  /** Optional clip rect for incoming frame (for wipe-* transitions). */
+  toClipRect?: { x: number; y: number; w: number; h: number };
+  /** Optional circular clip radius centered on canvas (for circle-open). */
+  toCircleRadius?: number;
+  /** Optional outgoing zoom scale (for zoom-in). */
+  fromScale?: number;
+  fromAlpha?: number;
+}
+
 /**
- * Shared canvas draw offsets for preview transitions matching FFmpeg `xfade` directions.
+ * Shared canvas draw spec for ALL 13 preview transitions matching FFmpeg `xfade` curves.
  */
 export function computeTransitionDrawOffsets(
   type: TransitionType,
   progress: number,
   stageW: number,
   stageH: number
-): { fromX: number; fromY: number; toX: number; toY: number; toAlpha: number } {
+): TransitionPreviewSpec {
   const p = Math.max(0, Math.min(1, progress));
   switch (type) {
     case 'cross-dissolve':
@@ -219,5 +359,53 @@ export function computeTransitionDrawOffsets(
       const dy = Math.round(p * stageH);
       return { fromX: 0, fromY: dy, toX: 0, toY: dy - stageH, toAlpha: 1 };
     }
+    case 'fade-black':
+      // Matched to bundled FFmpeg xfade=fadeblack measured at 25%/50%/75%:
+      // dips fully to black by ~25%, fades incoming in over ~30%..100%.
+      return p <= 0.25
+        ? { fromX: 0, fromY: 0, toX: 0, toY: 0, toAlpha: 0, dipColor: '#000000', dipAlpha: p / 0.25 }
+        : p <= 0.35
+          ? { fromX: 0, fromY: 0, toX: 0, toY: 0, toAlpha: 0, dipColor: '#000000', dipAlpha: 1 }
+          : { fromX: 0, fromY: 0, toX: 0, toY: 0, toAlpha: 1, dipColor: '#000000', dipAlpha: Math.max(0, (1 - p) / 0.65) };
+    case 'fade-white':
+      // Matched to bundled FFmpeg xfade=fadewhite measured at 25%/50%/75%.
+      return p <= 0.25
+        ? { fromX: 0, fromY: 0, toX: 0, toY: 0, toAlpha: 0, dipColor: '#FFFFFF', dipAlpha: p / 0.25 }
+        : p <= 0.35
+          ? { fromX: 0, fromY: 0, toX: 0, toY: 0, toAlpha: 0, dipColor: '#FFFFFF', dipAlpha: 1 }
+          : { fromX: 0, fromY: 0, toX: 0, toY: 0, toAlpha: 1, dipColor: '#FFFFFF', dipAlpha: Math.max(0, (1 - p) / 0.65) };
+    case 'wipe-left': {
+      const w = Math.round(p * stageW);
+      return { fromX: 0, fromY: 0, toX: 0, toY: 0, toAlpha: 1, toClipRect: { x: stageW - w, y: 0, w, h: stageH } };
+    }
+    case 'wipe-right': {
+      const w = Math.round(p * stageW);
+      return { fromX: 0, fromY: 0, toX: 0, toY: 0, toAlpha: 1, toClipRect: { x: 0, y: 0, w, h: stageH } };
+    }
+    case 'wipe-up': {
+      const h = Math.round(p * stageH);
+      return { fromX: 0, fromY: 0, toX: 0, toY: 0, toAlpha: 1, toClipRect: { x: 0, y: stageH - h, w: stageW, h } };
+    }
+    case 'wipe-down': {
+      const h = Math.round(p * stageH);
+      return { fromX: 0, fromY: 0, toX: 0, toY: 0, toAlpha: 1, toClipRect: { x: 0, y: 0, w: stageW, h } };
+    }
+    case 'circle-open': {
+      // Matched to FFmpeg xfade=circleopen: stays closed near 25%, ~50% area at 50%, open by ~75%.
+      const maxR = Math.hypot(stageW / 2, stageH / 2);
+      const t = Math.max(0, Math.min(1, (p - 0.22) / 0.56));
+      return { fromX: 0, fromY: 0, toX: 0, toY: 0, toAlpha: 1, toCircleRadius: t * maxR };
+    }
+    case 'zoom-in':
+      // Matched to FFmpeg xfade=zoomin: zooms outgoing clip first, then crossfades in over 0.55..1.0.
+      return {
+        fromX: 0,
+        fromY: 0,
+        toX: 0,
+        toY: 0,
+        toAlpha: p <= 0.55 ? 0 : Math.min(1, (p - 0.55) / 0.45),
+        fromScale: 1 + 0.5 * p,
+        fromAlpha: 1,
+      };
   }
 }

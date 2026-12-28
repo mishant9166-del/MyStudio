@@ -1,20 +1,31 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Film, Music, AlertTriangle, Play, Pause, SkipBack, Frame } from 'lucide-react';
 import {
   computeCanvasDrawRect,
   computeEffectiveClipGain,
+  computeEndScreenLayout,
+  computeEndScreenMusicGainMultiplier,
   computeOverlayPlacement,
   computeTransitionDrawOffsets,
   formatTimeUs,
   getActiveTransitionAtTime,
+  getCanvasEffectSpec,
   getCaptionStyleForFrame,
   getClipDurationUs,
+  getClipSpeedBp,
   getOverlayAnimState,
   getOverlayPipRect,
+  getVignetteGradientStops,
   isTrackAudible,
   OVERLAY_FONT_CSS_STACK,
-  resolveTransitionWindow,
+  resolveAllTransitionWindows,
+  resolveBlurRegionPixels,
+  timelineOffsetToSourceUs,
   US_PER_SECOND,
+  type BlurRegion,
+  type CanvasEffectSpec,
+  type ClipEffect,
+  type EndScreenConfig,
   type MediaAsset,
   type TextOverlayItem,
   type TimelineClip,
@@ -47,11 +58,24 @@ interface Props {
   onStopAtEnd: () => void;
   onError: (message: string) => void;
   nrCachePaths?: Record<string, string>;
+  forceMuteOutput?: boolean;
+  recordingLocked?: boolean;
   captionText?: string | null;
   projectWidth?: number;
   projectHeight?: number;
+  onSetAspect?: (width: number, height: number) => void;
+  statusToast?: string | null;
   textOverlays?: TextOverlayItem[];
   transitions?: TimelineTransition[];
+  endScreen?: EndScreenConfig;
+  endScreenStartUs?: number | null;
+  showTitleOutline?: boolean;
+  selectedOverlayId?: string | null;
+  onSelectOverlay?: (id: string | null) => void;
+  onUpdateOverlay?: (id: string, patch: Partial<Omit<TextOverlayItem, 'id'>>) => void;
+  onUpdateOverlayGesture?: (id: string, patch: Partial<Omit<TextOverlayItem, 'id'>>) => void;
+  onGestureStart?: () => void;
+  onGestureEnd?: () => void;
 }
 
 function toMediaUrl(filePath: string): string {
@@ -94,11 +118,24 @@ export const EditorPreview: React.FC<Props> = ({
   onStopAtEnd,
   onError,
   nrCachePaths,
+  forceMuteOutput = false,
+  recordingLocked = false,
   captionText = null,
   projectWidth = 1920,
   projectHeight = 1080,
+  onSetAspect,
+  statusToast = null,
   textOverlays = [],
   transitions = [],
+  endScreen,
+  endScreenStartUs = null,
+  showTitleOutline = false,
+  selectedOverlayId = null,
+  onSelectOverlay,
+  onUpdateOverlay,
+  onUpdateOverlayGesture,
+  onGestureStart,
+  onGestureEnd,
 }) => {
   const [showSafeZones, setShowSafeZones] = useState(false);
   const isVertical = projectHeight > projectWidth;
@@ -107,13 +144,31 @@ export const EditorPreview: React.FC<Props> = ({
   const captionStyle = getCaptionStyleForFrame(stageWidth, stageHeight);
   const textOverlaysRef = useRef<TextOverlayItem[]>(textOverlays);
   textOverlaysRef.current = textOverlays;
+  const showTitleOutlineRef = useRef<boolean>(showTitleOutline);
+  showTitleOutlineRef.current = showTitleOutline;
+  const selectedOverlayIdRef = useRef<string | null>(selectedOverlayId);
+  selectedOverlayIdRef.current = selectedOverlayId;
+  const overlayBoundsRef = useRef<Array<{ id: string; locked: boolean; x: number; y: number; w: number; h: number }>>([]);
+  const overlayDragRef = useRef<{
+    id: string;
+    startClientX: number;
+    startClientY: number;
+    dragging: boolean;
+  } | null>(null);
   const transitionsRef = useRef<TimelineTransition[]>(transitions);
   transitionsRef.current = transitions;
+  const endScreenRef = useRef<EndScreenConfig | undefined>(endScreen);
+  endScreenRef.current = endScreen;
+  const endScreenStartUsRef = useRef<number | null>(endScreenStartUs);
+  endScreenStartUsRef.current = endScreenStartUs;
+  const endScreenBgImgRef = useRef<{ path: string; img: HTMLImageElement } | null>(null);
+  const endScreenLogoImgRef = useRef<{ path: string; img: HTMLImageElement } | null>(null);
   const captionTextRef = useRef<string | null>(captionText);
   captionTextRef.current = captionText;
   // Muted, non-Web-Audio video element for smooth video-only transition preview (never crackles/stalls audio)
   const trVideoElRef = useRef<HTMLVideoElement | null>(null);
   const trLoadedMediaIdRef = useRef<string | null>(null);
+  const blurScratchRef = useRef<HTMLCanvasElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const videoElsRef = useRef<Map<string, HTMLVideoElement>>(new Map());
   const audioElsRef = useRef<Map<string, HTMLAudioElement>>(new Map());
@@ -122,6 +177,8 @@ export const EditorPreview: React.FC<Props> = ({
   const gainNodesRef = useRef<WeakMap<HTMLMediaElement, GainNode>>(new WeakMap());
   const nrCachePathsRef = useRef<Record<string, string>>(nrCachePaths ?? {});
   nrCachePathsRef.current = nrCachePaths ?? {};
+  const forceMuteOutputRef = useRef<boolean>(forceMuteOutput);
+  forceMuteOutputRef.current = forceMuteOutput;
   const boundClipIdsRef = useRef<Map<string, string | null>>(new Map());
   const hasDrawnBaseFrameRef = useRef<boolean>(false);
   const lastDrawnBaseClipIdRef = useRef<string | null>(null);
@@ -246,6 +303,7 @@ export const EditorPreview: React.FC<Props> = ({
       el.crossOrigin = 'anonymous';
       el.playsInline = true;
       el.preload = 'auto';
+      el.preservesPitch = true;
       videoElsRef.current.set(trackId, el);
     }
     return el;
@@ -257,6 +315,7 @@ export const EditorPreview: React.FC<Props> = ({
       el = document.createElement('audio');
       el.crossOrigin = 'anonymous';
       el.preload = 'auto';
+      el.preservesPitch = true;
       audioElsRef.current.set(trackId, el);
     }
     return el;
@@ -328,9 +387,13 @@ export const EditorPreview: React.FC<Props> = ({
     }
 
     const allTracks = tracksRef.current;
-    const muteForScrub = shouldMuteDuringScrub(isScrubbingRef.current);
+    const muteForScrub = shouldMuteDuringScrub(isScrubbingRef.current) || forceMuteOutputRef.current;
     const audible = !muteForScrub && isTrackAudible(allTracks, track);
-    const effectiveGain = muteForScrub ? 0 : computeEffectiveClipGain(allTracks, track, clip, timeUs);
+    const es = endScreenRef.current;
+    const esStart = endScreenStartUsRef.current;
+    const esEnd = es?.enabled && esStart !== null ? esStart + es.durationUs : null;
+    const esMusicMult = computeEndScreenMusicGainMultiplier(track, esStart, esEnd, timeUs);
+    const effectiveGain = muteForScrub ? 0 : computeEffectiveClipGain(allTracks, track, clip, timeUs) * esMusicMult;
 
     // For a video track with a ready FFmpeg NR cache, play audio from the companion <audio> element
     // and mute the video element itself so the user hears the exact afftdn-processed audio.
@@ -343,14 +406,15 @@ export const EditorPreview: React.FC<Props> = ({
     }
 
     const totalOffsetUs = (track.syncOffsetUs ?? 0) + (asset.syncOffsetUs ?? 0);
+    const baseRate = getClipSpeedBp(clip) / 10000;
     const targetSrcUs = Math.max(
       0,
-      clip.sourceInUs + (timeUs - clip.timelineStartUs) + totalOffsetUs
+      clip.sourceInUs + timelineOffsetToSourceUs(clip, Math.max(0, timeUs - clip.timelineStartUs)) + totalOffsetUs
     );
     const targetSec = targetSrcUs / US_PER_SECOND;
 
     // For the master base video during smooth playback on the same clip, let its native clock lead
-    // instead of adjusting its playbackRate against itself.
+    // at baseRate instead of adjusting its playbackRate against itself.
     const shouldFollowMaster = isMasterVideo && playing && !clipChanged && !isUserSeek;
 
     if (!shouldFollowMaster) {
@@ -361,6 +425,7 @@ export const EditorPreview: React.FC<Props> = ({
         currentTimeSec: el.currentTime,
         targetTimeSec: targetSec,
         currentPlaybackRate: el.playbackRate,
+        basePlaybackRate: baseRate,
       });
 
       if (sync.shouldSeek) {
@@ -375,8 +440,8 @@ export const EditorPreview: React.FC<Props> = ({
       if (Math.abs(el.playbackRate - sync.playbackRate) >= 0.004) {
         el.playbackRate = sync.playbackRate;
       }
-    } else if (el.playbackRate !== 1.0) {
-      el.playbackRate = 1.0;
+    } else if (Math.abs(el.playbackRate - baseRate) >= 0.001) {
+      el.playbackRate = baseRate;
     }
 
     if (playing) {
@@ -435,19 +500,26 @@ export const EditorPreview: React.FC<Props> = ({
           nrEl.src = nrUrl;
           nrEl.load();
         }
-        const muteForScrub = shouldMuteDuringScrub(isScrubbingRef.current);
+        const muteForScrub = shouldMuteDuringScrub(isScrubbingRef.current) || forceMuteOutputRef.current;
         const audible = !muteForScrub && isTrackAudible(allTracks, track);
         const effGain = muteForScrub ? 0 : computeEffectiveClipGain(allTracks, track, clip, timeUs);
         applyElementGain(nrEl, audible, effGain);
 
         const totalOffsetUs = (track.syncOffsetUs ?? 0) + (asset.syncOffsetUs ?? 0);
-        const targetSec = Math.max(0, clip.sourceInUs + (timeUs - clip.timelineStartUs) + totalOffsetUs) / US_PER_SECOND;
+        const nrBaseRate = getClipSpeedBp(clip) / 10000;
+        const targetSec =
+          Math.max(
+            0,
+            clip.sourceInUs + timelineOffsetToSourceUs(clip, Math.max(0, timeUs - clip.timelineStartUs)) + totalOffsetUs
+          ) / US_PER_SECOND;
         const sync = computePlaybackSync({
           isPlaying: playing,
           clipChanged: isUserSeek,
           isUserSeek,
           currentTimeSec: nrEl.currentTime,
           targetTimeSec: targetSec,
+          currentPlaybackRate: nrEl.playbackRate,
+          basePlaybackRate: nrBaseRate,
         });
         if (sync.shouldSeek) {
           try {
@@ -492,6 +564,95 @@ export const EditorPreview: React.FC<Props> = ({
       if (!activeAudioIds.has(trackId)) ctrl.requestPause(el);
     }
   };
+
+  const drawVignetteOverlay = (
+    ctx: CanvasRenderingContext2D,
+    rect: { x: number; y: number; width: number; height: number },
+    angleRad: number
+  ) => {
+    if (angleRad <= 0.0001) return;
+    const cx = rect.x + rect.width / 2;
+    const cy = rect.y + rect.height / 2;
+    const outerR = Math.hypot(rect.width / 2, rect.height / 2);
+    const grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, outerR);
+    for (const stop of getVignetteGradientStops(angleRad, 16)) {
+      grad.addColorStop(stop.offset, `rgba(0,0,0,${stop.alpha.toFixed(4)})`);
+    }
+    ctx.save();
+    ctx.filter = 'none';
+    ctx.fillStyle = grad;
+    ctx.fillRect(rect.x, rect.y, rect.width, rect.height);
+    ctx.restore();
+  };
+
+  const applySourceBlurRegions = (
+    el: HTMLVideoElement,
+    blurRegions: readonly BlurRegion[] | undefined
+  ): CanvasImageSource => {
+    const active = blurRegions?.filter((r) => r.strengthBp > 0 && r.wBp >= 100 && r.hBp >= 100) ?? [];
+    if (active.length === 0) return el;
+    const srcW = el.videoWidth || stageWidth;
+    const srcH = el.videoHeight || stageHeight;
+    if (!blurScratchRef.current) blurScratchRef.current = document.createElement('canvas');
+    const sc = blurScratchRef.current;
+    if (sc.width !== srcW || sc.height !== srcH) {
+      sc.width = srcW;
+      sc.height = srcH;
+    }
+    const sctx = sc.getContext('2d');
+    if (!sctx) return el;
+    sctx.filter = 'none';
+    sctx.drawImage(el, 0, 0, srcW, srcH);
+    for (const br of active) {
+      const rect = resolveBlurRegionPixels(br, srcW, srcH);
+      const sigma = Math.max(8, (br.strengthBp / 10000) * Math.max(14, srcW / 24));
+      sctx.save();
+      sctx.beginPath();
+      sctx.rect(rect.x, rect.y, rect.w, rect.h);
+      sctx.clip();
+      sctx.filter = `blur(${sigma.toFixed(1)}px)`;
+      // Draw from element itself so edges stay strongly blurred without leaking outside pixels
+      sctx.drawImage(el, 0, 0, srcW, srcH);
+      sctx.restore();
+    }
+    sctx.filter = 'none';
+    return sc;
+  };
+
+  const drawClipWithEffect = (
+    ctx: CanvasRenderingContext2D,
+    el: HTMLVideoElement,
+    r: { sx: number; sy: number; sw: number; sh: number; dx: number; dy: number; dw: number; dh: number },
+    effect: ClipEffect | undefined,
+    bounds: { x: number; y: number; width: number; height: number },
+    alpha = 1,
+    blurRegions?: readonly BlurRegion[]
+  ) => {
+    const drawable = applySourceBlurRegions(el, blurRegions);
+    const spec = getCanvasEffectSpec(effect, bounds.width);
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    // Apply GPU-accelerated filter strictly to this clip drawImage call (never captions/titles)
+    ctx.filter = spec.cssFilter;
+    ctx.drawImage(drawable, r.sx, r.sy, r.sw, r.sh, r.dx, r.dy, r.dw, r.dh);
+    ctx.restore();
+    if (spec.vignetteAlpha > 0.001) {
+      drawVignetteOverlay(ctx, bounds, spec.vignetteAlpha);
+    }
+  };
+
+  // Memoize unique SVG filter definitions for active clip effects (color-interpolation-filters="sRGB")
+  const activeSvgFilters = useMemo(() => {
+    const map = new Map<string, NonNullable<CanvasEffectSpec['svgFilter']>>();
+    for (const c of clips) {
+      if (!c.effect || c.effect.strengthBp <= 0) continue;
+      const spec = getCanvasEffectSpec(c.effect, stageWidth);
+      if (spec.svgFilter && !map.has(spec.svgFilter.id)) {
+        map.set(spec.svgFilter.id, spec.svgFilter);
+      }
+    }
+    return [...map.values()];
+  }, [clips, stageWidth]);
 
   const drawFrame = (timeUs: number) => {
     const canvas = canvasRef.current;
@@ -543,10 +704,7 @@ export const EditorPreview: React.FC<Props> = ({
       const curTransitions = transitionsRef.current;
       if (baseTrack && curTransitions.length > 0) {
         const mediaMap = new Map(mediaRef.current.map((m) => [m.id, m]));
-        const windows = curTransitions
-          .filter((tr) => tr.trackId === baseTrack.id)
-          .map((tr) => resolveTransitionWindow(tr, allClips, mediaMap))
-          .filter((w): w is NonNullable<typeof w> => w !== null);
+        const windows = resolveAllTransitionWindows(curTransitions, allClips, mediaMap, baseTrack.id);
         const activeTr = getActiveTransitionAtTime(windows, timeUs);
         if (activeTr) {
           const { window: win, progress } = activeTr;
@@ -597,9 +755,58 @@ export const EditorPreview: React.FC<Props> = ({
               );
               const off = computeTransitionDrawOffsets(win.transition.type, progress, canvas.width, canvas.height);
               ctx.save();
-              ctx.drawImage(fromEl, rf.sx, rf.sy, rf.sw, rf.sh, rf.dx + off.fromX, rf.dy + off.fromY, rf.dw, rf.dh);
-              ctx.globalAlpha = off.toAlpha;
-              ctx.drawImage(toEl, rt.sx, rt.sy, rt.sw, rt.sh, rt.dx + off.toX, rt.dy + off.toY, rt.dw, rt.dh);
+              // Draw outgoing clip (with optional zoom-in scale)
+              ctx.save();
+              if (off.fromScale && off.fromScale !== 1) {
+                const cx = canvas.width / 2;
+                const cy = canvas.height / 2;
+                ctx.translate(cx, cy);
+                ctx.scale(off.fromScale, off.fromScale);
+                ctx.translate(-cx, -cy);
+              }
+              drawClipWithEffect(
+                ctx,
+                fromEl,
+                { ...rf, dx: rf.dx + off.fromX, dy: rf.dy + off.fromY },
+                fromC.effect,
+                { x: off.fromX, y: off.fromY, width: canvas.width, height: canvas.height },
+                off.fromAlpha ?? 1,
+                fromC.blurRegions
+              );
+              ctx.restore();
+
+              // Draw incoming clip (with optional wipe rect or circle-open radial clip)
+              if (off.toAlpha > 0) {
+                ctx.save();
+                if (off.toClipRect) {
+                  ctx.beginPath();
+                  ctx.rect(off.toClipRect.x, off.toClipRect.y, off.toClipRect.w, off.toClipRect.h);
+                  ctx.clip();
+                } else if (off.toCircleRadius !== undefined) {
+                  ctx.beginPath();
+                  ctx.arc(canvas.width / 2, canvas.height / 2, Math.max(0, off.toCircleRadius), 0, Math.PI * 2);
+                  ctx.clip();
+                }
+                drawClipWithEffect(
+                  ctx,
+                  toEl,
+                  { ...rt, dx: rt.dx + off.toX, dy: rt.dy + off.toY },
+                  toC.effect,
+                  { x: off.toX, y: off.toY, width: canvas.width, height: canvas.height },
+                  off.toAlpha,
+                  toC.blurRegions
+                );
+                ctx.restore();
+              }
+
+              // Draw optional solid dip overlay (fade-black / fade-white)
+              if (off.dipColor && off.dipAlpha && off.dipAlpha > 0) {
+                ctx.save();
+                ctx.globalAlpha = Math.max(0, Math.min(1, off.dipAlpha));
+                ctx.fillStyle = off.dipColor;
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+                ctx.restore();
+              }
               ctx.restore();
               drewTransition = true;
             }
@@ -608,7 +815,15 @@ export const EditorPreview: React.FC<Props> = ({
       }
 
       if (!drewTransition) {
-        ctx.drawImage(baseEl, r.sx, r.sy, r.sw, r.sh, r.dx, r.dy, r.dw, r.dh);
+        drawClipWithEffect(
+          ctx,
+          baseEl,
+          r,
+          baseClip.effect,
+          { x: 0, y: 0, width: canvas.width, height: canvas.height },
+          1,
+          baseClip.blurRegions
+        );
       }
       hasDrawnBaseFrameRef.current = true;
     }
@@ -627,9 +842,11 @@ export const EditorPreview: React.FC<Props> = ({
           ovlClip.layout,
           { panXBp: ovlClip.panXBp, panYBp: ovlClip.panYBp, zoomBp: ovlClip.zoomBp }
         );
+        const ovlAlpha = Math.max(0, Math.min(1, ovlClip.opacityBp / 10000));
+        drawClipWithEffect(ctx, ovlEl, r, ovlClip.effect, pos, ovlAlpha, ovlClip.blurRegions);
         ctx.save();
-        ctx.globalAlpha = Math.max(0, Math.min(1, ovlClip.opacityBp / 10000));
-        ctx.drawImage(ovlEl, r.sx, r.sy, r.sw, r.sh, r.dx, r.dy, r.dw, r.dh);
+        ctx.filter = 'none';
+        ctx.globalAlpha = ovlAlpha;
         ctx.strokeStyle = 'rgba(255,255,255,0.75)';
         ctx.lineWidth = 2;
         ctx.strokeRect(pos.x, pos.y, pos.width, pos.height);
@@ -638,10 +855,76 @@ export const EditorPreview: React.FC<Props> = ({
       }
     }
 
+    // Draw optional End Screen on [endScreenStartUs, endScreenEndUs) BEFORE extended titles (Layer 1)
+    const curEs = endScreenRef.current;
+    const curEsStart = endScreenStartUsRef.current;
+    if (curEs?.enabled && curEsStart !== null && timeUs >= curEsStart && timeUs < curEsStart + curEs.durationUs) {
+      const esElapsed = timeUs - curEsStart;
+      const esFadeAlpha = curEs.fadeInUs > 0 ? Math.max(0, Math.min(1, esElapsed / curEs.fadeInUs)) : 1;
+      const esLayout = computeEndScreenLayout(curEs, canvas.width, canvas.height);
+
+      ctx.save();
+      ctx.globalAlpha = esFadeAlpha;
+      ctx.fillStyle = curEs.bgColor || '#0F172A';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      if (curEs.bgImagePath) {
+        if (endScreenBgImgRef.current?.path !== curEs.bgImagePath) {
+          const img = new Image();
+          img.crossOrigin = 'anonymous';
+          img.src = toMediaUrl(curEs.bgImagePath);
+          endScreenBgImgRef.current = { path: curEs.bgImagePath, img };
+        }
+        const bgImg = endScreenBgImgRef.current.img;
+        if (bgImg.complete && bgImg.naturalWidth > 0) {
+          const r = computeCanvasDrawRect(bgImg.naturalWidth, bgImg.naturalHeight, { x: 0, y: 0, width: canvas.width, height: canvas.height }, 'fill');
+          ctx.drawImage(bgImg, r.sx, r.sy, r.sw, r.sh, r.dx, r.dy, r.dw, r.dh);
+        }
+      }
+
+      if (curEs.logoPath) {
+        if (endScreenLogoImgRef.current?.path !== curEs.logoPath) {
+          const img = new Image();
+          img.crossOrigin = 'anonymous';
+          img.src = toMediaUrl(curEs.logoPath);
+          endScreenLogoImgRef.current = { path: curEs.logoPath, img };
+        }
+        const logoImg = endScreenLogoImgRef.current.img;
+        if (logoImg.complete && logoImg.naturalWidth > 0) {
+          const scale = Math.min(esLayout.logoMaxW / logoImg.naturalWidth, esLayout.logoMaxH / logoImg.naturalHeight);
+          const lw = Math.round(logoImg.naturalWidth * scale);
+          const lh = Math.round(logoImg.naturalHeight * scale);
+          ctx.drawImage(logoImg, Math.round((canvas.width - lw) / 2), Math.round(esLayout.logoCenterY - lh / 2), lw, lh);
+        }
+      }
+
+      ctx.fillStyle = curEs.textColor || '#FFFFFF';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'top';
+      if (esLayout.headingLines.length > 0) {
+        ctx.font = `700 ${esLayout.headingFontSizePx}px ${OVERLAY_FONT_CSS_STACK}`;
+        const lineH = Math.round(esLayout.headingFontSizePx * 1.25);
+        esLayout.headingLines.forEach((line, idx) => {
+          ctx.fillText(line, Math.round(canvas.width / 2), esLayout.headingTopY + idx * lineH, esLayout.maxTextWidthPx);
+        });
+      }
+      if (esLayout.subtextLines.length > 0) {
+        ctx.font = `400 ${esLayout.subtextFontSizePx}px ${OVERLAY_FONT_CSS_STACK}`;
+        const lineH = Math.round(esLayout.subtextFontSizePx * 1.3);
+        esLayout.subtextLines.forEach((line, idx) => {
+          ctx.fillText(line, Math.round(canvas.width / 2), esLayout.subtextTopY + idx * lineH, esLayout.maxTextWidthPx);
+        });
+      }
+      ctx.restore();
+    }
+
     // Draw Titles, Lower Thirds & Callouts (Batch 12) — Nirmala UI first, matching ASS export 1:1
     const activeOverlays = textOverlaysRef.current;
+    overlayBoundsRef.current = [];
     if (activeOverlays.length > 0) {
       const captionsActive = Boolean(captionTextRef.current);
+      const drawOutline = showTitleOutlineRef.current;
+      const curSelectedOverlayId = selectedOverlayIdRef.current;
       for (const ov of activeOverlays) {
         const anim = getOverlayAnimState(ov, timeUs);
         if (anim.opacity <= 0.001) continue;
@@ -669,6 +952,15 @@ export const EditorPreview: React.FC<Props> = ({
         if (p.assAlignment === 1 || p.assAlignment === 2) boxY = p.y - contentH + slideY;
         else if (p.assAlignment === 5) boxY = p.y - contentH / 2 + slideY;
 
+        overlayBoundsRef.current.push({
+          id: ov.id,
+          locked: ov.locked !== false,
+          x: boxX,
+          y: boxY,
+          w: contentW,
+          h: contentH,
+        });
+
         if (ov.bgOpacityBp > 0) {
           ctx.fillStyle = ov.bgColor;
           ctx.globalAlpha = anim.opacity * (ov.bgOpacityBp / 10000);
@@ -693,6 +985,15 @@ export const EditorPreview: React.FC<Props> = ({
           ctx.font = `400 ${p.subtitleFontSizePx}px ${OVERLAY_FONT_CSS_STACK}`;
           ctx.fillText(subText, textX, textY, p.maxWidth - p.padX * 2);
         }
+
+        // Preview-only dashed outline (never exported)
+        if (drawOutline) {
+          ctx.setLineDash([6, 4]);
+          ctx.lineWidth = curSelectedOverlayId === ov.id ? 2 : 1.5;
+          ctx.strokeStyle = curSelectedOverlayId === ov.id ? '#1D5FE0' : 'rgba(29,95,224,0.7)';
+          ctx.strokeRect(Math.round(boxX) + 0.5, Math.round(boxY) + 0.5, Math.round(contentW) - 1, Math.round(contentH) - 1);
+          ctx.setLineDash([]);
+        }
         ctx.restore();
       }
     }
@@ -711,7 +1012,7 @@ export const EditorPreview: React.FC<Props> = ({
     }
     syncAllTracks(livePlayheadUsRef.current, isPlaying, isExternalSeek);
     drawFrame(livePlayheadUsRef.current);
-  }, [tracks, clips, media, isPlaying, playheadUs, nrCachePaths, textOverlays, transitions, captionText, projectWidth, projectHeight]);
+  }, [tracks, clips, media, isPlaying, playheadUs, nrCachePaths, forceMuteOutput, textOverlays, transitions, endScreen, endScreenStartUs, captionText, projectWidth, projectHeight, showTitleOutline, selectedOverlayId]);
 
   // High-frequency animation loop:
   // - Follows the active base video's currentTime (stopping at trim-out and switching clips, even same file).
@@ -827,7 +1128,12 @@ export const EditorPreview: React.FC<Props> = ({
     })
     .filter((entry) => entry.clip && entry.asset && entry.asset.kind === 'video');
 
-  const showVideoCanvas = activeVideoEntries.length > 0;
+  const inEndScreen =
+    Boolean(endScreen?.enabled) &&
+    endScreenStartUs !== null &&
+    livePlayheadUsRef.current >= endScreenStartUs &&
+    livePlayheadUsRef.current < endScreenStartUs + (endScreen?.durationUs ?? 0);
+  const showVideoCanvas = activeVideoEntries.length > 0 || inEndScreen;
 
   const startScrub = () => {
     if (isScrubbingRef.current) return;
@@ -857,16 +1163,96 @@ export const EditorPreview: React.FC<Props> = ({
     };
   };
 
+  const handleCanvasPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const canvas = canvasRef.current;
+    if (!canvas || overlayBoundsRef.current.length === 0) return;
+    const rect = canvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const cx = ((e.clientX - rect.left) / rect.width) * canvas.width;
+    const cy = ((e.clientY - rect.top) / rect.height) * canvas.height;
+    // Hit test top-most overlay first
+    for (let i = overlayBoundsRef.current.length - 1; i >= 0; i--) {
+      const b = overlayBoundsRef.current[i];
+      if (cx >= b.x && cx <= b.x + b.w && cy >= b.y && cy <= b.y + b.h) {
+        onSelectOverlay?.(b.id);
+        if (!b.locked && onUpdateOverlay) {
+          overlayDragRef.current = {
+            id: b.id,
+            startClientX: e.clientX,
+            startClientY: e.clientY,
+            dragging: false,
+          };
+          try { canvas.setPointerCapture(e.pointerId); } catch {}
+        }
+        return;
+      }
+    }
+  };
+
+  const handleCanvasPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const drag = overlayDragRef.current;
+    const canvas = canvasRef.current;
+    const updater = onUpdateOverlayGesture ?? onUpdateOverlay;
+    if (!drag || !canvas || !updater) return;
+    if (!drag.dragging) {
+      const dist = Math.hypot(e.clientX - drag.startClientX, e.clientY - drag.startClientY);
+      if (dist < 6) return;
+      drag.dragging = true;
+      onGestureStart?.();
+    }
+    const rect = canvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const xBp = Math.max(0, Math.min(10000, Math.round(((e.clientX - rect.left) / rect.width) * 10000)));
+    const yBp = Math.max(0, Math.min(10000, Math.round(((e.clientY - rect.top) / rect.height) * 10000)));
+    updater(drag.id, { position: 'custom', customXbp: xBp, customYbp: yBp });
+  };
+
+  const handleCanvasPointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const drag = overlayDragRef.current;
+    if (!drag) return;
+    overlayDragRef.current = null;
+    if (drag.dragging) {
+      onGestureEnd?.();
+    }
+    try { canvasRef.current?.releasePointerCapture(e.pointerId); } catch {}
+  };
+
   return (
-    <div className="flex-1 min-w-0 flex flex-col items-center justify-center p-4 bg-[#F1F5F9] dark:bg-[#141518] overflow-hidden gap-3">
-      <div
-        style={{ aspectRatio: `${projectWidth} / ${projectHeight}` }}
-        className={`${isVertical ? 'h-full max-h-[420px]' : 'w-full max-w-[760px]'} rounded-xl bg-slate-900 border border-slate-300/60 dark:border-[#2A2D34] shadow-lg overflow-hidden flex items-center justify-center relative`}
-      >
+    <div className="flex-1 min-w-0 min-h-0 flex flex-col items-center justify-between p-2.5 bg-white rounded-[12px] border border-[#E2E6EC] overflow-hidden gap-2">
+      {/* Hidden SVG filter defs using sRGB so colors match FFmpeg instead of linearRGB */}
+      {activeSvgFilters.length > 0 && (
+        <svg width="0" height="0" className="absolute pointer-events-none" aria-hidden="true">
+          <defs>
+            {activeSvgFilters.map((f) => (
+              <filter key={f.id} id={f.id} colorInterpolationFilters="sRGB">
+                {f.kind === 'colorMatrix' ? (
+                  <feColorMatrix type="matrix" values={f.values} />
+                ) : (
+                  <feConvolveMatrix
+                    order="3"
+                    kernelMatrix={f.kernelMatrix}
+                    edgeMode="duplicate"
+                    preserveAlpha="true"
+                  />
+                )}
+              </filter>
+            ))}
+          </defs>
+        </svg>
+      )}
+      <div className="flex-1 min-h-0 w-full flex items-center justify-center overflow-hidden">
+        <div
+          style={{ aspectRatio: `${projectWidth} / ${projectHeight}` }}
+          className={`${isVertical ? 'h-full max-h-full' : 'w-full max-w-full max-h-full'} rounded-[8px] bg-[#0D0D0F] overflow-hidden flex items-center justify-center relative`}
+        >
         <canvas
           ref={canvasRef}
           width={stageWidth}
           height={stageHeight}
+          onPointerDown={handleCanvasPointerDown}
+          onPointerMove={handleCanvasPointerMove}
+          onPointerUp={handleCanvasPointerUp}
+          onPointerCancel={handleCanvasPointerUp}
           className={`w-full h-full object-contain ${showVideoCanvas ? 'block' : 'hidden'}`}
         />
 
@@ -887,7 +1273,7 @@ export const EditorPreview: React.FC<Props> = ({
               </>
             ) : (
               <>
-                <div className="absolute inset-[2.5%] border border-dashed border-cyan-400/60" />
+                <div className="absolute inset-[2.5%] border border-dashed border-[#5B9BFF]/70" />
                 <div className="absolute inset-[5%] border border-dashed border-amber-400/70" />
               </>
             )}
@@ -897,8 +1283,8 @@ export const EditorPreview: React.FC<Props> = ({
         {!showVideoCanvas && (
           !selectedMedia ? (
             <div className="text-center px-6">
-              <Film className="w-10 h-10 text-slate-600 mx-auto mb-2" />
-              <p className="text-[13px] font-semibold text-slate-300">Import and add media to preview</p>
+              <Film className="w-8 h-8 text-[#52555E] mx-auto mb-2" strokeWidth={1.5} />
+              <p className="text-[12px] font-medium text-[#9B9EA6]">Import and add media to preview</p>
             </div>
           ) : selectedMeta && selectedMeta.status !== 'ok' ? (
             <div className="text-center px-6">
@@ -918,6 +1304,12 @@ export const EditorPreview: React.FC<Props> = ({
           ) : null
         )}
 
+        {statusToast && (
+          <div className="pointer-events-none absolute top-2.5 left-1/2 -translate-x-1/2 z-20 px-3 py-1 rounded-full bg-black/75 text-white text-[10.5px] font-medium shadow-md max-w-[90%] truncate">
+            {statusToast}
+          </div>
+        )}
+
         {captionText && (
           <div
             style={{
@@ -932,46 +1324,17 @@ export const EditorPreview: React.FC<Props> = ({
                 fontFamily: OVERLAY_FONT_CSS_STACK,
                 fontSize: isVertical ? '12px' : '15px',
               }}
-              className="px-3 py-1 rounded-md bg-black/75 text-white font-semibold leading-snug text-center shadow-lg whitespace-pre-line max-w-full"
+              className="px-3 py-1 rounded-md bg-black/80 text-white font-semibold leading-snug text-center shadow-lg whitespace-pre-line max-w-full"
             >
               {captionText}
             </div>
           </div>
         )}
+        </div>
       </div>
 
-      {/* Transport Bar matching video design/01_library.jpg */}
-      <div className="w-full max-w-[760px] flex items-center gap-3 px-3 py-1.5 rounded-lg bg-white dark:bg-[#1B1D21] border border-slate-200 dark:border-[#2A2D34] shadow-sm">
-        <button
-          onClick={() => onPlayheadChange(0)}
-          className="p-1 rounded hover:bg-slate-100 dark:hover:bg-[#252830] text-slate-600 dark:text-slate-300 cursor-pointer"
-          title="Jump to start"
-        >
-          <SkipBack className="w-4 h-4" />
-        </button>
-        <button
-          onClick={onTogglePlay}
-          disabled={clips.length === 0}
-          className="p-1.5 rounded-md bg-blue-600 hover:bg-blue-700 disabled:opacity-40 text-white cursor-pointer"
-          title="Play / Pause (Space)"
-        >
-          {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-        </button>
-        <button
-          onClick={() => setShowSafeZones((s) => !s)}
-          className={`px-1.5 py-1 rounded cursor-pointer border text-[10px] font-semibold flex items-center gap-1 ${
-            showSafeZones
-              ? 'bg-amber-500/20 border-amber-500 text-amber-600 dark:text-amber-300'
-              : 'border-transparent hover:bg-slate-100 dark:hover:bg-[#252830] text-slate-500 dark:text-slate-300'
-          }`}
-          title="Toggle preview-only safe zones (never exported)"
-        >
-          <Frame className="w-3.5 h-3.5" />
-          Safe
-        </button>
-        <span className="text-[11px] font-mono text-slate-600 dark:text-slate-300 tabular-nums whitespace-nowrap">
-          {formatTimeUs(playheadUs)} / {formatTimeUs(totalDurationUs)}
-        </span>
+      {/* Full-width seek bar + transport row (existing controls only — no Next or preview volume) */}
+      <div className="w-full shrink-0 space-y-1.5">
         <input
           type="range"
           min={0}
@@ -979,9 +1342,77 @@ export const EditorPreview: React.FC<Props> = ({
           value={Math.min(playheadUs, Math.max(1, totalDurationUs))}
           onPointerDown={startScrub}
           onChange={(e) => onPlayheadChange(Math.trunc(Number(e.target.value)))}
-          disabled={clips.length === 0}
-          className="flex-1 h-1.5 accent-blue-600 cursor-pointer disabled:opacity-40"
+          disabled={clips.length === 0 || recordingLocked}
+          className="w-full block editor-light-slider"
         />
+
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <span className="text-[11px] font-mono tabular-nums whitespace-nowrap text-[#6B7280] shrink-0">
+            <span className="font-semibold text-[#1D5FE0]">{formatTimeUs(playheadUs)}</span>
+            {' / '}
+            {formatTimeUs(totalDurationUs)}
+          </span>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              onClick={() => onPlayheadChange(0)}
+              disabled={recordingLocked}
+              className="h-8 px-2.5 rounded-[8px] bg-[#F3F5F8] hover:bg-[#E7EBF2] disabled:opacity-45 text-[#374151] text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+              title="Jump to start"
+            >
+              <SkipBack className="w-3.5 h-3.5" />
+              Previous
+            </button>
+            <button
+              onClick={onTogglePlay}
+              disabled={clips.length === 0 || recordingLocked}
+              className="h-8 px-3.5 rounded-[8px] bg-[#1D5FE0] hover:bg-[#174FC0] disabled:opacity-45 text-white text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+              title="Play / Pause (Space)"
+            >
+              {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+              {isPlaying ? 'Pause' : 'Play'}
+            </button>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              onClick={() => setShowSafeZones((s) => !s)}
+              className={`h-8 px-2.5 rounded-[8px] cursor-pointer border text-[11px] font-medium inline-flex items-center gap-1 whitespace-nowrap ${
+                showSafeZones
+                  ? 'bg-amber-50 border-amber-400 text-amber-800'
+                  : 'bg-[#F3F5F8] border-transparent hover:bg-[#E7EBF2] text-[#374151]'
+              }`}
+              title="Toggle preview-only safe zones (never exported)"
+            >
+              <Frame className="w-3.5 h-3.5" />
+              Safe zones
+            </button>
+            {onSetAspect && (
+              <div className="flex items-center gap-1 shrink-0">
+                {[
+                  { label: '16:9', w: 1920, h: 1080 },
+                  { label: '9:16', w: 1080, h: 1920 },
+                  { label: '1:1', w: 1080, h: 1080 },
+                ].map((preset) => {
+                  const active = projectWidth === preset.w && projectHeight === preset.h;
+                  return (
+                    <button
+                      key={preset.label}
+                      onClick={() => onSetAspect(preset.w, preset.h)}
+                      className={`h-8 px-2 rounded-[8px] text-[10.5px] font-semibold cursor-pointer whitespace-nowrap ${
+                        active
+                          ? 'bg-[#EAF1FD] text-[#1D5FE0]'
+                          : 'bg-[#F3F5F8] text-[#4B5563] hover:bg-[#E7EBF2]'
+                      }`}
+                    >
+                      {preset.label}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
       </div>
     </div>
   );

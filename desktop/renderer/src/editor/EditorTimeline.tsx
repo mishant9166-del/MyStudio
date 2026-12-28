@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Scissors,
   Trash2,
@@ -11,8 +11,11 @@ import {
 } from 'lucide-react';
 import {
   computeTrackAndMasterLevels,
+  computeVisibleWaveformBars,
+  formatSpeedLabel,
   formatTimeUs,
   getClipDurationUs,
+  getClipSpeedBp,
   getTrackVolumeBp,
   isTrackAudible,
   snapTimeUs,
@@ -72,6 +75,76 @@ type DragState = {
 const BASE_PX_PER_SEC = 18;
 const SNAP_THRESHOLD_US = 250_000; // 250 ms snap radius
 
+interface ClipWaveformProps {
+  peaks: readonly number[];
+  mediaDurationUs: number;
+  clip: TimelineClip;
+  clipLeftPx: number;
+  clipWidthPx: number;
+  viewportLeftPx: number;
+  viewportWidthPx: number;
+  color: string;
+}
+
+/**
+ * Draws ONLY the visible horizontal slice of a clip's waveform onto a tiny positioned canvas.
+ * Stays smooth even for 30-minute clips at 6x zoom and many clips on screen.
+ */
+const ClipWaveformCanvas: React.FC<ClipWaveformProps> = React.memo(({
+  peaks,
+  mediaDurationUs,
+  clip,
+  clipLeftPx,
+  clipWidthPx,
+  viewportLeftPx,
+  viewportWidthPx,
+  color,
+}) => {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const overscan = 120;
+  const visStartPx = Math.max(0, Math.floor(viewportLeftPx - overscan - clipLeftPx));
+  const visEndPx = Math.min(clipWidthPx, Math.ceil(viewportLeftPx + viewportWidthPx + overscan - clipLeftPx));
+  const drawWidth = Math.max(0, visEndPx - visStartPx);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || drawWidth <= 0) return;
+    const height = 26;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    canvas.width = Math.max(1, Math.round(drawWidth * dpr));
+    canvas.height = Math.round(height * dpr);
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, drawWidth, height);
+
+    const bars = computeVisibleWaveformBars({
+      peaks,
+      mediaDurationUs,
+      clip,
+      clipWidthPx,
+      visibleStartPx: visStartPx,
+      visibleEndPx: visEndPx,
+      barStridePx: 3,
+    });
+    ctx.fillStyle = color;
+    const midY = height / 2;
+    for (const bar of bars) {
+      const h = Math.max(1.5, bar.amp * (height - 4));
+      ctx.fillRect(bar.x - visStartPx, midY - h / 2, 2, h);
+    }
+  }, [peaks, mediaDurationUs, clip, clipWidthPx, visStartPx, visEndPx, drawWidth, color]);
+
+  if (drawWidth <= 0) return null;
+  return (
+    <canvas
+      ref={canvasRef}
+      style={{ left: visStartPx, width: drawWidth, height: 26 }}
+      className="pointer-events-none absolute top-1/2 -translate-y-1/2 opacity-55"
+    />
+  );
+});
+
 export const EditorTimeline: React.FC<Props> = ({
   tracks,
   clips,
@@ -106,8 +179,25 @@ export const EditorTimeline: React.FC<Props> = ({
   onSelectOverlay,
 }) => {
   const [zoom, setZoom] = useState(1);
+  const [viewport, setViewport] = useState<{ left: number; width: number }>({ left: 0, width: 1400 });
   const dragRef = useRef<DragState | null>(null);
   const lanesRef = useRef<HTMLDivElement | null>(null);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const updateViewport = () => {
+      setViewport({
+        left: Math.max(0, el.scrollLeft - 192),
+        width: el.clientWidth + 192,
+      });
+    };
+    updateViewport();
+    const ro = new ResizeObserver(updateViewport);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
   const mediaMap = new Map(media.map((m) => [m.id, m]));
   const mediaDurations = new Map(media.map((m) => [m.id, m.durationUs]));
@@ -200,14 +290,30 @@ export const EditorTimeline: React.FC<Props> = ({
   }
 
   return (
-    <div className="h-[235px] shrink-0 bg-white dark:bg-[#1B1D21] border-t border-slate-200 dark:border-[#2A2D34] flex flex-col overflow-hidden">
+    <div className="h-[208px] xl:h-[234px] shrink-0 bg-white rounded-[12px] border border-[#E2E6EC] flex flex-col overflow-hidden text-[#1F2937]">
       {/* Timeline Action Toolbar */}
-      <div className="h-9 px-3 border-b border-slate-200 dark:border-[#2A2D34] flex items-center justify-between gap-2 text-[11px] shrink-0">
-        <div className="flex items-center gap-1.5">
+      <div className="px-2.5 py-1.5 border-b border-[#EEF0F4] flex items-center justify-between gap-2 text-[11px] shrink-0">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <button
+            onClick={onUndo}
+            disabled={!canUndo}
+            className="inline-flex items-center gap-1 px-2.5 h-8 rounded-[8px] bg-[#F3F5F8] hover:bg-[#E7EBF2] text-[#374151] disabled:opacity-35 cursor-pointer whitespace-nowrap font-medium"
+            title="Undo (Ctrl+Z)"
+          >
+            <Undo2 className="w-3.5 h-3.5" /> Undo
+          </button>
+          <button
+            onClick={onRedo}
+            disabled={!canRedo}
+            className="inline-flex items-center gap-1 px-2.5 h-8 rounded-[8px] bg-[#F3F5F8] hover:bg-[#E7EBF2] text-[#374151] disabled:opacity-35 cursor-pointer whitespace-nowrap font-medium"
+            title="Redo (Ctrl+Y)"
+          >
+            <Redo2 className="w-3.5 h-3.5" /> Redo
+          </button>
           <button
             onClick={onSplitAtPlayhead}
             disabled={!selectedClipId}
-            className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-200 dark:border-[#2F333B] hover:bg-slate-100 dark:hover:bg-[#252830] disabled:opacity-40 cursor-pointer"
+            className="inline-flex items-center gap-1 px-2.5 h-8 rounded-[8px] bg-[#F3F5F8] hover:bg-[#E7EBF2] text-[#374151] disabled:opacity-35 cursor-pointer whitespace-nowrap font-medium"
             title="Split selected clip at playhead (S)"
           >
             <Scissors className="w-3.5 h-3.5" /> Split
@@ -215,7 +321,7 @@ export const EditorTimeline: React.FC<Props> = ({
           <button
             onClick={onDeleteClip}
             disabled={!selectedClipId}
-            className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-200 dark:border-[#2F333B] hover:bg-slate-100 dark:hover:bg-[#252830] disabled:opacity-40 cursor-pointer"
+            className="inline-flex items-center gap-1 px-2.5 h-8 rounded-[8px] bg-[#F3F5F8] hover:bg-[#E7EBF2] text-[#374151] disabled:opacity-35 cursor-pointer whitespace-nowrap font-medium"
             title="Delete selected clip (Delete)"
           >
             <Trash2 className="w-3.5 h-3.5" /> Delete
@@ -223,45 +329,28 @@ export const EditorTimeline: React.FC<Props> = ({
           <button
             onClick={onRippleDeleteClip}
             disabled={!selectedClipId}
-            className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-200 dark:border-[#2F333B] hover:bg-slate-100 dark:hover:bg-[#252830] disabled:opacity-40 cursor-pointer"
+            className="inline-flex items-center gap-1 px-2.5 h-8 rounded-[8px] bg-[#F3F5F8] hover:bg-[#E7EBF2] text-[#374151] disabled:opacity-35 cursor-pointer whitespace-nowrap font-medium"
             title="Ripple Delete selected clip (Shift+Delete)"
           >
-            <ListMinus className="w-3.5 h-3.5" /> Ripple Delete
+            <ListMinus className="w-3.5 h-3.5" /> Ripple delete
           </button>
           <button
             onClick={onToggleSnap}
-            className={`inline-flex items-center gap-1 px-2 py-1 rounded border cursor-pointer transition-colors ${
+            className={`inline-flex items-center gap-1 px-2.5 h-8 rounded-[8px] cursor-pointer transition-colors whitespace-nowrap font-medium ${
               snapEnabled
-                ? 'bg-blue-50 border-blue-400 text-blue-700 dark:bg-cyan-950/50 dark:border-[#00C4CC] dark:text-[#00C4CC]'
-                : 'border-slate-200 dark:border-[#2F333B] text-slate-500 hover:bg-slate-100 dark:hover:bg-[#252830]'
+                ? 'bg-[#EAF1FD] text-[#1D5FE0]'
+                : 'bg-[#F3F5F8] text-[#4B5563] hover:bg-[#E7EBF2]'
             }`}
             title="Toggle magnetic snapping"
           >
-            <Magnet className="w-3.5 h-3.5" /> Snap
-          </button>
-          <div className="h-4 w-px bg-slate-200 dark:bg-[#2F333B] mx-1" />
-          <button
-            onClick={onUndo}
-            disabled={!canUndo}
-            className="p-1 rounded border border-slate-200 dark:border-[#2F333B] hover:bg-slate-100 dark:hover:bg-[#252830] disabled:opacity-40 cursor-pointer"
-            title="Undo (Ctrl+Z)"
-          >
-            <Undo2 className="w-3.5 h-3.5" />
-          </button>
-          <button
-            onClick={onRedo}
-            disabled={!canRedo}
-            className="p-1 rounded border border-slate-200 dark:border-[#2F333B] hover:bg-slate-100 dark:hover:bg-[#252830] disabled:opacity-40 cursor-pointer"
-            title="Redo (Ctrl+Y)"
-          >
-            <Redo2 className="w-3.5 h-3.5" />
+            <Magnet className="w-3.5 h-3.5" /> {snapEnabled ? 'Snap on' : 'Snap off'}
           </button>
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1.5 shrink-0">
           <button
             onClick={() => setZoom((z) => Math.max(0.5, Number((z - 0.5).toFixed(1))))}
-            className="p-1 rounded hover:bg-slate-100 dark:hover:bg-[#252830] text-slate-500 cursor-pointer"
+            className="w-8 h-8 inline-flex items-center justify-center rounded-[8px] bg-[#F3F5F8] hover:bg-[#E7EBF2] text-[#374151] cursor-pointer"
             title="Zoom out"
           >
             <ZoomOut className="w-3.5 h-3.5" />
@@ -273,22 +362,22 @@ export const EditorTimeline: React.FC<Props> = ({
             step={0.5}
             value={zoom}
             onChange={(e) => setZoom(Number(e.target.value))}
-            className="w-24 h-1 accent-blue-600 cursor-pointer"
+            className="w-20 editor-light-slider"
           />
           <button
             onClick={() => setZoom((z) => Math.min(6, Number((z + 0.5).toFixed(1))))}
-            className="p-1 rounded hover:bg-slate-100 dark:hover:bg-[#252830] text-slate-500 cursor-pointer"
+            className="w-8 h-8 inline-flex items-center justify-center rounded-[8px] bg-[#F3F5F8] hover:bg-[#E7EBF2] text-[#374151] cursor-pointer"
             title="Zoom in"
           >
             <ZoomIn className="w-3.5 h-3.5" />
           </button>
-          <span className="text-[10px] font-mono text-slate-400 w-7 text-right">{zoom}x</span>
+          <span className="text-[10.5px] font-mono text-[#6B7280] w-6 text-right">{zoom}x</span>
           <div
-            className="flex items-center gap-1.5 pl-2 ml-1 border-l border-slate-200 dark:border-[#2F333B]"
+            className="flex items-center gap-1.5 pl-2 ml-1 border-l border-[#E2E6EC]"
             title={`Master level: ${levels.masterLevelPct}%${levels.clipping ? ' (CLIPPING)' : ''}`}
           >
-            <span className="text-[9.5px] font-bold text-slate-500">MST</span>
-            <div className="w-16 h-2 rounded-full bg-slate-200 dark:bg-[#2A2D34] overflow-hidden">
+            <span className="text-[9.5px] font-semibold text-[#6B7280]">MST</span>
+            <div className="w-12 xl:w-14 h-1.5 rounded-full bg-[#E5E9F0] overflow-hidden">
               <div
                 className={`h-full transition-all duration-75 ${
                   levels.clipping
@@ -301,8 +390,8 @@ export const EditorTimeline: React.FC<Props> = ({
               />
             </div>
             <span
-              className={`text-[9.5px] font-mono tabular-nums w-8 text-right ${
-                levels.clipping ? 'text-red-500 font-bold' : 'text-slate-400'
+              className={`text-[9.5px] font-mono tabular-nums w-7 text-right ${
+                levels.clipping ? 'text-red-600 font-bold' : 'text-[#6B7280]'
               }`}
             >
               {levels.masterLevelPct}%
@@ -312,9 +401,19 @@ export const EditorTimeline: React.FC<Props> = ({
       </div>
 
       {/* Track Labels + Scrollable Lanes */}
-      <div className="flex-1 overflow-auto flex">
-        <div className="w-[185px] shrink-0 border-r border-slate-200 dark:border-[#2A2D34] bg-slate-50 dark:bg-[#181A1E] sticky left-0 z-20">
-          <div className="h-6 border-b border-slate-200 dark:border-[#2A2D34]" />
+      <div
+        ref={scrollRef}
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          setViewport({
+            left: Math.max(0, el.scrollLeft - 192),
+            width: el.clientWidth + 192,
+          });
+        }}
+        className="flex-1 overflow-auto flex"
+      >
+        <div className="w-[172px] xl:w-[192px] shrink-0 border-r border-[#EEF0F4] bg-white sticky left-0 z-20">
+          <div className="h-5 border-b border-[#EEF0F4]" />
           {tracks.map((track) => {
             const audible = isTrackAudible(tracks, track);
             const volBp = getTrackVolumeBp(track);
@@ -326,10 +425,10 @@ export const EditorTimeline: React.FC<Props> = ({
             return (
               <div
                 key={track.id}
-                className="h-9 px-2 flex flex-col justify-center border-b border-slate-100 dark:border-[#252830] gap-0.5"
+                className="h-9 px-2.5 flex flex-col justify-center border-b border-[#F1F3F6] gap-0"
               >
                 <div className="flex items-center justify-between gap-1">
-                  <span className="text-[10.5px] font-medium text-slate-600 dark:text-slate-300 truncate" title={track.name}>
+                  <span className="text-[10.5px] font-semibold text-[#1F2937] truncate" title={track.name}>
                     {track.name}
                   </span>
                   <div className="flex items-center gap-0.5 shrink-0">
@@ -337,10 +436,10 @@ export const EditorTimeline: React.FC<Props> = ({
                       <button
                         onClick={() => onToggleTrackMute(track.id, !track.muted)}
                         title="Mute track"
-                        className={`w-4 h-4 rounded text-[9px] font-bold cursor-pointer ${
+                        className={`w-4 h-4 rounded text-[8.5px] font-bold leading-none cursor-pointer ${
                           track.muted
                             ? 'bg-red-500 text-white'
-                            : 'bg-slate-200 dark:bg-[#2A2D34] text-slate-600 dark:text-slate-300'
+                            : 'bg-[#F3F5F8] text-[#6B7280] hover:bg-[#E7EBF2]'
                         }`}
                       >
                         M
@@ -350,10 +449,10 @@ export const EditorTimeline: React.FC<Props> = ({
                       <button
                         onClick={() => onToggleTrackSolo(track.id, !track.solo)}
                         title="Solo track (includes video track audio)"
-                        className={`w-4 h-4 rounded text-[9px] font-bold cursor-pointer ${
+                        className={`w-4 h-4 rounded text-[8.5px] font-bold leading-none cursor-pointer ${
                           track.solo
                             ? 'bg-amber-500 text-white'
-                            : 'bg-slate-200 dark:bg-[#2A2D34] text-slate-600 dark:text-slate-300'
+                            : 'bg-[#F3F5F8] text-[#6B7280] hover:bg-[#E7EBF2]'
                         }`}
                       >
                         S
@@ -363,10 +462,10 @@ export const EditorTimeline: React.FC<Props> = ({
                       <button
                         onClick={() => onToggleTrackNr(track.id, !track.noiseReduction)}
                         title={nrHint || 'Noise reduction (highpass=f=80, afftdn=nf=-25)'}
-                        className={`px-1 h-4 rounded text-[8.5px] font-bold cursor-pointer ${
+                        className={`px-1 h-4 rounded text-[8px] font-bold leading-none cursor-pointer ${
                           track.noiseReduction
-                            ? 'bg-blue-600 text-white'
-                            : 'bg-slate-200 dark:bg-[#2A2D34] text-slate-600 dark:text-slate-300'
+                            ? 'bg-[#1D5FE0] text-white'
+                            : 'bg-[#F3F5F8] text-[#6B7280] hover:bg-[#E7EBF2]'
                         }`}
                       >
                         NR
@@ -374,7 +473,7 @@ export const EditorTimeline: React.FC<Props> = ({
                     )}
                   </div>
                 </div>
-                <div className="flex items-center gap-1">
+                <div className="flex items-center gap-1.5">
                   {onTrackVolumeChange && (
                     <input
                       type="range"
@@ -384,16 +483,16 @@ export const EditorTimeline: React.FC<Props> = ({
                       value={volBp}
                       onChange={(e) => onTrackVolumeChange(track.id, Math.trunc(Number(e.target.value)))}
                       title={`Volume: ${Math.round(volBp / 100)}%`}
-                      className="w-16 h-1 accent-blue-600 cursor-pointer"
+                      className="w-16 editor-light-slider"
                     />
                   )}
                   <div
-                    className="flex-1 h-1 rounded-full bg-slate-200 dark:bg-[#2A2D34] overflow-hidden"
+                    className="flex-1 h-[3px] rounded-full bg-[#E5E9F0] overflow-hidden"
                     title={`Track level: ${levelPct}%${isOver ? ' (>100%)' : ''}`}
                   >
                     <div
                       className={`h-full transition-all duration-75 ${
-                        !audible ? 'bg-slate-400' : isOver ? 'bg-red-500' : 'bg-emerald-500'
+                        !audible ? 'bg-[#CBD5E1]' : isOver ? 'bg-red-500' : 'bg-emerald-500'
                       }`}
                       style={{ width: `${meterPct}%` }}
                     />
@@ -407,19 +506,19 @@ export const EditorTimeline: React.FC<Props> = ({
         <div
           ref={lanesRef}
           style={{ width: timelineWidthPx }}
-          className="shrink-0 relative bg-slate-50/40 dark:bg-[#141518]"
+          className="shrink-0 relative bg-[#F8F9FB]"
         >
           {/* Clickable Time Ruler */}
           <div
             onClick={handleRulerClick}
-            className="h-6 border-b border-slate-200 dark:border-[#2A2D34] relative cursor-pointer select-none"
+            className="h-5 border-b border-[#EEF0F4] relative cursor-pointer select-none bg-white"
             title="Click to seek"
           >
             {ticks.map((t) => (
               <span
                 key={t}
                 style={{ left: usToPx(t) }}
-                className="absolute top-1 text-[9.5px] font-mono text-slate-400 pl-1 border-l border-slate-300 dark:border-[#2F333B] h-4"
+                className="absolute top-0.5 text-[9px] font-mono text-[#6B7280] pl-1 border-l border-[#D8DDE6] h-4"
               >
                 {formatTimeUs(t).replace(/\.\d+$/, '')}
               </span>
@@ -457,7 +556,7 @@ export const EditorTimeline: React.FC<Props> = ({
                 left: usToPx(ov.timelineStartUs),
                 width: Math.max(18, usToPx(ov.durationUs)),
               }}
-              className="absolute top-6 h-4 z-20 rounded bg-purple-600/85 hover:bg-purple-600 text-white text-[8.5px] font-semibold px-1 truncate text-left cursor-pointer shadow-sm"
+              className="absolute top-6 h-4 z-20 rounded bg-[#E8DCF9] hover:bg-[#DECFF6] border border-[#D2BDF0] text-[#5B21B6] text-[8.5px] font-semibold px-1.5 truncate text-left cursor-pointer"
             >
               {ov.text}
             </button>
@@ -473,7 +572,7 @@ export const EditorTimeline: React.FC<Props> = ({
                 onClick={() => onSeek(toClip.timelineStartUs)}
                 title={`${tr.type} (${Math.round(tr.durationUs / 1000)}ms)`}
                 style={{ left: Math.max(0, usToPx(toClip.timelineStartUs) - 14) }}
-                className="absolute top-10 z-20 px-1 h-4 rounded bg-blue-600 text-white text-[8px] font-bold shadow cursor-pointer"
+                className="absolute top-10 z-20 px-1 h-4 rounded bg-[#1D5FE0] text-white text-[8px] font-bold shadow cursor-pointer"
               >
                 ⋈
               </button>
@@ -483,9 +582,9 @@ export const EditorTimeline: React.FC<Props> = ({
           {/* Playhead vertical line */}
           <div
             style={{ left: usToPx(playheadUs) }}
-            className="absolute top-0 bottom-0 w-[2px] bg-blue-600 dark:bg-[#00C4CC] z-10 pointer-events-none"
+            className="absolute top-0 bottom-0 w-[1.5px] bg-[#1D5FE0] z-10 pointer-events-none"
           >
-            <div className="w-2.5 h-2.5 -ml-[4px] bg-blue-600 dark:bg-[#00C4CC] rounded-b-sm" />
+            <div className="w-2.5 h-2 -ml-[4.25px] bg-[#1D5FE0] rounded-b-[2px]" />
           </div>
 
           {tracks.map((track) => {
@@ -493,7 +592,7 @@ export const EditorTimeline: React.FC<Props> = ({
             return (
               <div
                 key={track.id}
-                className="h-9 relative border-b border-slate-100 dark:border-[#252830]"
+                className="h-9 relative border-b border-[#EEF0F4]"
               >
                 {trackClips.map((clip) => {
                   const asset = mediaMap.get(clip.mediaId);
@@ -502,25 +601,56 @@ export const EditorTimeline: React.FC<Props> = ({
                   const widthPx = Math.max(24, usToPx(getClipDurationUs(clip)));
                   const isSelected = selectedClipId === clip.id;
                   const isAudio = track.kind === 'audio';
+                  const clipTone =
+                    track.id === 'track-v2'
+                      ? 'bg-[#ECE2FA] border-[#D5C1F2] text-[#4C1D95]'
+                      : track.id === 'track-a1'
+                      ? 'bg-[#D9F0E3] border-[#B3DEC6] text-[#14532D]'
+                      : track.id === 'track-a2' || track.kind === 'audio'
+                      ? 'bg-[#F9E8C8] border-[#EBD09B] text-[#78350F]'
+                      : 'bg-[#DCE8FC] border-[#BDD2F8] text-[#1E3A5F]';
                   return (
                     <div
                       key={clip.id}
                       onMouseDown={(e) => startDrag(e, clip, 'move')}
                       style={{ left: leftPx, width: widthPx }}
-                      className={`absolute top-1 bottom-1 rounded-md border flex items-center overflow-hidden select-none cursor-grab active:cursor-grabbing ${
-                        isAudio
-                          ? 'bg-sky-100 border-sky-300 text-sky-900 dark:bg-sky-950/60 dark:border-sky-700 dark:text-sky-200'
-                          : 'bg-indigo-100 border-indigo-300 text-indigo-900 dark:bg-indigo-950/60 dark:border-indigo-700 dark:text-indigo-200'
-                      } ${isSelected ? 'ring-2 ring-blue-500 dark:ring-[#00C4CC] z-[5]' : ''}`}
+                      className={`absolute top-1 bottom-1 rounded-[6px] border flex items-center overflow-hidden select-none cursor-grab active:cursor-grabbing ${clipTone} ${isSelected ? 'ring-2 ring-[#1D5FE0] z-[5]' : ''}`}
                       title={`${asset?.name || 'Clip'} (drag to move, drag edges to trim)`}
                     >
+                      {/* Display-only visible audio waveform behind labels/badges */}
+                      {(() => {
+                        const peaks = meta?.waveformPeaks;
+                        const hasSound =
+                          asset && (asset.kind === 'audio' || (asset.kind === 'video' && asset.hasAudio !== false));
+                        if (!hasSound || !peaks || peaks.length === 0 || !asset.durationUs) return null;
+                        const waveColor =
+                          track.id === 'track-v2'
+                            ? '#7C3AED'
+                            : track.id === 'track-a1'
+                            ? '#15803D'
+                            : track.id === 'track-a2' || track.kind === 'audio'
+                            ? '#B45309'
+                            : '#1D5FE0';
+                        return (
+                          <ClipWaveformCanvas
+                            peaks={peaks}
+                            mediaDurationUs={asset.durationUs}
+                            clip={clip}
+                            clipLeftPx={leftPx}
+                            clipWidthPx={widthPx}
+                            viewportLeftPx={viewport.left}
+                            viewportWidthPx={viewport.width}
+                            color={waveColor}
+                          />
+                        );
+                      })()}
                       {/* Left Trim Handle */}
                       <div
                         onMouseDown={(e) => startDrag(e, clip, 'trim-left')}
-                        className="w-1.5 h-full shrink-0 bg-blue-500/0 hover:bg-blue-500/60 cursor-ew-resize"
+                        className="relative z-[2] w-1.5 h-full shrink-0 bg-blue-500/0 hover:bg-blue-500/60 cursor-ew-resize"
                         title="Drag to trim start"
                       />
-                      <div className="flex-1 flex items-center gap-1.5 px-1 min-w-0">
+                      <div className="relative z-[2] flex-1 flex items-center gap-1.5 px-1 min-w-0">
                         {!isAudio && meta?.thumbnailDataUrl && (
                           <img
                             src={meta.thumbnailDataUrl}
@@ -528,14 +658,30 @@ export const EditorTimeline: React.FC<Props> = ({
                             className="h-5 w-8 object-cover rounded-sm shrink-0 pointer-events-none"
                           />
                         )}
-                        <span className="text-[10.5px] font-semibold truncate pointer-events-none">
+                        <span className="text-[10.5px] font-semibold truncate pointer-events-none px-1 rounded-[3px] bg-white/70">
                           {asset?.name || 'Clip'}
                         </span>
+                        {getClipSpeedBp(clip) !== 10000 && (
+                          <span
+                            className="px-1 py-0.2 rounded bg-amber-100/95 text-amber-900 border border-amber-300/70 text-[8px] font-bold shrink-0 pointer-events-none"
+                            title={`Speed: ${formatSpeedLabel(getClipSpeedBp(clip))}`}
+                          >
+                            {formatSpeedLabel(getClipSpeedBp(clip))}
+                          </span>
+                        )}
+                        {clip.effect && clip.effect.strengthBp > 0 && (
+                          <span
+                            className="px-1 py-0.2 rounded bg-white/90 text-[#1D5FE0] border border-[#1D5FE0]/30 text-[8px] font-bold uppercase shrink-0 pointer-events-none"
+                            title={`Effect: ${clip.effect.id} (${Math.round(clip.effect.strengthBp / 100)}%)`}
+                          >
+                            FX
+                          </span>
+                        )}
                       </div>
                       {/* Right Trim Handle */}
                       <div
                         onMouseDown={(e) => startDrag(e, clip, 'trim-right')}
-                        className="w-1.5 h-full shrink-0 bg-blue-500/0 hover:bg-blue-500/60 cursor-ew-resize"
+                        className="relative z-[2] w-1.5 h-full shrink-0 bg-blue-500/0 hover:bg-blue-500/60 cursor-ew-resize"
                         title="Drag to trim end"
                       />
                     </div>

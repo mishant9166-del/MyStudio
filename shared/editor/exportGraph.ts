@@ -5,11 +5,27 @@ import {
   NOISE_REDUCTION_FILTER,
   NR_DELAY_SEC_STR,
 } from './audio';
+import { buildFfmpegBlurRegionsLines } from './blurRegions';
+import { buildFfmpegEffectFilter } from './effects';
+import {
+  computeContentEndUs,
+  computeEndScreenLayout,
+  findMissingEndScreenAssets,
+  getProjectTotalDurationUs,
+  isMusicTrack,
+} from './endScreen';
+import {
+  buildAtempoChain,
+  DEFAULT_CLIP_SPEED_BP,
+  estimateAtempoLeadMs,
+  getClipSpeedBp,
+  timelineOffsetToSourceUs,
+} from './speed';
 import { buildFfmpegLayoutFilter, getOverlayPipRect } from './layout';
 import { getClipDurationUs, type EditorProject, type MediaAsset, type TimelineClip, type TimelineTrack } from './schema';
 import { escapeFfmpegFilterPath } from './subtitles';
 import { US_PER_SECOND, type RationalFps, type TimeUs } from './time';
-import { resolveTransitionWindow, toFfmpegXfadeName, type TransitionWindow } from './transitions';
+import { resolveAllTransitionWindows, toFfmpegXfadeName, type TransitionWindow } from './transitions';
 
 export const LGPL_H264_ENCODER_CHAIN = [
   'h264_qsv',
@@ -19,6 +35,9 @@ export const LGPL_H264_ENCODER_CHAIN = [
   'libopenh264',
 ] as const;
 
+export const GIF_WARN_DURATION_US = 30 * US_PER_SECOND;
+export const GIF_MAX_DURATION_US = 120 * US_PER_SECOND;
+
 export interface ExportOptions {
   outputPath: string;
   width: number;
@@ -26,6 +45,8 @@ export interface ExportOptions {
   fps: RationalFps;
   videoBitrateKbps: number;
   audioBitrateKbps: number;
+  /** Output container/format. Defaults to 'mp4' (unchanged). */
+  format?: 'mp4' | 'gif';
   preferredEncoder?: string;
   /** Optional: burn timeline captions into the exported video (default false). */
   burnCaptions?: boolean;
@@ -33,13 +54,22 @@ export interface ExportOptions {
   subtitleAssPath?: string;
   /** Internal: path to temporary UTF-8 ASS graphics/titles file (independent of burnCaptions!). */
   graphicsAssPath?: string;
+  /** Internal: FFmpeg input index of the precomputed palette PNG for pass-2 GIF encoding. */
+  gifPaletteInputIndex?: number;
+  /** Optional asset existence checker for end screen background/logo images (defaults to fs.existsSync in Node). */
+  assetExists?: (filePath: string) => boolean;
 }
 
 export interface ExportPlan {
+  format?: 'mp4' | 'gif';
   totalDurationUs: TimeUs;
   estimatedBytes: number;
   inputArgs: string[];
   filterScript: string;
+  /** Pass-1 FFmpeg filtergraph that writes the color palette PNG without buffering frames in memory. */
+  gifPaletteFilterScript?: string;
+  /** GIF frame delay in hundredths of a second (centiseconds). */
+  gifDelayCs?: number;
   hasAudioOutput: boolean;
   encoderChain: string[];
 }
@@ -75,6 +105,33 @@ export function estimateExportSizeBytes(
   const totalBitsPerSec = Math.max(0, videoBitrateKbps + audioBitrateKbps) * 1000;
   // Add 3% container/muxing overhead
   return Math.ceil((totalBitsPerSec / 8) * durationSec * 1.03);
+}
+
+/**
+ * GIF stores frame delays as integer hundredths of a second (10 ms).
+ * For example: 10 fps -> 10 cs (exact), 12.5 fps -> 8 cs (exact), 15 fps -> 7 cs (~14.29 fps).
+ */
+export function resolveGifDelayCentiseconds(fps: RationalFps): number {
+  const num = Math.max(1, fps.num);
+  const den = Math.max(1, fps.den);
+  return Math.max(1, Math.round((100 * den) / num));
+}
+
+export function resolveGifEffectiveFps(fps: RationalFps): RationalFps {
+  const delayCs = resolveGifDelayCentiseconds(fps);
+  return { num: 100, den: delayCs };
+}
+
+export function estimateGifSizeBytes(
+  durationUs: TimeUs,
+  width: number,
+  height: number,
+  fps: RationalFps
+): number {
+  const durationSec = Math.max(0, durationUs) / US_PER_SECOND;
+  const effectiveFps = 100 / resolveGifDelayCentiseconds(fps);
+  // Rough LZW animated GIF estimate (~0.25 bytes per pixel-frame on screen/mixed video)
+  return Math.max(1024, Math.ceil(Math.max(1, width) * Math.max(1, height) * effectiveFps * durationSec * 0.25));
 }
 
 export function parseFfmpegProgressLine(
@@ -170,10 +227,28 @@ export function buildExportPlan(
     throw new Error('Export output path cannot overwrite a source recording file.');
   }
 
-  const totalDurationUs = clips.reduce(
-    (max, c) => Math.max(max, c.timelineStartUs + getClipDurationUs(c)),
-    0
-  );
+  const endScreen = projectSnapshot.endScreen?.enabled ? projectSnapshot.endScreen : null;
+  if (endScreen) {
+    const checkExists =
+      options.assetExists ??
+      ((p: string) => {
+        try {
+          const req = (globalThis as unknown as { require?: (m: string) => { existsSync?: (f: string) => boolean } }).require;
+          return req?.('fs')?.existsSync?.(p) ?? true;
+        } catch {
+          return true;
+        }
+      });
+    const missing = findMissingEndScreenAssets(endScreen, checkExists);
+    if (missing.length > 0) {
+      const desc = missing.map((m) => `${m.role}: "${m.filePath}"`).join(', ');
+      throw new Error(`End screen is missing required image file(s): ${desc}. Re-select or clear them before exporting.`);
+    }
+  }
+
+  const endScreenStartUs = endScreen ? computeContentEndUs(projectSnapshot) : null;
+  const endScreenEndUs = endScreen && endScreenStartUs !== null ? endScreenStartUs + endScreen.durationUs : null;
+  const totalDurationUs = getProjectTotalDurationUs(projectSnapshot);
   if (totalDurationUs <= 0) {
     throw new Error('Timeline duration must be greater than zero.');
   }
@@ -205,6 +280,19 @@ export function buildExportPlan(
     }
   }
 
+  // Register optional end-screen background photo and transparent logo inputs
+  let endScreenBgInputIdx: number | null = null;
+  let endScreenLogoInputIdx: number | null = null;
+  let nextExtraInputIdx = mediaInputIdx.size;
+  if (endScreen?.bgImagePath) {
+    endScreenBgInputIdx = nextExtraInputIdx++;
+    inputArgs.push('-loop', '1', '-t', usToSecStr(endScreen.durationUs), '-i', endScreen.bgImagePath);
+  }
+  if (endScreen?.logoPath) {
+    endScreenLogoInputIdx = nextExtraInputIdx++;
+    inputArgs.push('-loop', '1', '-t', usToSecStr(endScreen.durationUs), '-i', endScreen.logoPath);
+  }
+
   // Count how many times each media input's video/audio streams will be consumed
   const videoUseCount = new Map<string, number>();
   const audioUseCount = new Map<string, number>();
@@ -214,6 +302,7 @@ export function buildExportPlan(
   const overlayTracks = videoTracks.filter((t) => baseTrack && t.id !== baseTrack.id);
 
   type ClipRenderItem = { clip: TimelineClip; track: TimelineTrack; asset: MediaAsset; slotIdx: number };
+  const isGif = options.format === 'gif';
   const activeVideoItems: ClipRenderItem[] = [];
   const activeAudioItems: ClipRenderItem[] = [];
 
@@ -228,25 +317,25 @@ export function buildExportPlan(
       videoUseCount.set(asset.id, (videoUseCount.get(asset.id) ?? 0) + 1);
     }
 
-    const linearGain = bpToLinearGain(clip.volumeBp) * bpToLinearGain(getTrackVolumeBp(track));
-    const hasAudibleStream =
-      isTrackAudible(projectSnapshot.tracks, track) &&
-      linearGain > 0 &&
-      (asset.kind === 'audio' || (asset.kind === 'video' && asset.hasAudio !== false));
+    if (!isGif) {
+      const linearGain = bpToLinearGain(clip.volumeBp) * bpToLinearGain(getTrackVolumeBp(track));
+      const hasAudibleStream =
+        isTrackAudible(projectSnapshot.tracks, track) &&
+        linearGain > 0 &&
+        (asset.kind === 'audio' || (asset.kind === 'video' && asset.hasAudio !== false));
 
-    if (hasAudibleStream) {
-      activeAudioItems.push({ clip, track, asset, slotIdx: -1 });
-      audioUseCount.set(asset.id, (audioUseCount.get(asset.id) ?? 0) + 1);
+      if (hasAudibleStream) {
+        activeAudioItems.push({ clip, track, asset, slotIdx: -1 });
+        audioUseCount.set(asset.id, (audioUseCount.get(asset.id) ?? 0) + 1);
+      }
     }
   }
 
   // Resolve valid video transitions (zero-drift windowed xfade overlays on top of base track)
   const activeTransitionWindows: TransitionWindow[] = [];
   if (projectSnapshot.transitions && projectSnapshot.transitions.length > 0 && baseTrack) {
-    for (const tr of projectSnapshot.transitions) {
-      if (tr.trackId !== baseTrack.id) continue;
-      const win = resolveTransitionWindow(tr, clips, mediaMap);
-      if (!win) continue;
+    const resolved = resolveAllTransitionWindows(projectSnapshot.transitions, clips, mediaMap, baseTrack.id);
+    for (const win of resolved) {
       activeTransitionWindows.push(win);
       videoUseCount.set(win.fromClip.mediaId, (videoUseCount.get(win.fromClip.mediaId) ?? 0) + 1);
       videoUseCount.set(win.toClip.mediaId, (videoUseCount.get(win.toClip.mediaId) ?? 0) + 1);
@@ -268,13 +357,15 @@ export function buildExportPlan(
     nextVideoPad.set(mediaId, 0);
   }
 
-  for (const [mediaId, count] of audioUseCount.entries()) {
-    const inIdx = mediaInputIdx.get(mediaId)!;
-    if (count > 1) {
-      const outs = Array.from({ length: count }, (_, i) => `[asrc_${inIdx}_${i}]`).join('');
-      filterLines.push(`[${inIdx}:a]asplit=${count}${outs}`);
+  if (!isGif) {
+    for (const [mediaId, count] of audioUseCount.entries()) {
+      const inIdx = mediaInputIdx.get(mediaId)!;
+      if (count > 1) {
+        const outs = Array.from({ length: count }, (_, i) => `[asrc_${inIdx}_${i}]`).join('');
+        filterLines.push(`[${inIdx}:a]asplit=${count}${outs}`);
+      }
+      nextAudioPad.set(mediaId, 0);
     }
-    nextAudioPad.set(mediaId, 0);
   }
 
   const takeVideoPad = (mediaId: string): string => {
@@ -311,9 +402,11 @@ export function buildExportPlan(
   for (const item of orderedVideoItems) {
     const { clip, track, asset, slotIdx } = item;
     const durUs = getClipDurationUs(clip);
+    const srcDurUs = Math.max(1000, clip.sourceOutUs - clip.sourceInUs);
+    const speedBp = getClipSpeedBp(clip);
     const totalOffsetUs = (track.syncOffsetUs ?? 0) + (asset.syncOffsetUs ?? 0);
     const effectiveInUs = Math.max(0, clip.sourceInUs + totalOffsetUs);
-    const effectiveOutUs = Math.max(effectiveInUs + 1000, effectiveInUs + durUs);
+    const effectiveOutUs = Math.max(effectiveInUs + 1000, effectiveInUs + srcDurUs);
     const tlStartSec = usToSecStr(clip.timelineStartUs);
     const tlEndSec = usToSecStr(clip.timelineStartUs + durUs);
 
@@ -334,6 +427,8 @@ export function buildExportPlan(
       asset.width,
       asset.height
     );
+    const fxFilter = buildFfmpegEffectFilter(clip.effect, rect.width);
+    const fxPart = fxFilter ? `,${fxFilter}` : '';
     const trimPart =
       asset.kind === 'image'
         ? `trim=start=0:duration=${usToSecStr(durUs)}`
@@ -343,10 +438,32 @@ export function buildExportPlan(
         ? `,format=yuva420p,colorchannelmixer=aa=${opacity.toFixed(4)}`
         : ',format=yuv420p';
 
-    // Normalize VFR (e.g. WebM) to constant CFR and shift PTS to timeline start
-    filterLines.push(
-      `${srcPad}${trimPart},setpts=PTS-STARTPTS+${tlStartSec}/TB,fps=${fpsExpr},${layoutFilter}${alphaPart}[${clipPad}]`
-    );
+    // Normalize VFR (e.g. WebM) to constant CFR and shift PTS to timeline start.
+    // Source-tied area blur runs BEFORE layout/crop/pan/zoom so reframing never uncovers it!
+    const speedPtsExpr =
+      speedBp === DEFAULT_CLIP_SPEED_BP || asset.kind === 'image'
+        ? `setpts=PTS-STARTPTS+${tlStartSec}/TB`
+        : `setpts=(PTS-STARTPTS)*${DEFAULT_CLIP_SPEED_BP}/${speedBp}+${tlStartSec}/TB`;
+    const activeBlurs = clip.blurRegions ?? [];
+    if (activeBlurs.some((r) => r.strengthBp > 0)) {
+      const preBlurPad = `vpreb_${overlayStep}`;
+      const postBlurPad = `vpostb_${overlayStep}`;
+      filterLines.push(`${srcPad}${trimPart},${speedPtsExpr},fps=${fpsExpr},format=yuv420p[${preBlurPad}]`);
+      const blurLines = buildFfmpegBlurRegionsLines({
+        regions: activeBlurs,
+        srcW: asset.width ?? outW,
+        srcH: asset.height ?? outH,
+        inputPad: preBlurPad,
+        outputPad: postBlurPad,
+        tagPrefix: `br_${overlayStep}`,
+      });
+      filterLines.push(...blurLines);
+      filterLines.push(`[${postBlurPad}]${layoutFilter}${fxPart}${alphaPart}[${clipPad}]`);
+    } else {
+      filterLines.push(
+        `${srcPad}${trimPart},${speedPtsExpr},fps=${fpsExpr},${layoutFilter}${fxPart}${alphaPart}[${clipPad}]`
+      );
+    }
     filterLines.push(
       `[${currentV}][${clipPad}]overlay=x=${rect.x}:y=${rect.y}:eof_action=pass:enable='between(t,${tlStartSec},${tlEndSec})'[${nextPad}]`
     );
@@ -367,11 +484,14 @@ export function buildExportPlan(
     const winStartSec = usToSecStr(win.startUs);
     const winEndSec = usToSecStr(win.endUs);
 
-    // Outgoing segment A: covers [cut - half, cut + half], using tailHandleUs or tpad clone hold
+    // Outgoing segment A: covers [cut - half, cut + half], respecting fromClip speedBp
+    const fromSpeedBp = getClipSpeedBp(win.fromClip);
+    const fromHalfSrcUs = timelineOffsetToSourceUs(win.fromClip, halfUs);
     const fromOffUs = (fromTrack.syncOffsetUs ?? 0) + (fromAsset.syncOffsetUs ?? 0);
-    const fromRealStart = Math.max(0, win.fromClip.sourceOutUs - halfUs + fromOffUs);
+    const fromRealStart = Math.max(0, win.fromClip.sourceOutUs - fromHalfSrcUs + fromOffUs);
     const fromRealEnd = Math.max(fromRealStart + 1000, win.fromClip.sourceOutUs + win.tailHandleUs + fromOffUs);
-    const fromPadUs = Math.max(0, halfUs - win.tailHandleUs);
+    const fromPadSrcUs = Math.max(0, fromHalfSrcUs - win.tailHandleUs);
+    const fromPadUs = Math.max(0, Math.round((fromPadSrcUs * DEFAULT_CLIP_SPEED_BP) / fromSpeedBp));
     const fromLayout = buildFfmpegLayoutFilter(
       win.fromClip.layout,
       outW,
@@ -384,17 +504,44 @@ export function buildExportPlan(
       fromAsset.kind === 'image'
         ? `trim=start=0:duration=${totalDurSec}`
         : `trim=start=${usToSecStr(fromRealStart)}:end=${usToSecStr(fromRealEnd)}`;
+    const fromSpeedPts =
+      fromSpeedBp === DEFAULT_CLIP_SPEED_BP || fromAsset.kind === 'image'
+        ? 'setpts=PTS-STARTPTS'
+        : `setpts=(PTS-STARTPTS)*${DEFAULT_CLIP_SPEED_BP}/${fromSpeedBp}`;
     const fromPad = fromPadUs > 0 && fromAsset.kind !== 'image' ? `,tpad=stop_mode=clone:stop_duration=${usToSecStr(fromPadUs + 50_000)}` : '';
+    const fromFx = buildFfmpegEffectFilter(win.fromClip.effect, outW);
+    const fromFxPart = fromFx ? `,${fromFx}` : '';
     const trA = `xfA_${trStep}`;
-    filterLines.push(
-      `${takeVideoPad(fromAsset.id)}${fromTrim},setpts=PTS-STARTPTS,fps=${fpsExpr},${fromLayout}${fromPad},trim=start=0:duration=${totalDurSec},setpts=PTS-STARTPTS,format=yuv420p[${trA}]`
-    );
+    const fromBlurs = win.fromClip.blurRegions ?? [];
+    if (fromBlurs.some((r) => r.strengthBp > 0)) {
+      const preA = `xfApb_${trStep}`;
+      const postA = `xfAb_${trStep}`;
+      filterLines.push(`${takeVideoPad(fromAsset.id)}${fromTrim},${fromSpeedPts},fps=${fpsExpr},format=yuv420p[${preA}]`);
+      filterLines.push(
+        ...buildFfmpegBlurRegionsLines({
+          regions: fromBlurs,
+          srcW: fromAsset.width ?? outW,
+          srcH: fromAsset.height ?? outH,
+          inputPad: preA,
+          outputPad: postA,
+          tagPrefix: `xbra_${trStep}`,
+        })
+      );
+      filterLines.push(`[${postA}]${fromLayout}${fromFxPart}${fromPad},trim=start=0:duration=${totalDurSec},setpts=PTS-STARTPTS,format=yuv420p[${trA}]`);
+    } else {
+      filterLines.push(
+        `${takeVideoPad(fromAsset.id)}${fromTrim},${fromSpeedPts},fps=${fpsExpr},${fromLayout}${fromFxPart}${fromPad},trim=start=0:duration=${totalDurSec},setpts=PTS-STARTPTS,format=yuv420p[${trA}]`
+      );
+    }
 
-    // Incoming segment B: covers [cut - half, cut + half], using headHandleUs or tpad start clone hold
+    // Incoming segment B: covers [cut - half, cut + half], respecting toClip speedBp
+    const toSpeedBp = getClipSpeedBp(win.toClip);
+    const toHalfSrcUs = timelineOffsetToSourceUs(win.toClip, halfUs);
     const toOffUs = (toTrack.syncOffsetUs ?? 0) + (toAsset.syncOffsetUs ?? 0);
     const toRealStart = Math.max(0, win.toClip.sourceInUs - win.headHandleUs + toOffUs);
-    const toRealEnd = Math.max(toRealStart + 1000, win.toClip.sourceInUs + halfUs + toOffUs);
-    const toPadUs = Math.max(0, halfUs - win.headHandleUs);
+    const toRealEnd = Math.max(toRealStart + 1000, win.toClip.sourceInUs + toHalfSrcUs + toOffUs);
+    const toPadSrcUs = Math.max(0, toHalfSrcUs - win.headHandleUs);
+    const toPadUs = Math.max(0, Math.round((toPadSrcUs * DEFAULT_CLIP_SPEED_BP) / toSpeedBp));
     const toLayout = buildFfmpegLayoutFilter(
       win.toClip.layout,
       outW,
@@ -407,11 +554,35 @@ export function buildExportPlan(
       toAsset.kind === 'image'
         ? `trim=start=0:duration=${totalDurSec}`
         : `trim=start=${usToSecStr(toRealStart)}:end=${usToSecStr(toRealEnd)}`;
+    const toSpeedPts =
+      toSpeedBp === DEFAULT_CLIP_SPEED_BP || toAsset.kind === 'image'
+        ? 'setpts=PTS-STARTPTS'
+        : `setpts=(PTS-STARTPTS)*${DEFAULT_CLIP_SPEED_BP}/${toSpeedBp}`;
     const toPad = toPadUs > 0 && toAsset.kind !== 'image' ? `,tpad=start_mode=clone:start_duration=${usToSecStr(toPadUs)}:stop_mode=clone:stop_duration=0.050000` : '';
+    const toFx = buildFfmpegEffectFilter(win.toClip.effect, outW);
+    const toFxPart = toFx ? `,${toFx}` : '';
     const trB = `xfB_${trStep}`;
-    filterLines.push(
-      `${takeVideoPad(toAsset.id)}${toTrim},setpts=PTS-STARTPTS,fps=${fpsExpr},${toLayout}${toPad},trim=start=0:duration=${totalDurSec},setpts=PTS-STARTPTS,format=yuv420p[${trB}]`
-    );
+    const toBlurs = win.toClip.blurRegions ?? [];
+    if (toBlurs.some((r) => r.strengthBp > 0)) {
+      const preB = `xfBpb_${trStep}`;
+      const postB = `xfBb_${trStep}`;
+      filterLines.push(`${takeVideoPad(toAsset.id)}${toTrim},${toSpeedPts},fps=${fpsExpr},format=yuv420p[${preB}]`);
+      filterLines.push(
+        ...buildFfmpegBlurRegionsLines({
+          regions: toBlurs,
+          srcW: toAsset.width ?? outW,
+          srcH: toAsset.height ?? outH,
+          inputPad: preB,
+          outputPad: postB,
+          tagPrefix: `xbrb_${trStep}`,
+        })
+      );
+      filterLines.push(`[${postB}]${toLayout}${toFxPart}${toPad},trim=start=0:duration=${totalDurSec},setpts=PTS-STARTPTS,format=yuv420p[${trB}]`);
+    } else {
+      filterLines.push(
+        `${takeVideoPad(toAsset.id)}${toTrim},${toSpeedPts},fps=${fpsExpr},${toLayout}${toFxPart}${toPad},trim=start=0:duration=${totalDurSec},setpts=PTS-STARTPTS,format=yuv420p[${trB}]`
+      );
+    }
 
     const xfadeName = toFfmpegXfadeName(win.transition.type);
     const trOut = `xfOut_${trStep}`;
@@ -427,7 +598,53 @@ export function buildExportPlan(
     trStep++;
   }
 
+  // Composite optional End Screen after the last video/image/voiceover clip (before ASS titles & captions)
+  if (endScreen && endScreenStartUs !== null && endScreenEndUs !== null) {
+    const esDurSec = usToSecStr(endScreen.durationUs);
+    const esStartSec = usToSecStr(endScreenStartUs);
+    const esEndSec = usToSecStr(endScreenEndUs);
+    const esLayout = computeEndScreenLayout(endScreen, outW, outH);
+    const esBgColor = (endScreen.bgColor || '#0F172A').trim();
+    const fadeInUs = Math.min(endScreen.durationUs, Math.max(0, Math.trunc(endScreen.fadeInUs ?? 0)));
+    const fadePart = fadeInUs > 0 ? `,fade=t=in:st=0:d=${usToSecStr(fadeInUs)}` : '';
+
+    if (endScreenBgInputIdx !== null) {
+      filterLines.push(
+        `[${endScreenBgInputIdx}:v]trim=start=0:duration=${esDurSec},setpts=PTS-STARTPTS,fps=${fpsExpr},scale=${outW}:${outH}:force_original_aspect_ratio=increase,crop=${outW}:${outH},format=rgba[es_bg]`
+      );
+    } else {
+      filterLines.push(
+        `color=c=${esBgColor}:s=${outW}x${outH}:r=${fpsExpr}:d=${esDurSec},format=rgba[es_bg]`
+      );
+    }
+
+    let esComposed = 'es_bg';
+    if (endScreenLogoInputIdx !== null) {
+      filterLines.push(
+        `[${endScreenLogoInputIdx}:v]trim=start=0:duration=${esDurSec},setpts=PTS-STARTPTS,fps=${fpsExpr},scale=${esLayout.logoMaxW}:${esLayout.logoMaxH}:force_original_aspect_ratio=decrease,format=rgba[es_logo]`
+      );
+      filterLines.push(
+        `[es_bg][es_logo]overlay=x=(W-w)/2:y=${esLayout.logoCenterY}-h/2:format=auto[es_with_logo]`
+      );
+      esComposed = 'es_with_logo';
+    }
+
+    filterLines.push(
+      `[${esComposed}]format=yuv420p${fadePart},setpts=PTS-STARTPTS+${esStartSec}/TB[es_shifted]`
+    );
+    filterLines.push(
+      `[${currentV}][es_shifted]overlay=x=0:y=0:eof_action=pass:enable='between(t,${esStartSec},${esEndSec})'[v_endscreen]`
+    );
+    currentV = 'v_endscreen';
+  }
+
   // Burn captions (if enabled) and graphics/titles (ALWAYS independent of burnCaptions!)
+  if (isGif && totalDurationUs > GIF_MAX_DURATION_US) {
+    throw new Error(
+      `GIF export is limited to 2 minutes (timeline is ${(totalDurationUs / US_PER_SECOND).toFixed(1)}s). Trim the timeline or export as MP4 instead.`
+    );
+  }
+
   const assChainParts: string[] = [];
   if (options.subtitleAssPath) {
     assChainParts.push(`ass='${escapeFfmpegFilterPath(options.subtitleAssPath)}'`);
@@ -435,6 +652,32 @@ export function buildExportPlan(
   if (options.graphicsAssPath) {
     assChainParts.push(`ass='${escapeFfmpegFilterPath(options.graphicsAssPath)}'`);
   }
+
+  if (isGif) {
+    const preAssFilter = assChainParts.length > 0
+      ? `[${currentV}]format=yuv420p,${assChainParts.join(',')},format=rgba`
+      : `[${currentV}]format=rgba`;
+    const videoOnlyLines = filterLines.slice();
+    const paletteLines = [...videoOnlyLines, `${preAssFilter},palettegen=stats_mode=diff[pout]`];
+    const paletteIdx = options.gifPaletteInputIndex ?? nextExtraInputIdx;
+    const encodeLines = [
+      ...videoOnlyLines,
+      `${preAssFilter}[vpre]`,
+      `[vpre][${paletteIdx}:v]paletteuse=dither=bayer:bayer_scale=5[vout]`,
+    ];
+    return {
+      format: 'gif',
+      totalDurationUs,
+      estimatedBytes: estimateGifSizeBytes(totalDurationUs, options.width, options.height, options.fps),
+      inputArgs,
+      filterScript: encodeLines.join(';\n') + '\n',
+      gifPaletteFilterScript: paletteLines.join(';\n') + '\n',
+      gifDelayCs: resolveGifDelayCentiseconds(options.fps),
+      hasAudioOutput: false,
+      encoderChain: ['gif'],
+    };
+  }
+
   if (assChainParts.length > 0) {
     filterLines.push(`[${currentV}]format=yuv420p,${assChainParts.join(',')},format=yuv420p[vout]`);
   } else {
@@ -448,31 +691,61 @@ export function buildExportPlan(
   for (const item of activeAudioItems) {
     const { clip, track, asset } = item;
     const durUs = getClipDurationUs(clip);
+    const clipEndUs = clip.timelineStartUs + durUs;
+    const isEndScreenMusic =
+      endScreenStartUs !== null &&
+      endScreenEndUs !== null &&
+      isMusicTrack(track) &&
+      clipEndUs > endScreenStartUs;
+    // Cap music that runs past the end screen so total length matches endScreenEndUs (never loops!)
+    const effectiveTimelineDurUs =
+      isEndScreenMusic && endScreenEndUs !== null
+        ? Math.max(1000, Math.min(clipEndUs, endScreenEndUs) - clip.timelineStartUs)
+        : durUs;
+    const srcDurUs =
+      isEndScreenMusic && effectiveTimelineDurUs < durUs
+        ? Math.max(1000, Math.round((effectiveTimelineDurUs * getClipSpeedBp(clip)) / DEFAULT_CLIP_SPEED_BP))
+        : Math.max(1000, clip.sourceOutUs - clip.sourceInUs);
+    const speedBp = getClipSpeedBp(clip);
     const totalOffsetUs = (track.syncOffsetUs ?? 0) + (asset.syncOffsetUs ?? 0);
 
     // Positive sync offset delays playback on timeline; negative offset advances source trim
     const delayMs = totalOffsetUs > 0 ? Math.round(totalOffsetUs / 1000) : 0;
     const effectiveInUs = totalOffsetUs < 0 ? clip.sourceInUs + Math.abs(totalOffsetUs) : clip.sourceInUs;
-    const effectiveOutUs = Math.max(effectiveInUs + 1000, effectiveInUs + durUs);
+    const effectiveOutUs = Math.max(effectiveInUs + 1000, effectiveInUs + srcDurUs);
     const tlDelayMs = Math.round(clip.timelineStartUs / 1000) + delayMs;
     const linearGain = bpToLinearGain(clip.volumeBp) * bpToLinearGain(getTrackVolumeBp(track));
 
     const srcPad = takeAudioPad(asset.id);
     const aPad = `aclip_${audioStep++}`;
+    const atempoChain = buildAtempoChain(speedBp);
+    // Compensate accumulated per-stage WSOLA `atempo` audio lead (~18 ms / stageTempo).
+    const atempoLeadMs = estimateAtempoLeadMs(speedBp);
+    const speedPart = atempoChain ? `,${atempoChain},asetpts=PTS-STARTPTS` : '';
+    // Noise reduction runs AFTER atempo so the measured 28.083 ms afftdn delay
+    // compensation (NR_DELAY_SEC_STR) stays exact at 0.25x, 1x, and 4x!
     const nrPart = track.noiseReduction
-      ? `,${NOISE_REDUCTION_FILTER},apad=pad_dur=0.05,atrim=start=${NR_DELAY_SEC_STR}:duration=${usToSecStr(durUs)},asetpts=PTS-STARTPTS`
+      ? `,${NOISE_REDUCTION_FILTER},apad=pad_dur=0.05,atrim=start=${NR_DELAY_SEC_STR}:duration=${usToSecStr(effectiveTimelineDurUs)},asetpts=PTS-STARTPTS`
       : '';
-    const fadeInUs = Math.min(durUs, Math.max(0, Math.trunc(clip.fadeInUs ?? 0)));
-    const fadeOutUs = Math.min(durUs, Math.max(0, Math.trunc(clip.fadeOutUs ?? 0)));
+    const fadeInUs = Math.min(effectiveTimelineDurUs, Math.max(0, Math.trunc(clip.fadeInUs ?? 0)));
+    const endScreenFadeOutUs =
+      isEndScreenMusic && endScreenStartUs !== null
+        ? Math.max(0, clip.timelineStartUs + effectiveTimelineDurUs - endScreenStartUs)
+        : 0;
+    const fadeOutUs = Math.min(
+      effectiveTimelineDurUs,
+      Math.max(Math.trunc(clip.fadeOutUs ?? 0), endScreenFadeOutUs)
+    );
     const fadeInPart = fadeInUs > 0 ? `,afade=t=in:st=0:d=${usToSecStr(fadeInUs)}` : '';
     const fadeOutPart =
       fadeOutUs > 0
-        ? `,afade=t=out:st=${usToSecStr(Math.max(0, durUs - fadeOutUs))}:d=${usToSecStr(fadeOutUs)}`
+        ? `,afade=t=out:st=${usToSecStr(Math.max(0, effectiveTimelineDurUs - fadeOutUs))}:d=${usToSecStr(fadeOutUs)}`
         : '';
-    const delayPart = tlDelayMs > 0 ? `,adelay=${tlDelayMs}:all=1` : '';
+    const totalDelayMs = tlDelayMs + atempoLeadMs;
+    const delayPart = totalDelayMs > 0 ? `,adelay=${totalDelayMs}:all=1` : '';
 
     filterLines.push(
-      `${srcPad}atrim=start=${usToSecStr(effectiveInUs)}:end=${usToSecStr(effectiveOutUs)},asetpts=PTS-STARTPTS,aresample=48000,aformat=sample_rates=48000:channel_layouts=stereo${nrPart}${fadeInPart}${fadeOutPart},volume=${linearGain.toFixed(4)}${delayPart}[${aPad}]`
+      `${srcPad}atrim=start=${usToSecStr(effectiveInUs)}:end=${usToSecStr(effectiveOutUs)},asetpts=PTS-STARTPTS,aresample=48000,aformat=sample_rates=48000:channel_layouts=stereo${speedPart}${nrPart}${fadeInPart}${fadeOutPart},volume=${linearGain.toFixed(4)}${delayPart}[${aPad}]`
     );
     audioPadsToMix.push(`[${aPad}]`);
   }

@@ -404,10 +404,10 @@ export const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
             return (
               <div
                 key={w.key}
-                className={`group flex items-center gap-1.5 px-2 py-1.5 rounded-md border transition-colors ${
+                className={`group flex items-center gap-1.5 px-2 py-1.5 rounded-[8px] border transition-colors ${
                   isActive
-                    ? 'bg-blue-50 dark:bg-blue-950/40 border-blue-300 dark:border-blue-700'
-                    : 'bg-slate-50/60 dark:bg-[#22252B] border-transparent hover:border-slate-200 dark:hover:border-[#32363F]'
+                    ? 'bg-[#EAF1FD] border-[#93B4F5]'
+                    : 'bg-[#F8FAFC] border-transparent hover:border-[#D8DDE6]'
                 }`}
               >
                 <button

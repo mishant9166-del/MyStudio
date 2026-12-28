@@ -234,7 +234,12 @@ export function registerEditorExportIpcHandlers(
 
     let plan;
     try {
-      plan = buildExportPlan(snapshot, { ...options, subtitleAssPath, graphicsAssPath });
+      plan = buildExportPlan(snapshot, {
+        ...options,
+        subtitleAssPath,
+        graphicsAssPath,
+        assetExists: (filePath) => fs.existsSync(filePath),
+      });
     } catch (err) {
       cleanupAllActiveTemps();
       const msg = err instanceof Error ? err.message : String(err);
@@ -257,10 +262,20 @@ export function registerEditorExportIpcHandlers(
     }
 
     const ffmpegPath = getFfmpegPath();
+  const isGif = options.format === 'gif';
+    const tempPaletteDir = isGif ? ensureTempAssDir() : null;
+    const tempPalettePath = tempPaletteDir ? path.join(tempPaletteDir, 'palette.png') : null;
     const filterScriptPath = path.join(os.tmpdir(), `mystudio-export-${Date.now()}-${process.pid}.ffscript.txt`);
-    const partialOutPath = `${options.outputPath}.partial.mp4`;
+    const paletteScriptPath = isGif
+      ? path.join(os.tmpdir(), `mystudio-export-palette-${Date.now()}-${process.pid}.ffscript.txt`)
+      : null;
+    const partialOutPath = `${options.outputPath}.partial.${isGif ? 'gif' : 'mp4'}`;
     fs.writeFileSync(filterScriptPath, plan.filterScript, 'utf8');
     activeTempFiles = [filterScriptPath, partialOutPath];
+    if (paletteScriptPath && plan.gifPaletteFilterScript) {
+      fs.writeFileSync(paletteScriptPath, plan.gifPaletteFilterScript, 'utf8');
+      activeTempFiles.push(paletteScriptPath);
+    }
     activeCancelRequested = false;
 
     const sendProgress = (payload: Record<string, unknown>) => {
@@ -269,6 +284,134 @@ export function registerEditorExportIpcHandlers(
         win.webContents.send('editor:export-progress', payload);
       }
     };
+
+    if (isGif && plan.gifPaletteFilterScript && paletteScriptPath && tempPalettePath) {
+      const runFfmpegStep = (args: string[], pctStart: number, pctSpan: number, label: string) =>
+        new Promise<{ ok: boolean; stderrTail: string }>((resolve) => {
+          let stderrBuf = '';
+          let stdoutBuf = '';
+          const child = spawn(ffmpegPath, args, { windowsHide: true });
+          activeExportProcess = child;
+
+          child.stdout?.on('data', (chunk: Buffer) => {
+            stdoutBuf += chunk.toString('utf8');
+            const lines = stdoutBuf.split(/\r?\n/);
+            stdoutBuf = lines.pop() ?? '';
+            for (const line of lines) {
+              const parsed = parseFfmpegProgressLine(line, plan.totalDurationUs);
+              if (parsed) {
+                const rawPct = typeof parsed.percent === 'number' ? parsed.percent : 0;
+                const mappedPct = Math.min(99, Math.round(pctStart + (rawPct / 100) * pctSpan));
+                sendProgress({ status: 'encoding', encoder: label, ...parsed, percent: mappedPct });
+              }
+            }
+          });
+
+          child.stderr?.on('data', (chunk: Buffer) => {
+            stderrBuf += chunk.toString('utf8');
+            if (stderrBuf.length > 8000) stderrBuf = stderrBuf.slice(-4000);
+          });
+
+          child.on('error', (err) => {
+            activeExportProcess = null;
+            resolve({ ok: false, stderrTail: err.message });
+          });
+
+          child.on('close', (code) => {
+            activeExportProcess = null;
+            if (code === 0) {
+              resolve({ ok: true, stderrTail: '' });
+            } else {
+              const tail = stderrBuf.trim().split(/\r?\n/).slice(-2).join(' | ');
+              resolve({ ok: false, stderrTail: tail || `Exited with code ${String(code)}` });
+            }
+          });
+        });
+
+      // Pass 1: generate color palette to a temp PNG on disk (avoids buffering all frames in RAM)
+      sendProgress({ status: 'encoding', encoder: 'GIF palette (1/2)', percent: 0, outTimeUs: 0 });
+      const pass1Args = [
+        '-hide_banner',
+        '-nostats',
+        '-y',
+        ...plan.inputArgs,
+        '-/filter_complex',
+        paletteScriptPath,
+        '-map',
+        '[pout]',
+        '-frames:v',
+        '1',
+        '-progress',
+        'pipe:1',
+        tempPalettePath,
+      ];
+      const pass1 = await runFfmpegStep(pass1Args, 0, 45, 'GIF palette (1/2)');
+      if (activeCancelRequested) {
+        cleanupAllActiveTemps();
+        sendProgress({ status: 'canceled', percent: 0 });
+        return { ok: false, canceled: true };
+      }
+      if (!pass1.ok || !fs.existsSync(tempPalettePath) || fs.statSync(tempPalettePath).size === 0) {
+        cleanupAllActiveTemps();
+        const msg = `GIF palette generation failed: ${pass1.stderrTail}`;
+        logger.error('editor:export', msg);
+        sendProgress({ status: 'error', error: msg });
+        return { ok: false, error: msg };
+      }
+
+      // Pass 2: stream frames against the precomputed palette PNG to encode the final GIF
+      sendProgress({ status: 'encoding', encoder: 'GIF encode (2/2)', percent: 45, outTimeUs: 0 });
+      const pass2Args = [
+        '-hide_banner',
+        '-nostats',
+        '-y',
+        ...plan.inputArgs,
+        '-i',
+        tempPalettePath,
+        '-/filter_complex',
+        filterScriptPath,
+        '-map',
+        '[vout]',
+        '-r',
+        `${options.fps.num}/${options.fps.den}`,
+        '-loop',
+        '0',
+        '-f',
+        'gif',
+        '-progress',
+        'pipe:1',
+        partialOutPath,
+      ];
+      const pass2 = await runFfmpegStep(pass2Args, 45, 54, 'GIF encode (2/2)');
+      if (activeCancelRequested) {
+        cleanupAllActiveTemps();
+        sendProgress({ status: 'canceled', percent: 0 });
+        return { ok: false, canceled: true };
+      }
+      if (!pass2.ok || !fs.existsSync(partialOutPath) || fs.statSync(partialOutPath).size === 0) {
+        cleanupAllActiveTemps();
+        const msg = `GIF encoding failed: ${pass2.stderrTail}`;
+        logger.error('editor:export', msg);
+        sendProgress({ status: 'error', error: msg });
+        return { ok: false, error: msg };
+      }
+
+      try {
+        fs.renameSync(partialOutPath, options.outputPath);
+        cleanupAllActiveTemps();
+        sendProgress({ status: 'done', encoder: 'GIF', percent: 100, outTimeUs: plan.totalDurationUs });
+        logger.info('editor:export', 'Exported GIF successfully (2-pass palette)', {
+          outputPath: options.outputPath,
+          delayCs: plan.gifDelayCs,
+        });
+        return { ok: true, outputPath: options.outputPath, encoder: 'GIF' };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        cleanupAllActiveTemps();
+        logger.error('editor:export', `Failed to finalize GIF output file: ${msg}`, err);
+        return { ok: false, error: msg };
+      }
+    }
 
     const encoderErrors: string[] = [];
 

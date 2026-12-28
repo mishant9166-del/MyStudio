@@ -6,43 +6,515 @@
   --font-sans: 'Plus Jakarta Sans', 'Inter', 'Segoe UI Variable', 'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif;
 }
 
-/* CapCut-inspired dark mode overrides for shared panel surfaces */
+/* Neutral matte charcoal dark mode overrides for shared panel surfaces */
 .dark aside .bg-white,
 .dark aside .bg-\[\#f8fafc\],
 .dark aside .bg-slate-50 {
-  background-color: #1B1D21;
+  background-color: #191A1D;
 }
 .dark aside .bg-slate-100,
 .dark aside .bg-slate-200 {
-  background-color: #23262B;
+  background-color: #242529;
 }
 .dark aside .border-slate-100,
 .dark aside .border-slate-200,
 .dark aside .border-slate-300 {
-  border-color: #2A2D34;
+  border-color: #2A2C31;
 }
 .dark aside .text-slate-900,
 .dark aside .text-slate-800,
 .dark aside .text-slate-700 {
-  color: #E5E7EB;
+  color: #E6E7EA;
 }
 .dark aside .text-slate-600,
 .dark aside .text-slate-500 {
-  color: #9CA3AF;
+  color: #9B9EA6;
 }
 .dark aside .text-slate-400 {
-  color: #6B7280;
+  color: #686B73;
 }
 .dark aside input,
 .dark aside select,
 .dark aside textarea {
-  background-color: #23262B;
-  border-color: #2F333B;
-  color: #E5E7EB;
+  background-color: #242529;
+  border-color: #303238;
+  color: #E6E7EA;
 }
 .dark aside .hover\:bg-slate-50:hover,
 .dark aside .hover\:bg-slate-100:hover {
-  background-color: #252830;
+  background-color: #2C2E33;
+}
+
+/* Compact sleek range sliders for Video Editor (visible thin track + small crisp thumb) */
+input[type='range'].editor-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  height: 14px;
+  cursor: pointer;
+}
+input[type='range'].editor-slider:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+input[type='range'].editor-slider::-webkit-slider-runnable-track {
+  height: 3px;
+  border-radius: 9999px;
+  background: #D1D5DB;
+}
+.dark input[type='range'].editor-slider::-webkit-slider-runnable-track {
+  background: #363940;
+}
+input[type='range'].editor-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 10px;
+  height: 10px;
+  margin-top: -3.5px;
+  border-radius: 9999px;
+  background: #2F7CF6;
+  border: 1.5px solid #FFFFFF;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+  transition: transform 100ms ease, background-color 100ms ease;
+}
+.dark input[type='range'].editor-slider::-webkit-slider-thumb {
+  background: #E6E7EA;
+  border: 1.5px solid #191A1D;
+}
+input[type='range'].editor-slider:hover::-webkit-slider-thumb {
+  transform: scale(1.15);
+  background: #2F7CF6;
+}
+input[type='range'].editor-slider:focus-visible {
+  outline: none;
+}
+input[type='range'].editor-slider:focus-visible::-webkit-slider-thumb {
+  box-shadow: 0 0 0 2px rgba(47, 124, 246, 0.45);
+}
+
+/* Subtle dark-mode scrollbars so timeline never shows a bright white bar */
+.dark ::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+.dark ::-webkit-scrollbar-track {
+  background: #141517;
+}
+.dark ::-webkit-scrollbar-thumb {
+  background: #32343A;
+  border-radius: 9999px;
+  border: 2px solid #141517;
+}
+.dark ::-webkit-scrollbar-thumb:hover {
+  background: #464952;
+}
+.dark ::-webkit-scrollbar-corner {
+  background: #141517;
+}
+
+/* Video Editor workspace: stays light in light mode; follows CapCut-style matte charcoal in dark mode */
+.editor-light-shell {
+  color-scheme: light;
+  background-color: #EEF0F4;
+  color: #1F2937;
+}
+:not(.dark) .editor-light-shell input:not([type='range']):not([type='checkbox']),
+:not(.dark) .editor-light-shell select,
+:not(.dark) .editor-light-shell textarea {
+  background-color: #FFFFFF !important;
+  color: #1F2937 !important;
+  border-color: #D8DDE6 !important;
+  color-scheme: light;
+}
+:not(.dark) .editor-light-shell input::placeholder,
+:not(.dark) .editor-light-shell textarea::placeholder {
+  color: #8A93A2 !important;
+}
+
+/* ============================================================================
+ * Video Editor — CapCut-style neutral matte charcoal dark mode (.dark)
+ * Small/muted text >= 4.5:1 contrast (#9097A6 on #18191C = 5.8:1, #23252A = 5.1:1)
+ * Blue text/icons on dark: #6EA0FF (~7.1:1); filled buttons stay #1D5FE0 + white
+ * ============================================================================ */
+.dark .editor-light-shell {
+  color-scheme: dark;
+  background-color: #0F1012 !important;
+  color: #ECEEF3 !important;
+}
+
+/* Inputs, selects, textareas */
+.dark .editor-light-shell input:not([type='range']):not([type='checkbox']),
+.dark .editor-light-shell select,
+.dark .editor-light-shell textarea {
+  background-color: #1F2126 !important;
+  color: #ECEEF3 !important;
+  border-color: #32353D !important;
+  color-scheme: dark;
+}
+.dark .editor-light-shell input::placeholder,
+.dark .editor-light-shell textarea::placeholder {
+  color: #9097A6 !important;
+}
+.dark .editor-light-shell option {
+  background-color: #1F2126;
+  color: #ECEEF3;
+}
+
+/* Primary panels & cards */
+.dark .editor-light-shell .bg-white,
+.dark .editor-light-shell .dark\:bg-\[\#1B1D21\],
+.dark .editor-light-shell .dark\:bg-\[\#191A1D\],
+.dark .editor-light-shell .dark\:bg-\[\#181A1E\] {
+  background-color: #18191C;
+}
+.dark .editor-light-shell .bg-\[\#EEF0F4\],
+.dark .editor-light-shell .dark\:bg-\[\#121214\],
+.dark .editor-light-shell .dark\:bg-\[\#141518\] {
+  background-color: #0F1012;
+}
+.dark .editor-light-shell .bg-\[\#F8F9FB\] {
+  background-color: #131417;
+}
+.dark .editor-light-shell .bg-\[\#F8FAFC\],
+.dark .editor-light-shell .bg-slate-50 {
+  background-color: #1D1F24;
+}
+.dark .editor-light-shell .bg-\[\#F3F5F8\],
+.dark .editor-light-shell .bg-\[\#F3F4F6\],
+.dark .editor-light-shell .bg-\[\#E5E9F0\],
+.dark .editor-light-shell .dark\:bg-\[\#252830\],
+.dark .editor-light-shell .dark\:bg-\[\#242529\],
+.dark .editor-light-shell .dark\:bg-\[\#23262B\],
+.dark .editor-light-shell .dark\:bg-\[\#2A2D34\],
+.dark .editor-light-shell .dark\:bg-\[\#22252B\],
+.dark .editor-light-shell .dark\:bg-\[\#2E323A\] {
+  background-color: #23252A;
+}
+.dark .editor-light-shell .bg-\[\#CBD5E1\] {
+  background-color: #3A3E48;
+}
+
+/* Borders */
+.dark .editor-light-shell .border-\[\#E2E6EC\],
+.dark .editor-light-shell .border-\[\#D8DDE6\],
+.dark .editor-light-shell .border-\[\#EEF0F4\],
+.dark .editor-light-shell .border-\[\#F1F3F6\],
+.dark .editor-light-shell .dark\:border-\[\#2A2D34\],
+.dark .editor-light-shell .dark\:border-\[\#2F333B\],
+.dark .editor-light-shell .dark\:border-\[\#32363F\],
+.dark .editor-light-shell .dark\:border-\[\#2A2C31\],
+.dark .editor-light-shell .dark\:border-\[\#2E3036\] {
+  border-color: #2A2D35;
+}
+
+/* Primary, secondary & high-contrast muted text (>= 4.5:1) */
+.dark .editor-light-shell .text-\[\#1F2937\],
+.dark .editor-light-shell .text-\[\#374151\],
+.dark .editor-light-shell .dark\:text-slate-100,
+.dark .editor-light-shell .dark\:text-slate-200,
+.dark .editor-light-shell .dark\:text-\[\#E6E7EA\] {
+  color: #ECEEF3;
+}
+.dark .editor-light-shell .text-\[\#4B5563\],
+.dark .editor-light-shell .dark\:text-slate-300 {
+  color: #B6BCC8;
+}
+.dark .editor-light-shell .text-\[\#6B7280\],
+.dark .editor-light-shell .text-\[\#8A93A2\],
+.dark .editor-light-shell .text-\[\#52555E\],
+.dark .editor-light-shell .dark\:text-slate-400,
+.dark .editor-light-shell .dark\:text-\[\#9B9EA6\],
+.dark .editor-light-shell .dark\:text-\[\#686B73\] {
+  color: #9097A6;
+}
+
+/* Blue text/icons (#6EA0FF for >= 4.5:1 on dark surfaces) & tinted active surfaces */
+.dark .editor-light-shell .text-\[\#1D5FE0\],
+.dark .editor-light-shell .text-\[\#1D4ED8\],
+.dark .editor-light-shell .text-\[\#2F7CF6\],
+.dark .editor-light-shell .dark\:text-blue-300,
+.dark .editor-light-shell .dark\:text-blue-400,
+.dark .editor-light-shell .dark\:text-\[\#5B9BFF\] {
+  color: #6EA0FF;
+}
+.dark .editor-light-shell .bg-\[\#EAF1FD\],
+.dark .editor-light-shell .dark\:bg-blue-950\/40,
+.dark .editor-light-shell .dark\:bg-blue-950\/50 {
+  background-color: #16243D;
+}
+.dark .editor-light-shell .border-\[\#BFD5FA\],
+.dark .editor-light-shell .border-\[\#93B4F5\],
+.dark .editor-light-shell .border-\[\#93C5FD\],
+.dark .editor-light-shell .dark\:border-blue-900,
+.dark .editor-light-shell .dark\:border-blue-800,
+.dark .editor-light-shell .dark\:border-blue-700 {
+  border-color: #3B66B8;
+}
+.dark .editor-light-shell .border-\[\#1D5FE0\] {
+  border-color: #6EA0FF;
+}
+/* Keep filled primary buttons crisp #1D5FE0 with pure white text */
+.dark .editor-light-shell .bg-\[\#1D5FE0\] {
+  background-color: #1D5FE0;
+  color: #FFFFFF;
+}
+.dark .editor-light-shell .bg-\[\#1D5FE0\].text-white,
+.dark .editor-light-shell .bg-\[\#DC2626\].text-white,
+.dark .editor-light-shell .bg-amber-600.text-white {
+  color: #FFFFFF;
+}
+
+/* Status / alert / badge surfaces */
+.dark .editor-light-shell .bg-\[\#FEF2F2\],
+.dark .editor-light-shell .bg-red-50,
+.dark .editor-light-shell .dark\:bg-red-950\/40,
+.dark .editor-light-shell .dark\:bg-red-950\/50,
+.dark .editor-light-shell .dark\:bg-red-950\/60 {
+  background-color: #2D1618;
+}
+.dark .editor-light-shell .border-\[\#FECACA\],
+.dark .editor-light-shell .border-red-200,
+.dark .editor-light-shell .border-red-300,
+.dark .editor-light-shell .dark\:border-red-900 {
+  border-color: #7A2B32;
+}
+.dark .editor-light-shell .text-\[\#B91C1C\],
+.dark .editor-light-shell .text-red-600,
+.dark .editor-light-shell .text-red-700,
+.dark .editor-light-shell .text-red-800,
+.dark .editor-light-shell .dark\:text-red-200,
+.dark .editor-light-shell .dark\:text-red-300 {
+  color: #FCA5A5;
+}
+.dark .editor-light-shell .bg-amber-50,
+.dark .editor-light-shell .bg-amber-100\/95,
+.dark .editor-light-shell .dark\:bg-amber-950\/40,
+.dark .editor-light-shell .dark\:bg-amber-950\/50 {
+  background-color: #2E2312;
+}
+.dark .editor-light-shell .border-amber-200,
+.dark .editor-light-shell .border-amber-300,
+.dark .editor-light-shell .border-amber-300\/70,
+.dark .editor-light-shell .border-amber-400,
+.dark .editor-light-shell .dark\:border-amber-800,
+.dark .editor-light-shell .dark\:border-amber-900 {
+  border-color: #8A6424;
+}
+.dark .editor-light-shell .text-amber-800,
+.dark .editor-light-shell .text-amber-900,
+.dark .editor-light-shell .dark\:text-amber-200,
+.dark .editor-light-shell .dark\:text-amber-300 {
+  color: #FCD34D;
+}
+.dark .editor-light-shell .bg-\[\#F3EEFC\],
+.dark .editor-light-shell .bg-purple-50,
+.dark .editor-light-shell .dark\:bg-purple-950\/40,
+.dark .editor-light-shell .dark\:bg-purple-950\/50 {
+  background-color: #261B3B;
+}
+.dark .editor-light-shell .border-\[\#C4B5FD\],
+.dark .editor-light-shell .dark\:border-purple-700,
+.dark .editor-light-shell .dark\:border-purple-800 {
+  border-color: #6B4FA8;
+}
+.dark .editor-light-shell .text-\[\#5B21B6\],
+.dark .editor-light-shell .text-\[\#6D28D9\],
+.dark .editor-light-shell .dark\:text-purple-200,
+.dark .editor-light-shell .dark\:text-purple-300 {
+  color: #D8B4FE;
+}
+.dark .editor-light-shell .text-\[\#15803D\] {
+  color: #6EE7B7;
+}
+.dark .editor-light-shell .bg-emerald-50 {
+  background-color: #132A20;
+}
+
+/* Hover states */
+.dark .editor-light-shell .hover\:bg-\[\#F3F5F8\]:hover,
+.dark .editor-light-shell .hover\:bg-\[\#F8FAFC\]:hover,
+.dark .editor-light-shell .hover\:bg-\[\#E7EBF2\]:hover,
+.dark .editor-light-shell .hover\:bg-\[\#EEF0F4\]:hover,
+.dark .editor-light-shell .dark\:hover\:bg-\[\#252830\]:hover,
+.dark .editor-light-shell .dark\:hover\:bg-\[\#242529\]:hover,
+.dark .editor-light-shell .dark\:hover\:bg-\[\#2F333B\]:hover {
+  background-color: #2C2F36;
+}
+.dark .editor-light-shell .hover\:bg-amber-100:hover {
+  background-color: #3D2E16;
+}
+.dark .editor-light-shell .hover\:bg-\[\#FEF2F2\]:hover {
+  background-color: #3D1D20;
+}
+.dark .editor-light-shell .hover\:text-\[\#1F2937\]:hover {
+  color: #ECEEF3;
+}
+.dark .editor-light-shell .hover\:border-\[\#D8DDE6\]:hover,
+.dark .editor-light-shell .hover\:border-\[\#BFD5FA\]:hover {
+  border-color: #464B57;
+}
+
+/* Clearly visible disabled buttons */
+.dark .editor-light-shell button:disabled {
+  background-color: #1C1E23;
+  color: #8B92A0;
+  border-color: #2E3138;
+  opacity: 0.72;
+}
+.dark .editor-light-shell button.bg-\[\#1D5FE0\]:disabled,
+.dark .editor-light-shell button.bg-\[\#DC2626\]:disabled {
+  background-color: #273247;
+  color: #A8B4CA;
+  opacity: 0.7;
+}
+
+/* CapCut-style muted dark timeline clips & crisp labels/waveforms */
+.dark .editor-light-shell .bg-\[\#DCE8FC\] {
+  background-color: #192A47;
+}
+.dark .editor-light-shell .border-\[\#BDD2F8\] {
+  border-color: #436CB0;
+}
+.dark .editor-light-shell .text-\[\#1E3A5F\] {
+  color: #DCE8FF;
+}
+.dark .editor-light-shell .bg-\[\#ECE2FA\] {
+  background-color: #291E40;
+}
+.dark .editor-light-shell .border-\[\#D5C1F2\] {
+  border-color: #6B4FA8;
+}
+.dark .editor-light-shell .text-\[\#4C1D95\] {
+  color: #EADFFF;
+}
+.dark .editor-light-shell .bg-\[\#D9F0E3\] {
+  background-color: #152E22;
+}
+.dark .editor-light-shell .border-\[\#B3DEC6\] {
+  border-color: #2E7A56;
+}
+.dark .editor-light-shell .text-\[\#14532D\] {
+  color: #CCF2DE;
+}
+.dark .editor-light-shell .bg-\[\#F9E8C8\] {
+  background-color: #332512;
+}
+.dark .editor-light-shell .border-\[\#EBD09B\] {
+  border-color: #8A6024;
+}
+.dark .editor-light-shell .text-\[\#78350F\] {
+  color: #FCE6C2;
+}
+.dark .editor-light-shell .bg-\[\#E8DCF9\] {
+  background-color: #2E204A;
+}
+.dark .editor-light-shell .border-\[\#D2BDF0\] {
+  border-color: #7C58BD;
+}
+.dark .editor-light-shell .hover\:bg-\[\#DECFF6\]:hover {
+  background-color: #3A295C;
+}
+/* Dark clip name pill & FX badge so labels read crisply over waveforms */
+.dark .editor-light-shell .bg-white\/70 {
+  background-color: rgba(15, 16, 18, 0.78);
+  color: #ECEEF3;
+}
+.dark .editor-light-shell .bg-white\/90 {
+  background-color: rgba(24, 25, 28, 0.92);
+  color: #6EA0FF;
+  border-color: rgba(110, 160, 255, 0.45);
+}
+/* Crisp visible playhead & selected clip ring on dark timeline */
+.dark .editor-light-shell .ring-\[\#1D5FE0\] {
+  --tw-ring-color: #6EA0FF;
+}
+.dark .editor-light-shell .bg-\[\#1D5FE0\].pointer-events-none,
+.dark .editor-light-shell .bg-\[\#1D5FE0\].pointer-events-none > div {
+  background-color: #6EA0FF;
+}
+
+/* Dark-mode scrollbars inside editor */
+.dark .editor-light-shell ::-webkit-scrollbar-thumb {
+  background: #363942;
+  background-clip: content-box;
+}
+.dark .editor-light-shell ::-webkit-scrollbar-thumb:hover {
+  background: #4C515E;
+  background-clip: content-box;
+}
+
+/* Dark-mode range sliders inside editor */
+.dark input[type='range'].editor-light-slider::-webkit-slider-runnable-track {
+  background: #343740;
+}
+.dark input[type='range'].editor-light-slider::-webkit-slider-thumb {
+  background: #6EA0FF;
+  border: 2px solid #18191C;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.55);
+}
+.dark input[type='range'].editor-light-slider:hover::-webkit-slider-thumb {
+  background: #8AB4FF;
+}
+
+.editor-light-shell ::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+.editor-light-shell ::-webkit-scrollbar-track {
+  background: transparent;
+}
+.editor-light-shell ::-webkit-scrollbar-thumb {
+  background: #CFD6E1;
+  border-radius: 9999px;
+  border: 1px solid transparent;
+  background-clip: content-box;
+}
+.editor-light-shell ::-webkit-scrollbar-thumb:hover {
+  background: #AEB7C7;
+  background-clip: content-box;
+}
+.editor-light-shell ::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+/* Clean #1D5FE0 range sliders for the light Video Editor workspace */
+input[type='range'].editor-light-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  height: 16px;
+  cursor: pointer;
+}
+input[type='range'].editor-light-slider:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+input[type='range'].editor-light-slider::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 9999px;
+  background: #DCE2EB;
+}
+input[type='range'].editor-light-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 12px;
+  height: 12px;
+  margin-top: -4px;
+  border-radius: 9999px;
+  background: #1D5FE0;
+  border: 2px solid #FFFFFF;
+  box-shadow: 0 1px 2px rgba(29, 95, 224, 0.35);
+  transition: transform 100ms ease, background-color 100ms ease;
+}
+input[type='range'].editor-light-slider:hover::-webkit-slider-thumb {
+  transform: scale(1.12);
+  background: #174FC0;
+}
+input[type='range'].editor-light-slider:focus-visible {
+  outline: none;
+}
+input[type='range'].editor-light-slider:focus-visible::-webkit-slider-thumb {
+  box-shadow: 0 0 0 2px rgba(29, 95, 224, 0.35);
 }
 
 body {
