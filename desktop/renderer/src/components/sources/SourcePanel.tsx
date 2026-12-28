@@ -70,8 +70,7 @@ export const SourcePanel = ({ selectedSourceId, onSelectSource, onBack }: Props)
     let crop = { left: 0, right: 0, top: 0, bottom: 0 };
     
     const nameLower = device.name.toLowerCase();
-    const isVirtual = nameLower.includes("manycam") || nameLower.includes("virtual") || nameLower.includes("obs");
-    const flipX = !isVirtual;
+    const flipX = false;
 
     if (nameLower.includes("manycam")) {
       crop = { left: 0, right: 0, top: 59, bottom: 60 };

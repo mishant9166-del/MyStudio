@@ -1,5 +1,7 @@
 export type AutoFrameStrength = 'subtle' | 'medium' | 'tight';
 export type AiSmartPreset = 'none' | 'podcast' | 'lowlight' | 'presentation' | 'shorts_ready';
+export type VirtualBgMode = 'blur' | 'replace' | 'chroma';
+export type VirtualBgPreset = 'studio-dark' | 'ocean-blue' | 'warm-sunset' | 'soft-bokeh' | 'custom';
 
 export interface AiVisualSettings {
   autoFraming: boolean;
@@ -13,6 +15,19 @@ export interface AiVisualSettings {
   liveCaptionLanguage: string; // 'auto' or target language label like 'English', 'Hindi', 'Spanish'
   burnCaptionsIntoCanvas: boolean;
   smartPreset: AiSmartPreset;
+  // Virtual Background
+  virtualBgEnabled: boolean;
+  virtualBgMode: VirtualBgMode;
+  virtualBgBlurAmount: number; // 0 - 100
+  virtualBgReplacePreset: VirtualBgPreset;
+  virtualBgCustomImage: string; // data URL
+  chromaColor: string; // hex e.g. #00B140
+  chromaSimilarity: number; // 1 - 100
+  chromaSmoothness: number; // 0 - 100
+  chromaSpillReduction: number; // 0 - 100
+  virtualBgEdgeFeather: number; // 0 - 100
+  virtualBgEdgeRefinement: boolean;
+  virtualBgBlurDebugMask: boolean;
 }
 
 export const AI_VISUAL_STORAGE_KEY = 'mystudio_ai_visual_settings_v1';
@@ -31,6 +46,18 @@ export const DEFAULT_AI_VISUAL_SETTINGS: AiVisualSettings = {
   liveCaptionLanguage: 'auto',
   burnCaptionsIntoCanvas: true,
   smartPreset: 'none',
+  virtualBgEnabled: false,
+  virtualBgMode: 'blur',
+  virtualBgBlurAmount: 35,
+  virtualBgReplacePreset: 'custom',
+  virtualBgCustomImage: '',
+  chromaColor: '#00B140',
+  chromaSimilarity: 38,
+  chromaSmoothness: 22,
+  chromaSpillReduction: 40,
+  virtualBgEdgeFeather: 35,
+  virtualBgEdgeRefinement: true,
+  virtualBgBlurDebugMask: false,
 };
 
 let currentVisualSettings: AiVisualSettings = (() => {

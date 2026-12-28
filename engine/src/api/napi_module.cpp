@@ -16,6 +16,7 @@
 #include <map>
 #include <thread>
 #include <chrono>
+#include <atomic>
 
 using namespace vs_engine::capture;
 using namespace vs_engine::audio;
@@ -32,6 +33,7 @@ std::map<std::string, std::unique_ptr<AudioCapture>> audioCaptures;
 Napi::ThreadSafeFunction cameraTsfn;
 Napi::ThreadSafeFunction screenTsfn;
 Napi::ThreadSafeFunction metersTsfn;
+std::atomic<bool> g_envClosing{false};
 
 // --- Camera API ---
 Napi::Value GetCameras(const Napi::CallbackInfo& info) {
@@ -66,21 +68,26 @@ Napi::Value StartCamera(const Napi::CallbackInfo& info) {
     );
 
     auto frameCallback = [](const uint8_t* data, size_t size, int width, int height) {
-        if (!cameraTsfn) return;
+        if (g_envClosing.load() || !cameraTsfn) return;
         
-        // We must copy the buffer because N-API buffer takes ownership or we must ensure it stays alive.
-        // For thread-safety across V8, allocating a new Buffer inside the Call is safest.
         struct FrameData {
             std::vector<uint8_t> buffer;
             int w, h;
         };
         auto* frame = new FrameData{ std::vector<uint8_t>(data, data + size), width, height };
 
-        cameraTsfn.BlockingCall(frame, [](Napi::Env env, Napi::Function jsCallback, FrameData* f) {
-            Napi::Buffer<uint8_t> nodeBuffer = Napi::Buffer<uint8_t>::Copy(env, f->buffer.data(), f->buffer.size());
-            jsCallback.Call({ nodeBuffer, Napi::Number::New(env, f->w), Napi::Number::New(env, f->h) });
+        napi_status status = cameraTsfn.BlockingCall(frame, [](Napi::Env env, Napi::Function jsCallback, FrameData* f) {
+            if (!g_envClosing.load() && env != nullptr && jsCallback) {
+                try {
+                    Napi::Buffer<uint8_t> nodeBuffer = Napi::Buffer<uint8_t>::Copy(env, f->buffer.data(), f->buffer.size());
+                    jsCallback.Call({ nodeBuffer, Napi::Number::New(env, f->w), Napi::Number::New(env, f->h) });
+                } catch (...) {}
+            }
             delete f;
         });
+        if (status != napi_ok) {
+            delete frame;
+        }
     };
 
     auto frameCallbackWrapper = [deviceId, frameCallback](const uint8_t* data, size_t size, int width, int height) {
@@ -140,18 +147,25 @@ Napi::Value StartScreen(const Napi::CallbackInfo& info) {
     );
 
     auto frameCallback = [](const uint8_t* data, size_t size, int width, int height) {
-        if (!screenTsfn) return;
+        if (g_envClosing.load() || !screenTsfn) return;
         struct FrameData {
             std::vector<uint8_t> buffer;
             int w, h;
         };
         auto* frame = new FrameData{ std::vector<uint8_t>(data, data + size), width, height };
 
-        screenTsfn.BlockingCall(frame, [](Napi::Env env, Napi::Function jsCallback, FrameData* f) {
-            Napi::Buffer<uint8_t> nodeBuffer = Napi::Buffer<uint8_t>::Copy(env, f->buffer.data(), f->buffer.size());
-            jsCallback.Call({ nodeBuffer, Napi::Number::New(env, f->w), Napi::Number::New(env, f->h) });
+        napi_status status = screenTsfn.BlockingCall(frame, [](Napi::Env env, Napi::Function jsCallback, FrameData* f) {
+            if (!g_envClosing.load() && env != nullptr && jsCallback) {
+                try {
+                    Napi::Buffer<uint8_t> nodeBuffer = Napi::Buffer<uint8_t>::Copy(env, f->buffer.data(), f->buffer.size());
+                    jsCallback.Call({ nodeBuffer, Napi::Number::New(env, f->w), Napi::Number::New(env, f->h) });
+                } catch (...) {}
+            }
             delete f;
         });
+        if (status != napi_ok) {
+            delete frame;
+        }
     };
 
     auto frameCallbackWrapper = [displayId, frameCallback](const uint8_t* data, size_t size, int width, int height) {
@@ -474,6 +488,24 @@ Napi::Value SetVirtualCameraName(const Napi::CallbackInfo& info) {
 }
 
 Napi::Object Init(Napi::Env env, Napi::Object exports) {
+    g_envClosing.store(false);
+    napi_add_env_cleanup_hook(env, [](void*) {
+        g_envClosing.store(true);
+        if (cameraManager) cameraManager->stopCapture();
+        if (screenManager) screenManager->stopCapture();
+        if (cameraTsfn) {
+            cameraTsfn.Release();
+            cameraTsfn = nullptr;
+        }
+        if (screenTsfn) {
+            screenTsfn.Release();
+            screenTsfn = nullptr;
+        }
+        if (metersTsfn) {
+            metersTsfn.Release();
+            metersTsfn = nullptr;
+        }
+    }, nullptr);
     exports.Set(Napi::String::New(env, "getCameras"), Napi::Function::New(env, GetCameras));
     exports.Set(Napi::String::New(env, "startCamera"), Napi::Function::New(env, StartCamera));
     exports.Set(Napi::String::New(env, "stopCamera"), Napi::Function::New(env, StopCamera));
