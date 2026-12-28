@@ -28,6 +28,31 @@ const TEMPORAL_MASKS = new Map<string, TemporalMaskState>();
 let segmenterPromise: Promise<ImageSegmenter | null> | null = null;
 let segmenterInstance: ImageSegmenter | null = null;
 let segmenterFailed = false;
+let lastVbgError: string | null = null;
+let lastGlobalSegTimestamp = 0;
+
+function setVbgError(msg: string | null): void {
+  if (lastVbgError === msg) return;
+  lastVbgError = msg;
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('mystudio-vbg-error', { detail: msg }));
+  }
+}
+
+export function getVirtualBgStatus(): { ready: boolean; error: string | null } {
+  return {
+    ready: Boolean(segmenterInstance) && !webglFailed,
+    error: lastVbgError,
+  };
+}
+
+export function retryVirtualBgSegmenter(): void {
+  segmenterFailed = false;
+  segmenterPromise = null;
+  webglFailed = false;
+  setVbgError(null);
+  void ensureSegmenter();
+}
 
 async function ensureSegmenter(): Promise<ImageSegmenter | null> {
   if (segmenterInstance) return segmenterInstance;
@@ -59,6 +84,7 @@ async function ensureSegmenter(): Promise<ImageSegmenter | null> {
                   outputConfidenceMasks: true,
                 });
                 segmenterInstance = seg;
+                setVbgError(null);
                 return seg;
               } catch {
                 // Try next delegate / model path
@@ -70,10 +96,23 @@ async function ensureSegmenter(): Promise<ImageSegmenter | null> {
         }
       }
       segmenterFailed = true;
+      setVbgError('Person segmentation model failed to load. Check files or retry.');
       return null;
     })();
   }
   return segmenterPromise;
+}
+
+export function getSegmentationMaskSnapshot(
+  sourceId: string,
+  frame: CanvasImageSource,
+  now: number
+): { width: number; height: number; data: Uint8Array; floatBuf: Float32Array } | null {
+  return updateSegmentationMask(sourceId, frame, now);
+}
+
+export function getFrameSourceDimensions(frame: CanvasImageSource): { fw: number; fh: number } {
+  return getSourceDimensions(frame);
 }
 
 // Kick off lazy warm-up when first requested
@@ -154,7 +193,9 @@ function updateSegmentationMask(sourceId: string, frame: CanvasImageSource, now:
   }
 
   try {
-    const result = seg.segmentForVideo(frame as TexImageSource, now);
+    const segTs = Math.max(lastGlobalSegTimestamp + 1, Math.round(now));
+    lastGlobalSegTimestamp = segTs;
+    const result = seg.segmentForVideo(frame as TexImageSource, segTs);
     const masks = result?.confidenceMasks;
     if (!masks || masks.length === 0) {
       result?.close?.();
@@ -582,10 +623,12 @@ export function renderSegmentedBackgroundBlur(params: BlurRenderParams): HTMLCan
       webglPipeline = new WebGLBlurPipeline();
     }
     const mask = updateSegmentationMask(params.sourceId, params.frame, performance.now());
+    if (!mask) return null;
     const ok = webglPipeline.render(params, mask);
     return ok ? webglPipeline.canvas : null;
-  } catch {
+  } catch (err: any) {
     webglFailed = true;
+    setVbgError(err?.message || 'WebGL2 Virtual Background blur failed.');
     return null;
   }
 }

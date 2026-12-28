@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import Layout from './layouts/Layout';
 import Dashboard from './pages/Dashboard';
@@ -14,25 +14,55 @@ import Placeholder from './pages/Placeholder';
 import Notifications from './pages/Notifications';
 import Settings from './pages/Settings';
 import Contact from './pages/Contact';
-import PublicContact from './pages/PublicContact';
-import Upgrade from './pages/Upgrade';
-import PublicHome from './pages/PublicHome';
-import Privacy from './pages/Privacy';
-import Terms from './pages/Terms';
+import AdminLogin from './pages/AdminLogin';
 import { Toaster } from 'react-hot-toast';
 
+const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:3001';
+
 export default function App() {
+  const [admin, setAdmin] = useState(null);
+  const [checking, setChecking] = useState(true);
+
+  useEffect(() => {
+    const token = localStorage.getItem('mystudio_admin_token');
+    if (!token) {
+      setChecking(false);
+      return;
+    }
+    fetch(`${API_BASE}/api/admin/me`, {
+      headers: { 'x-admin-token': token },
+    })
+      .then((r) => (r.ok ? r.json() : Promise.reject()))
+      .then((d) => setAdmin(d.admin || { email: 'admin@mystudio.com' }))
+      .catch(() => {
+        localStorage.removeItem('mystudio_admin_token');
+        setAdmin(null);
+      })
+      .finally(() => setChecking(false));
+  }, []);
+
+  if (checking) {
+    return (
+      <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#64748b' }}>
+        Verifying admin session...
+      </div>
+    );
+  }
+
+  if (!admin) {
+    return (
+      <>
+        <Toaster position="top-right" />
+        <AdminLogin onSuccess={setAdmin} />
+      </>
+    );
+  }
+
   return (
     <BrowserRouter>
       <Toaster position="top-right" />
       <Routes>
-        <Route path="/upgrade" element={<Upgrade />} />
-        <Route path="/support/einjvnei#dfdh$$5452dfdf2/contactus" element={<PublicContact />} />
-        
-        <Route path="/" element={<PublicHome />} />
-        <Route path="/privacy" element={<Privacy />} />
-        <Route path="/terms" element={<Terms />} />
-        
+        <Route path="/" element={<Navigate to="/dashboard" replace />} />
         <Route path="/dashboard" element={<Layout />}>
           <Route index element={<Dashboard />} />
           <Route path="licenses" element={<Licenses />} />

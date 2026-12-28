@@ -52,9 +52,19 @@ export interface BaseSource {
   isoEnabled?: boolean;
 }
 
+export interface ChromaBrushStroke {
+  id: string;
+  mode: 'erase' | 'keep' | 'reset';
+  size: number; // normalized to video width (0..1)
+  softness: number; // 0..100
+  strength: number; // 0..100
+  points: Array<{ x: number; y: number }>; // normalized video-frame coordinates (0..1)
+}
+
 export interface CameraSource extends BaseSource {
   type: 'camera';
   deviceId: string;
+  chromaMaskStrokes?: ChromaBrushStroke[];
 }
 
 export interface ScreenSource extends BaseSource {

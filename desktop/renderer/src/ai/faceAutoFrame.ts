@@ -1,5 +1,45 @@
+import type { ChromaBrushStroke } from '../../../../shared/types/index.d';
 import { getAiVisualSettings, getLiveCaptionText, type AutoFrameStrength, type VirtualBgPreset } from './aiVisualState';
-import { getPersonBoundingBox, renderSegmentedBackgroundBlur, renderSegmentedPersonCutout } from './virtualBgBlurEngine';
+import { getPersonBoundingBox, getVirtualBgStatus, renderSegmentedBackgroundBlur, renderSegmentedPersonCutout } from './virtualBgBlurEngine';
+import { renderWebGLChromaKey } from './virtualBgChromaEngine';
+
+function drawVirtualBgPlaceholder(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  flipX: boolean,
+  flipY: boolean,
+  errorMsg: string | null
+): void {
+  ctx.save();
+  ctx.fillStyle = '#0F131C';
+  ctx.fillRect(x, y, w, h);
+
+  if (flipX || flipY) {
+    const cx = x + w / 2;
+    const cy = y + h / 2;
+    ctx.translate(cx, cy);
+    if (flipX) ctx.scale(-1, 1);
+    if (flipY) ctx.scale(1, -1);
+    ctx.translate(-cx, -cy);
+  }
+
+  const label = errorMsg ? 'Virtual Background Unavailable' : 'Preparing Virtual Background...';
+  const sub = errorMsg || 'Camera hidden until background protection is ready';
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = errorMsg ? '#F87171' : '#E2E8F0';
+  ctx.font = `600 ${Math.max(16, Math.round(Math.min(w, h) * 0.032))}px "Segoe UI", Arial, sans-serif`;
+  ctx.fillText(label, x + w / 2, y + h / 2 - 14);
+
+  ctx.fillStyle = '#94A3B8';
+  ctx.font = `400 ${Math.max(12, Math.round(Math.min(w, h) * 0.021))}px "Segoe UI", Arial, sans-serif`;
+  ctx.fillText(sub, x + w / 2, y + h / 2 + 18);
+  ctx.restore();
+}
 
 interface TrackedCrop {
   cx: number; // normalized 0..1
@@ -68,6 +108,44 @@ function hexToRgb(hex: string): [number, number, number] {
     if (!Number.isNaN(r) && !Number.isNaN(g) && !Number.isNaN(b)) return [r, g, b];
   }
   return [0, 177, 64];
+}
+
+function rgbToHsl(r: number, g: number, b: number): [number, number, number] {
+  const rn = r / 255;
+  const gn = g / 255;
+  const bn = b / 255;
+  const max = Math.max(rn, gn, bn);
+  const min = Math.min(rn, gn, bn);
+  const l = (max + min) * 0.5;
+  if (max === min) return [0, 0, l];
+  const d = max - min;
+  const s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+  let h = 0;
+  if (max === rn) h = (gn - bn) / d + (gn < bn ? 6 : 0);
+  else if (max === gn) h = (bn - rn) / d + 2;
+  else h = (rn - gn) / d + 4;
+  return [h / 6, s, l];
+}
+
+function detectBorderChromaColor(data: Uint8ClampedArray, w: number, h: number): [number, number, number] {
+  let rSum = 0;
+  let gSum = 0;
+  let bSum = 0;
+  let count = 0;
+  // Sample top & upper-side border regions where background screen sits
+  const sampleBand = Math.max(4, Math.floor(h * 0.12));
+  for (let py = 0; py < sampleBand; py += 2) {
+    for (let px = 0; px < w; px += 4) {
+      if (px > w * 0.25 && px < w * 0.75) continue; // favor corners
+      const idx = (py * w + px) * 4;
+      rSum += data[idx];
+      gSum += data[idx + 1];
+      bSum += data[idx + 2];
+      count++;
+    }
+  }
+  if (count === 0) return [0, 177, 64];
+  return [Math.round(rSum / count), Math.round(gSum / count), Math.round(bSum / count)];
 }
 
 function drawReplacementBackdrop(
@@ -384,7 +462,8 @@ export function drawCameraWithAiEnhancements(
   h: number,
   userZoom: number,
   flipX = false,
-  flipY = false
+  flipY = false,
+  chromaStrokes?: ChromaBrushStroke[]
 ): void {
   const ai = getAiVisualSettings();
   const hasAnyAiVisual =
@@ -442,7 +521,51 @@ export function drawCameraWithAiEnhancements(
   const offsetY = (h - drawH) / 2;
 
   if (ai.virtualBgEnabled && ai.virtualBgMode === 'chroma') {
-    const chroma = ensureCanvas(vbgChromaCanvas, CHROMA_W, CHROMA_H, true);
+    if (ai.chromaBackdrop && !ai.chromaDebugMask) {
+      ctx.save();
+      if (flipX || flipY) {
+        const rcx = x + w / 2;
+        const rcy = y + h / 2;
+        ctx.translate(rcx, rcy);
+        if (flipX) ctx.scale(-1, 1);
+        if (flipY) ctx.scale(1, -1);
+        ctx.translate(-rcx, -rcy);
+      }
+      drawReplacementBackdrop(ctx, x, y, w, h, 'custom', ai.chromaBackdrop);
+      ctx.restore();
+    }
+
+    const chromaOut = renderWebGLChromaKey({
+      sourceId,
+      frame,
+      sx: effSx,
+      sy: effSy,
+      sw: effSw,
+      sh: effSh,
+      outW: drawW,
+      outH: drawH,
+      algorithm: ai.chromaAlgorithm,
+      pickMode: ai.chromaPickMode,
+      samples: ai.chromaSamples && ai.chromaSamples.length > 0 ? ai.chromaSamples : [ai.chromaColor],
+      similarity: ai.chromaSimilarity,
+      smoothness: ai.chromaSmoothness,
+      spillSuppression: ai.chromaSpillReduction,
+      spillToggle: ai.chromaSpillToggle,
+      edgeShrink: ai.chromaAlgorithm === 'hsl' ? ai.chromaShrinkContour : ai.chromaEdgeShrink,
+      edgeSoftness: ai.chromaEdgeSoftness,
+      blurContour: ai.chromaBlurContour,
+      temporalSmoothing: ai.chromaTemporalSmoothing,
+      hueRange: ai.chromaHueRange,
+      satRange: ai.chromaSatRange,
+      lightRange: ai.chromaLightRange,
+      debugMask: ai.chromaDebugMask,
+      strokes: chromaStrokes,
+    });
+
+    if (chromaOut) {
+      ctx.drawImage(chromaOut, x + offsetX, y + offsetY, drawW, drawH);
+    } else {
+      const chroma = ensureCanvas(vbgChromaCanvas, CHROMA_W, CHROMA_H, true);
     if (chroma) {
       vbgChromaCanvas = chroma.canvas;
       const cCtx = chroma.ctx;
@@ -451,30 +574,99 @@ export function drawCameraWithAiEnhancements(
       try {
         const imgData = cCtx.getImageData(0, 0, CHROMA_W, CHROMA_H);
         const data = imgData.data;
-        const [tr, tg, tb] = hexToRgb(ai.chromaColor || '#00B140');
-        const threshold = Math.max(0.02, (ai.chromaSimilarity / 100) * 0.55);
-        const smooth = Math.max(0.01, (ai.chromaSmoothness / 100) * 0.28);
-        const spill = Math.max(0, Math.min(1, ai.chromaSpillReduction / 100));
+        const [tr, tg, tb] =
+          ai.chromaPickMode === 'auto'
+            ? detectBorderChromaColor(data, CHROMA_W, CHROMA_H)
+            : hexToRgb(ai.chromaColor || '#00B140');
+
+        const isHsl = ai.chromaAlgorithm === 'hsl';
+        const spill = isHsl
+          ? ai.chromaSpillToggle
+            ? 0.75
+            : 0
+          : Math.max(0, Math.min(1, ai.chromaSpillReduction / 100));
         const isGreenKey = tg >= tr && tg >= tb;
         const isBlueKey = tb > tr && tb > tg;
 
-        for (let i = 0; i < data.length; i += 4) {
-          const r = data[i];
-          const g = data[i + 1];
-          const b = data[i + 2];
-          const dr = r - tr;
-          const dg = g - tg;
-          const db = b - tb;
-          const dist = Math.sqrt(dr * dr + dg * dg + db * db) / 441.6729559;
+        if (isHsl) {
+          const [th, ts, tl] = rgbToHsl(tr, tg, tb);
+          const hTol = Math.max(0.03, (ai.chromaHueRange / 100) * 0.25);
+          const sTol = Math.max(0.12, (ai.chromaSatRange / 100) * 0.85);
+          const lTol = Math.max(0.12, (ai.chromaLightRange / 100) * 0.85);
+          const contourFeather = 0.04 + (ai.chromaBlurContour / 100) * 0.14;
 
-          if (dist < threshold) {
-            data[i + 3] = 0;
-          } else if (dist < threshold + smooth) {
-            const alphaRatio = (dist - threshold) / smooth;
-            data[i + 3] = Math.round(alphaRatio * 255);
+          for (let i = 0; i < data.length; i += 4) {
+            const r = data[i];
+            const g = data[i + 1];
+            const b = data[i + 2];
+            const [ph, ps, pl] = rgbToHsl(r, g, b);
+            let dh = Math.abs(ph - th);
+            if (dh > 0.5) dh = 1.0 - dh;
+            const ds = Math.abs(ps - ts);
+            const dl = Math.abs(pl - tl);
+            const normDist = Math.max(dh / hTol, ds / sTol, dl / lTol);
+
+            if (normDist < 1.0) {
+              data[i + 3] = 0;
+            } else if (normDist < 1.0 + contourFeather * 3.0) {
+              const t = (normDist - 1.0) / (contourFeather * 3.0);
+              data[i + 3] = Math.round(t * t * (3.0 - 2.0 * t) * 255);
+            }
           }
 
-          if (data[i + 3] > 0 && spill > 0) {
+          // Optional Shrink contour (alpha erosion) in HSL mode
+          const shrinkPx = Math.round((ai.chromaShrinkContour / 100) * 3);
+          if (shrinkPx > 0) {
+            const alphaCopy = new Uint8Array(CHROMA_W * CHROMA_H);
+            for (let p = 0; p < alphaCopy.length; p++) alphaCopy[p] = data[p * 4 + 3];
+            for (let py = 0; py < CHROMA_H; py++) {
+              for (let px = 0; px < CHROMA_W; px++) {
+                let minA = 255;
+                for (let oy = -shrinkPx; oy <= shrinkPx; oy++) {
+                  const ny = Math.max(0, Math.min(CHROMA_H - 1, py + oy));
+                  for (let ox = -shrinkPx; ox <= shrinkPx; ox++) {
+                    const nx = Math.max(0, Math.min(CHROMA_W - 1, px + ox));
+                    const a = alphaCopy[ny * CHROMA_W + nx];
+                    if (a < minA) minA = a;
+                  }
+                }
+                data[(py * CHROMA_W + px) * 4 + 3] = minA;
+              }
+            }
+          }
+        } else {
+          // YUV (YCbCr) distance including weighted luminance so neutral/dark colors don't key out the whole person
+          const tY = 0.299 * tr + 0.587 * tg + 0.114 * tb;
+          const tCb = 128 - 0.168736 * tr - 0.331264 * tg + 0.5 * tb;
+          const tCr = 128 + 0.5 * tr - 0.418688 * tg - 0.081312 * tb;
+          const threshold = Math.max(4, (ai.chromaSimilarity / 100) * 48);
+          const smooth = Math.max(3, (ai.chromaSmoothness / 100) * 28 + (ai.chromaBlurContour / 100) * 12);
+
+          for (let i = 0; i < data.length; i += 4) {
+            const r = data[i];
+            const g = data[i + 1];
+            const b = data[i + 2];
+            const pY = 0.299 * r + 0.587 * g + 0.114 * b;
+            const pCb = 128 - 0.168736 * r - 0.331264 * g + 0.5 * b;
+            const pCr = 128 + 0.5 * r - 0.418688 * g - 0.081312 * b;
+            const dY = (pY - tY) * 0.5;
+            const dist = Math.hypot(pCb - tCb, pCr - tCr, dY);
+
+            if (dist < threshold) {
+              data[i + 3] = 0;
+            } else if (dist < threshold + smooth) {
+              const t = (dist - threshold) / smooth;
+              data[i + 3] = Math.round(t * t * (3.0 - 2.0 * t) * 255);
+            }
+          }
+        }
+
+        if (spill > 0) {
+          for (let i = 0; i < data.length; i += 4) {
+            if (data[i + 3] === 0) continue;
+            const r = data[i];
+            const g = data[i + 1];
+            const b = data[i + 2];
             if (isGreenKey) {
               const maxRB = Math.max(r, b);
               if (g > maxRB) {
@@ -488,33 +680,44 @@ export function drawCameraWithAiEnhancements(
             }
           }
         }
+
         cCtx.putImageData(imgData, 0, 0);
         ctx.drawImage(vbgChromaCanvas, x + offsetX, y + offsetY, drawW, drawH);
       } catch {
-        ctx.drawImage(frame, effSx, effSy, effSw, effSh, x + offsetX, y + offsetY, drawW, drawH);
+        drawVirtualBgPlaceholder(ctx, x, y, w, h, flipX, flipY, getVirtualBgStatus().error);
       }
     } else {
-      ctx.drawImage(frame, effSx, effSy, effSw, effSh, x + offsetX, y + offsetY, drawW, drawH);
+      drawVirtualBgPlaceholder(ctx, x, y, w, h, flipX, flipY, getVirtualBgStatus().error);
     }
-  } else if (ai.virtualBgEnabled && ai.virtualBgMode === 'blur' && (ai.virtualBgBlurAmount > 0 || ai.virtualBgBlurDebugMask)) {
-    const blurredOut = renderSegmentedBackgroundBlur({
-      sourceId,
-      frame,
-      sx: effSx,
-      sy: effSy,
-      sw: effSw,
-      sh: effSh,
-      outW: drawW,
-      outH: drawH,
-      blurAmount: ai.virtualBgBlurAmount,
-      edgeFeather: ai.virtualBgEdgeFeather,
-      edgeRefinement: ai.virtualBgEdgeRefinement,
-      debugMask: ai.virtualBgBlurDebugMask,
-    });
-    if (blurredOut) {
-      ctx.drawImage(blurredOut, x + offsetX, y + offsetY, drawW, drawH);
+    }
+  } else if (ai.virtualBgEnabled && ai.virtualBgMode === 'blur') {
+    const vbgStatus = getVirtualBgStatus();
+    if (ai.virtualBgBlurAmount <= 0 && !ai.virtualBgBlurDebugMask) {
+      if (vbgStatus.ready && !vbgStatus.error) {
+        ctx.drawImage(frame, effSx, effSy, effSw, effSh, x + offsetX, y + offsetY, drawW, drawH);
+      } else {
+        drawVirtualBgPlaceholder(ctx, x, y, w, h, flipX, flipY, vbgStatus.error);
+      }
     } else {
-      ctx.drawImage(frame, effSx, effSy, effSw, effSh, x + offsetX, y + offsetY, drawW, drawH);
+      const blurredOut = renderSegmentedBackgroundBlur({
+        sourceId,
+        frame,
+        sx: effSx,
+        sy: effSy,
+        sw: effSw,
+        sh: effSh,
+        outW: drawW,
+        outH: drawH,
+        blurAmount: ai.virtualBgBlurAmount,
+        edgeFeather: ai.virtualBgEdgeFeather,
+        edgeRefinement: ai.virtualBgEdgeRefinement,
+        debugMask: ai.virtualBgBlurDebugMask,
+      });
+      if (blurredOut) {
+        ctx.drawImage(blurredOut, x + offsetX, y + offsetY, drawW, drawH);
+      } else {
+        drawVirtualBgPlaceholder(ctx, x, y, w, h, flipX, flipY, vbgStatus.error);
+      }
     }
   } else if (ai.virtualBgEnabled && ai.virtualBgMode === 'replace' && ai.virtualBgCustomImage) {
     ctx.save();
@@ -552,31 +755,7 @@ export function drawCameraWithAiEnhancements(
     if (cutout) {
       ctx.drawImage(cutout, x + offsetX, y + offsetY, drawW, drawH);
     } else {
-      const track = updateAutoFrameTarget(`${sourceId}_vbg`, frame, 'subtle', performance.now());
-      const offW = 320;
-      const offH = 180;
-      const fg = ensureCanvas(vbgFgCanvas, offW, offH);
-      const mask = ensureCanvas(vbgMaskCanvas, offW, offH);
-      if (fg && mask) {
-        vbgFgCanvas = fg.canvas;
-        vbgMaskCanvas = mask.canvas;
-        drawSpeakerForegroundMask(
-          mask.ctx,
-          offW,
-          offH,
-          track.cx,
-          track.cy,
-          ai.virtualBgEdgeFeather / 100,
-          ai.virtualBgEdgeRefinement
-        );
-        fg.ctx.clearRect(0, 0, offW, offH);
-        fg.ctx.globalCompositeOperation = 'source-over';
-        fg.ctx.drawImage(frame, effSx, effSy, effSw, effSh, 0, 0, offW, offH);
-        fg.ctx.globalCompositeOperation = 'destination-in';
-        fg.ctx.drawImage(mask.canvas, 0, 0, offW, offH);
-        fg.ctx.globalCompositeOperation = 'source-over';
-        ctx.drawImage(fg.canvas, x + offsetX, y + offsetY, drawW, drawH);
-      }
+      drawVirtualBgPlaceholder(ctx, x, y, w, h, flipX, flipY, getVirtualBgStatus().error);
     }
   } else {
     ctx.drawImage(frame, effSx, effSy, effSw, effSh, x + offsetX, y + offsetY, drawW, drawH);
