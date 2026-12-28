@@ -1,5 +1,6 @@
-import { isTrackSyncLocked, type EditorProject, type SourceTranscriptWord, type TranscriptLanguage } from './schema';
+import { getClipDurationUs, isTrackSyncLocked, type EditorProject, type SourceTranscriptWord, type TranscriptLanguage } from './schema';
 import { rippleDeleteRange } from './operations';
+import { sourceOffsetToTimelineUs } from './speed';
 import { assertTimeUs, type RationalFps, type TimeUs } from './time';
 
 /** Default micro-fade applied on each side of a word cut (15 ms = 15,000 integer microseconds). */
@@ -82,8 +83,8 @@ export function deriveVisibleWords(
       const ovEnd = Math.min(word.sourceEndUs, clip.sourceOutUs);
       if (ovEnd <= ovStart) continue;
 
-      const timelineStartUs = clip.timelineStartUs + (ovStart - clip.sourceInUs);
-      const timelineEndUs = clip.timelineStartUs + (ovEnd - clip.sourceInUs);
+      const timelineStartUs = clip.timelineStartUs + sourceOffsetToTimelineUs(clip, ovStart - clip.sourceInUs);
+      const timelineEndUs = clip.timelineStartUs + sourceOffsetToTimelineUs(clip, ovEnd - clip.sourceInUs);
       const isPartial = ovStart > word.sourceStartUs || ovEnd < word.sourceEndUs;
 
       result.push({
@@ -287,15 +288,15 @@ export function cutWordFromTimeline(
   if (!word) throw new Error(`Word "${wordId}" not found on media "${clip.mediaId}".`);
 
   const clipStartUs = clip.timelineStartUs;
-  const clipEndUs = clip.timelineStartUs + (clip.sourceOutUs - clip.sourceInUs);
+  const clipEndUs = clip.timelineStartUs + getClipDurationUs(clip);
   const ovStart = Math.max(word.sourceStartUs, clip.sourceInUs);
   const ovEnd = Math.min(word.sourceEndUs, clip.sourceOutUs);
   if (ovEnd <= ovStart) {
     throw new Error(`Word "${wordId}" is not visible in clip "${clipId}".`);
   }
 
-  const rawStartUs = clipStartUs + (ovStart - clip.sourceInUs);
-  const rawEndUs = clipStartUs + (ovEnd - clip.sourceInUs);
+  const rawStartUs = clipStartUs + sourceOffsetToTimelineUs(clip, ovStart - clip.sourceInUs);
+  const rawEndUs = clipStartUs + sourceOffsetToTimelineUs(clip, ovEnd - clip.sourceInUs);
 
   const paddedStartUs = Math.max(clipStartUs, rawStartUs - padUs);
   const paddedEndUs = Math.min(clipEndUs, rawEndUs + padUs);

@@ -42,14 +42,67 @@ export function saveMigrationState(userDataDir: string, state: MigrationState): 
   fs.renameSync(tmpPath, statePath);
 }
 
+const EMPTY_LEVELDB_VERSION_ENTRY = Buffer.from([
+  0x01, 0x07, 0x56, 0x45, 0x52, 0x53, 0x49, 0x4f, 0x4e, 0x01, 0x31,
+]); // LevelDB batch op: put("VERSION", "1")
+const EMPTY_LEVELDB_SEQ_AND_COUNT = Buffer.from([
+  0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // sequence = 1 (LE uint64)
+  0x01, 0x00, 0x00, 0x00, // count = 1 (LE uint32)
+]);
+
+function isBootstrapMetadataFile(name: string): boolean {
+  return (
+    name === 'LOCK' ||
+    name === 'LOG' ||
+    name === 'LOG.old' ||
+    name === 'CURRENT' ||
+    /^MANIFEST-\d+$/i.test(name) ||
+    /\.dbtmp$/i.test(name)
+  );
+}
+
+function isEmptyBootstrapLogFile(filePath: string): boolean {
+  let stat: fs.Stats;
+  try {
+    stat = fs.statSync(filePath);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return true;
+    return false; // unreadable -> fail safe (treat as legacy data)
+  }
+  if (stat.size === 0) return true;
+  if (stat.size !== 30) return false;
+  try {
+    const buf = fs.readFileSync(filePath);
+    return (
+      buf.length === 30 &&
+      buf[6] === 0x01 && // FULL record type
+      buf.subarray(7, 19).equals(EMPTY_LEVELDB_SEQ_AND_COUNT) &&
+      buf.subarray(19, 30).equals(EMPTY_LEVELDB_VERSION_ENTRY)
+    );
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return true;
+    return false; // unreadable -> fail safe
+  }
+}
+
 export function hasLegacyLevelDbStorage(userDataDir: string): boolean {
   const levelDbDir = path.join(userDataDir, 'Local Storage', 'leveldb');
   if (!fs.existsSync(levelDbDir)) return false;
   try {
     const entries = fs.readdirSync(levelDbDir);
-    return entries.length > 0;
-  } catch {
+    for (const name of entries) {
+      const lower = name.toLowerCase();
+      if (lower.endsWith('.ldb') || lower.endsWith('.sst')) return true;
+      if (lower.endsWith('.log')) {
+        if (!isEmptyBootstrapLogFile(path.join(levelDbDir, name))) return true;
+        continue;
+      }
+      if (isBootstrapMetadataFile(name)) continue;
+      return true; // unknown file -> fail safe (treat as legacy data)
+    }
     return false;
+  } catch {
+    return true; // directory unreadable -> fail safe (treat as legacy data)
   }
 }
 

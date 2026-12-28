@@ -1,6 +1,13 @@
 import { NOISE_REDUCTION_FILTER, NR_DELAY_SEC_STR } from './audio';
 import { rippleDeleteRange } from './operations';
-import { getClipDurationUs, isTrackSyncLocked, type EditorProject, type TimelineClip, type TimelineTrack } from './schema';
+import {
+  getClipDurationUs,
+  isTrackSyncLocked,
+  type EditorProject,
+  type TimelineClip,
+  type TimelineTrack,
+} from './schema';
+import { DEFAULT_CLIP_SPEED_BP, getClipSpeedBp, sourceOffsetToTimelineUs } from './speed';
 import { US_PER_SECOND, type TimeUs } from './time';
 import { getFrameDurationUs, snapDownToFrameUs, snapUpToFrameUs, TRANSCRIPT_CUT_MICRO_FADE_US } from './transcript';
 
@@ -158,7 +165,8 @@ export function mapClipSilencesToTimeline(
 
   // Positive offset delays audio on timeline; negative offset advances source trim
   const effectiveInUs = totalOffsetUs < 0 ? clip.sourceInUs + Math.abs(totalOffsetUs) : clip.sourceInUs;
-  const effectiveOutUs = effectiveInUs + durUs;
+  const srcDurUs = Math.max(0, clip.sourceOutUs - clip.sourceInUs);
+  const effectiveOutUs = effectiveInUs + srcDurUs;
   const timelineShiftUs = totalOffsetUs > 0 ? totalOffsetUs : 0;
 
   const clipAudioStartUs = clip.timelineStartUs + timelineShiftUs;
@@ -169,9 +177,12 @@ export function mapClipSilencesToTimeline(
     const ovStart = Math.max(s.startUs, effectiveInUs);
     const ovEnd = Math.min(s.endUs, effectiveOutUs);
     if (ovEnd <= ovStart) continue;
+    const speedBp = getClipSpeedBp(clip);
+    const mapOffset = (srcOff: number) =>
+      speedBp === DEFAULT_CLIP_SPEED_BP ? srcOff : sourceOffsetToTimelineUs(clip, srcOff);
     silences.push({
-      startUs: clipAudioStartUs + (ovStart - effectiveInUs),
-      endUs: clipAudioStartUs + (ovEnd - effectiveInUs),
+      startUs: clipAudioStartUs + mapOffset(ovStart - effectiveInUs),
+      endUs: clipAudioStartUs + mapOffset(ovEnd - effectiveInUs),
     });
   }
 

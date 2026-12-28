@@ -1,4 +1,5 @@
 import type { EditorProject, TextOverlayItem, TextOverlayTemplate } from './schema';
+import { computeEndScreenLayout, computeContentEndUs } from './endScreen';
 import { escapeAssText, formatAssTimestamp, getCaptionStyleForFrame } from './subtitles';
 import type { TimeUs } from './time';
 
@@ -91,6 +92,7 @@ export function createDefaultTextOverlay(params: {
       accentColor: '#2563EB',
       animation: 'slide-up',
       animDurationUs: 350_000,
+      locked: true,
     };
   }
   if (template === 'callout') {
@@ -108,6 +110,7 @@ export function createDefaultTextOverlay(params: {
       accentColor: '#F59E0B',
       animation: 'fade',
       animDurationUs: 300_000,
+      locked: true,
     };
   }
   return {
@@ -125,6 +128,7 @@ export function createDefaultTextOverlay(params: {
     accentColor: '#2563EB',
     animation: 'fade',
     animDurationUs: 350_000,
+    locked: true,
   };
 }
 
@@ -167,7 +171,13 @@ export function computeOverlayPlacement(
   let y = Math.round(h / 2);
   let assAlignment: 1 | 2 | 5 | 8 = 5;
 
-  if (overlay.position === 'top-center') {
+  if (overlay.position === 'custom') {
+    const cxBp = Math.max(0, Math.min(10000, Math.round(overlay.customXbp ?? 5000)));
+    const cyBp = Math.max(0, Math.min(10000, Math.round(overlay.customYbp ?? 5000)));
+    x = Math.round((cxBp / 10000) * w);
+    y = Math.round((cyBp / 10000) * h);
+    assAlignment = 5;
+  } else if (overlay.position === 'top-center') {
     x = Math.round(safeLeft + maxWidth / 2);
     y = safeTop + padY;
     assAlignment = 8;
@@ -245,7 +255,11 @@ export function buildGraphicsAssFromProject(
   options?: { captionsActive?: boolean }
 ): string {
   const overlays = project.textOverlays ?? [];
-  if (overlays.length === 0) return '';
+  const hasEndScreenText = Boolean(
+    project.endScreen?.enabled &&
+      ((project.endScreen.heading ?? '').trim() || (project.endScreen.subtext ?? '').trim())
+  );
+  if (overlays.length === 0 && !hasEndScreenText) return '';
 
   const w = Math.max(16, Math.round(width));
   const h = Math.max(16, Math.round(height));
@@ -298,6 +312,35 @@ export function buildGraphicsAssFromProject(
 
     events.push(`Dialogue: 1,${startTs},${endTs},${styleName},,0,0,0,,{${animTag}}${body}`);
   });
+
+  // Append End Screen wrapped English/Hindi heading & subtext (Layer 0, below any extended titles on Layer 1)
+  if (project.endScreen?.enabled) {
+    const es = project.endScreen;
+    const esLayout = computeEndScreenLayout(es, w, h);
+    const esStartUs = computeContentEndUs(project);
+    const esEndUs = esStartUs + es.durationUs;
+    const esStartTs = formatAssTimestamp(esStartUs);
+    const esEndTs = formatAssTimestamp(Math.max(esStartUs + 10_000, esEndUs));
+    const fadeInMs = Math.max(0, Math.round((es.fadeInUs ?? 0) / 1000));
+    const fadeTag = fadeInMs > 0 ? `\\fad(${fadeInMs},0)` : '';
+    const textCol = hexToAssColor(es.textColor || '#FFFFFF', 10000);
+    const cx = Math.round(w / 2);
+
+    if (esLayout.headingLines.length > 0) {
+      styleLines.push(
+        `Style: ES_HEAD,${OVERLAY_FONT_FAMILY},${esLayout.headingFontSizePx},${textCol},&H000000FF,&H80000000,&H80000000,-1,0,0,0,100,100,0,0,1,0,0,8,0,0,0,1`
+      );
+      const body = esLayout.headingLines.map((l) => escapeAssText(l)).join('\\N');
+      events.push(`Dialogue: 0,${esStartTs},${esEndTs},ES_HEAD,,0,0,0,,{\\pos(${cx},${esLayout.headingTopY})${fadeTag}}${body}`);
+    }
+    if (esLayout.subtextLines.length > 0) {
+      styleLines.push(
+        `Style: ES_SUB,${OVERLAY_FONT_FAMILY},${esLayout.subtextFontSizePx},${textCol},&H000000FF,&H80000000,&H80000000,0,0,0,0,100,100,0,0,1,0,0,8,0,0,0,1`
+      );
+      const body = esLayout.subtextLines.map((l) => escapeAssText(l)).join('\\N');
+      events.push(`Dialogue: 0,${esStartTs},${esEndTs},ES_SUB,,0,0,0,,{\\pos(${cx},${esLayout.subtextTopY})${fadeTag}}${body}`);
+    }
+  }
 
   if (events.length === 0) return '';
 

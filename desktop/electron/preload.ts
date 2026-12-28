@@ -449,6 +449,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // VIDEO EDITOR (Batch 4)
   // ----------------------------------------------------
   editorImportMediaDialog: () => ipcRenderer.invoke('editor:import-media-dialog'),
+  editorCancelImport: () => ipcRenderer.invoke('editor:cancel-import'),
+  onEditorImportProgress: (callback: (payload: { index: number; total: number; fileName: string; done?: boolean }) => void) => {
+    const handler = (_event: any, payload: any) => callback(payload);
+    ipcRenderer.on('editor:import-media-progress', handler);
+    return () => ipcRenderer.removeListener('editor:import-media-progress', handler);
+  },
   editorProbeMedia: (filePath: string) => ipcRenderer.invoke('editor:probe-media', filePath),
   editorSaveProject: (filePath: string | null, project: any) =>
     ipcRenderer.invoke('editor:save-project', filePath, project),
@@ -535,4 +541,25 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.on('editor:silence-progress', handler);
     return () => ipcRenderer.removeListener('editor:silence-progress', handler);
   },
+
+  // Video Editor Voiceover Recording IPC (Step C1)
+  editorVoGetFolder: () => ipcRenderer.invoke('editor:vo-get-folder'),
+  editorVoOpenFolder: () => ipcRenderer.invoke('editor:vo-open-folder'),
+  editorVoChooseFolder: () => ipcRenderer.invoke('editor:vo-choose-folder'),
+  editorVoStart: (params: { startUs: number; folderPath?: string }) =>
+    ipcRenderer.invoke('editor:vo-start', params),
+  editorVoChunk: (sessionId: string, chunk: Uint8Array) =>
+    ipcRenderer.invoke('editor:vo-chunk', sessionId, chunk),
+  editorVoFinish: (sessionId: string) => ipcRenderer.invoke('editor:vo-finish', sessionId),
+  editorVoCancel: (sessionId: string) => ipcRenderer.invoke('editor:vo-cancel', sessionId),
+  editorVoListRecoverable: () => ipcRenderer.invoke('editor:vo-list-recoverable'),
+  editorVoRecover: (id: string) => ipcRenderer.invoke('editor:vo-recover', id),
+  editorVoDiscardRecoverable: (id: string) => ipcRenderer.invoke('editor:vo-discard-recoverable', id),
+
+  // Video Editor End Screen IPC (Step E)
+  editorEndScreenGetDefault: () => ipcRenderer.invoke('editor:end-screen-get-default'),
+  editorEndScreenSaveDefault: (config: any) => ipcRenderer.invoke('editor:end-screen-save-default', config),
+  editorEndScreenPickImage: (role: 'background' | 'logo') =>
+    ipcRenderer.invoke('editor:end-screen-pick-image', role),
+  editorEndScreenCheckFiles: (paths: string[]) => ipcRenderer.invoke('editor:end-screen-check-files', paths),
 });

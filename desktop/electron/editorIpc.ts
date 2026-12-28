@@ -223,6 +223,13 @@ export function registerEditorIpcHandlers(
   logger: FileLogger,
   getMainWindow: () => BrowserWindow | null
 ): void {
+  let activeImportCancelRequested = false;
+
+  ipcMain.handle('editor:cancel-import', async () => {
+    activeImportCancelRequested = true;
+    return { ok: true };
+  });
+
   ipcMain.handle('editor:import-media-dialog', async () => {
     try {
       const parent = getMainWindow();
@@ -246,11 +253,27 @@ export function registerEditorIpcHandlers(
         return { canceled: true, items: [] as ProbedMediaResult[] };
       }
 
+      activeImportCancelRequested = false;
       const ffmpegPath = getFfmpegPath();
       const items: ProbedMediaResult[] = [];
-      for (const filePath of result.filePaths) {
+      const total = result.filePaths.length;
+      const sendImportProgress = (payload: { index: number; total: number; fileName: string; done?: boolean }) => {
+        const win = getMainWindow();
+        if (win && !win.isDestroyed()) {
+          win.webContents.send('editor:import-media-progress', payload);
+        }
+      };
+
+      for (let i = 0; i < total; i++) {
+        if (activeImportCancelRequested) {
+          sendImportProgress({ index: i, total, fileName: '', done: true });
+          return { canceled: true, items };
+        }
+        const filePath = result.filePaths[i];
+        sendImportProgress({ index: i + 1, total, fileName: path.basename(filePath) });
         items.push(await probeAndAnalyzeMedia(filePath, ffmpegPath, logger));
       }
+      sendImportProgress({ index: total, total, fileName: '', done: true });
       return { canceled: false, items };
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);

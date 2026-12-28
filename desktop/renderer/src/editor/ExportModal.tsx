@@ -2,11 +2,15 @@ import React, { useEffect, useState } from 'react';
 import { X, FolderOpen, Download, AlertCircle, CheckCircle2 } from 'lucide-react';
 import {
   estimateExportSizeBytes,
+  estimateGifSizeBytes,
   formatFpsLabel,
   formatTimeUs,
   getProjectCaptionCues,
+  GIF_MAX_DURATION_US,
+  GIF_WARN_DURATION_US,
   isSourceFilePath,
   resolveExportSourceFps,
+  resolveGifDelayCentiseconds,
   type EditorProject,
 } from '../../../../shared/editor/browser';
 
@@ -23,7 +27,10 @@ function formatBytes(bytes: number): string {
 }
 
 export const ExportModal: React.FC<Props> = ({ project, totalDurationUs, onClose }) => {
-  const resolutions = [
+  const [format, setFormat] = useState<'mp4' | 'gif'>('mp4');
+  const isGif = format === 'gif';
+
+  const mp4Resolutions = [
     {
       label: `Match Project (${project.settings.width} × ${project.settings.height})`,
       width: project.settings.width,
@@ -37,14 +44,39 @@ export const ExportModal: React.FC<Props> = ({ project, totalDurationUs, onClose
     { label: '1080 × 1080 (1:1 Square)', width: 1080, height: 1080 },
   ];
 
+  const gifResolutions = [
+    { label: '854 × 480 (16:9 480p)', width: 854, height: 480 },
+    { label: '640 × 360 (16:9 Compact)', width: 640, height: 360 },
+    { label: '1280 × 720 (16:9 720p)', width: 1280, height: 720 },
+    { label: '480 × 854 (9:16 Vertical)', width: 480, height: 854 },
+    { label: '480 × 480 (1:1 Square)', width: 480, height: 480 },
+    {
+      label: `Match Project (${project.settings.width} × ${project.settings.height})`,
+      width: project.settings.width,
+      height: project.settings.height,
+    },
+  ];
+
   const matchSourceFps = resolveExportSourceFps(project);
-  const fpsOptions = [
+  const mp4FpsOptions = [
     { label: `Match Source (${formatFpsLabel(matchSourceFps)})`, num: matchSourceFps.num, den: matchSourceFps.den },
     { label: '50 fps', num: 50, den: 1 },
     { label: '30 fps', num: 30, den: 1 },
     { label: '60 fps', num: 60, den: 1 },
     { label: '24 fps', num: 24, den: 1 },
   ];
+
+  const gifFpsOptions = [
+    { label: '10 fps (exact · 10 cs)', num: 10, den: 1 },
+    { label: '12.5 fps (exact · 8 cs)', num: 25, den: 2 },
+    { label: '15 fps (6–7 cs alternating)', num: 15, den: 1 },
+    { label: '20 fps (exact · 5 cs)', num: 20, den: 1 },
+    { label: '24 fps (4–5 cs alternating)', num: 24, den: 1 },
+    { label: '25 fps (exact · 4 cs)', num: 25, den: 1 },
+  ];
+
+  const resolutions = isGif ? gifResolutions : mp4Resolutions;
+  const fpsOptions = isGif ? gifFpsOptions : mp4FpsOptions;
 
   const [resIdx, setResIdx] = useState(0);
   const [fpsIdx, setFpsIdx] = useState(0);
@@ -67,12 +99,32 @@ export const ExportModal: React.FC<Props> = ({ project, totalDurationUs, onClose
 
   const selectedRes = resolutions[resIdx] ?? resolutions[0];
   const selectedFps = fpsOptions[fpsIdx] ?? fpsOptions[0];
-  const estimatedBytes = estimateExportSizeBytes(totalDurationUs, videoBitrateMbps * 1000, audioBitrateKbps);
-  const cleanFileName = fileName.trim().toLowerCase().endsWith('.mp4')
+  const gifTooLong = isGif && totalDurationUs > GIF_MAX_DURATION_US;
+  const gifLongWarning = isGif && !gifTooLong && totalDurationUs > GIF_WARN_DURATION_US;
+  const gifDelayCs = isGif ? resolveGifDelayCentiseconds({ num: selectedFps.num, den: selectedFps.den }) : null;
+  const gifIsExactFps = isGif && gifDelayCs !== null && (100 * selectedFps.den) % selectedFps.num === 0;
+  const estimatedBytes = isGif
+    ? estimateGifSizeBytes(totalDurationUs, selectedRes.width, selectedRes.height, { num: selectedFps.num, den: selectedFps.den })
+    : estimateExportSizeBytes(totalDurationUs, videoBitrateMbps * 1000, audioBitrateKbps);
+  const ext = isGif ? '.gif' : '.mp4';
+  const cleanFileName = fileName.trim().toLowerCase().endsWith(ext)
     ? fileName.trim()
-    : `${fileName.trim() || 'export'}.mp4`;
+    : `${fileName.trim().replace(/\.(mp4|gif)$/i, '') || 'export'}${ext}`;
   const sep = folderPath.includes('\\') && !folderPath.includes('/') ? '\\' : '/';
   const outputPath = folderPath ? `${folderPath.replace(/[\\/]+$/, '')}${sep}${cleanFileName}` : '';
+
+  const handleFormatChange = (next: 'mp4' | 'gif') => {
+    if (next === format) return;
+    setFormat(next);
+    setResIdx(0);
+    setFpsIdx(next === 'gif' ? 2 : 0); // Default 15 fps for GIF, Match Source for MP4
+    setErrorMsg(null);
+    setDonePath(null);
+    setFileName((prev) => {
+      const base = prev.trim().replace(/\.(mp4|gif)$/i, '') || project.name.replace(/[^\w\- ]+/g, '_') || 'export';
+      return `${base}.${next}`;
+    });
+  };
 
   useEffect(() => {
     window.electronAPI?.getVideosPath?.().then((p) => {
@@ -120,6 +172,10 @@ export const ExportModal: React.FC<Props> = ({ project, totalDurationUs, onClose
       setErrorMsg('Output file cannot overwrite one of your source recordings.');
       return;
     }
+    if (gifTooLong) {
+      setErrorMsg('GIF export is limited to 2 minutes. Trim the timeline or switch to MP4.');
+      return;
+    }
     setErrorMsg(null);
     setDonePath(null);
     setProgressPct(0);
@@ -133,6 +189,7 @@ export const ExportModal: React.FC<Props> = ({ project, totalDurationUs, onClose
         fps: { num: selectedFps.num, den: selectedFps.den },
         videoBitrateKbps: videoBitrateMbps * 1000,
         audioBitrateKbps,
+        format,
         burnCaptions,
       });
       if (res.canceled) {
@@ -180,8 +237,10 @@ export const ExportModal: React.FC<Props> = ({ project, totalDurationUs, onClose
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200 dark:border-[#2A2D34]">
           <div className="flex items-center gap-2">
-            <Download className="w-4 h-4 text-blue-600 dark:text-[#00C4CC]" />
-            <h2 className="text-[14.5px] font-bold">Export Video (MP4 · H.264)</h2>
+            <Download className="w-4 h-4 text-[#2F7CF6]" />
+            <h2 className="text-[14.5px] font-bold">
+              {isGif ? 'Export Animated GIF' : 'Export Video (MP4 · H.264)'}
+            </h2>
           </div>
           <button
             onClick={isExporting ? undefined : onClose}
@@ -195,6 +254,36 @@ export const ExportModal: React.FC<Props> = ({ project, totalDurationUs, onClose
         {/* Body */}
         <div className="p-5 grid grid-cols-2 gap-4 text-[12px]">
           <div className="space-y-3">
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-500 mb-1">Format</label>
+              <div className="grid grid-cols-2 gap-1 p-0.5 rounded-lg bg-slate-100 dark:bg-[#141518] border border-slate-200 dark:border-[#2A2D34]">
+                <button
+                  type="button"
+                  disabled={isExporting}
+                  onClick={() => handleFormatChange('mp4')}
+                  className={`py-1 rounded-md text-[11px] font-semibold transition-colors cursor-pointer disabled:opacity-40 ${
+                    !isGif
+                      ? 'bg-[#2F7CF6] text-white shadow-sm'
+                      : 'text-slate-600 hover:text-slate-900 dark:text-[#9B9EA6] dark:hover:text-[#E6E7EA]'
+                  }`}
+                >
+                  MP4 (Video)
+                </button>
+                <button
+                  type="button"
+                  disabled={isExporting}
+                  onClick={() => handleFormatChange('gif')}
+                  className={`py-1 rounded-md text-[11px] font-semibold transition-colors cursor-pointer disabled:opacity-40 ${
+                    isGif
+                      ? 'bg-[#2F7CF6] text-white shadow-sm'
+                      : 'text-slate-600 hover:text-slate-900 dark:text-[#9B9EA6] dark:hover:text-[#E6E7EA]'
+                  }`}
+                >
+                  GIF (Animated)
+                </button>
+              </div>
+            </div>
+
             <div>
               <label className="block text-[11px] font-semibold text-slate-500 mb-1">Output Filename</label>
               <input
@@ -272,37 +361,50 @@ export const ExportModal: React.FC<Props> = ({ project, totalDurationUs, onClose
               </select>
             </div>
 
-            <div className="grid grid-cols-2 gap-2">
-              <div>
-                <label className="block text-[11px] font-semibold text-slate-500 mb-1">Video (Mbps)</label>
-                <input
-                  type="number"
-                  min={1}
-                  max={80}
-                  value={videoBitrateMbps}
-                  disabled={isExporting}
-                  onChange={(e) => setVideoBitrateMbps(Math.max(1, Math.min(80, Number(e.target.value) || 8)))}
-                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-[#2F333B] bg-slate-50 dark:bg-[#141518]"
-                />
+            {isGif ? (
+              <div className="px-2.5 py-2 rounded-lg bg-slate-50 dark:bg-[#141518] border border-slate-200 dark:border-[#2A2D34] text-[10.5px] text-slate-600 dark:text-slate-300 space-y-1">
+                <p className="font-semibold text-slate-700 dark:text-slate-200">2-pass disk palette · No audio</p>
+                <p>
+                  {gifIsExactFps
+                    ? `Exact ${gifDelayCs} cs (10 ms) frame delay.`
+                    : `Alternating ${Math.floor((100 * selectedFps.den) / selectedFps.num)}–${Math.ceil((100 * selectedFps.den) / selectedFps.num)} cs (10 ms) delays keep total duration exact.`}
+                </p>
               </div>
-              <div>
-                <label className="block text-[11px] font-semibold text-slate-500 mb-1">Audio (kbps)</label>
-                <select
-                  value={audioBitrateKbps}
-                  disabled={isExporting}
-                  onChange={(e) => setAudioBitrateKbps(Number(e.target.value))}
-                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-[#2F333B] bg-slate-50 dark:bg-[#141518]"
-                >
-                  <option value={128}>128 kbps</option>
-                  <option value={192}>192 kbps</option>
-                  <option value={256}>256 kbps</option>
-                </select>
-              </div>
-            </div>
+            ) : (
+              <>
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-500 mb-1">Video (Mbps)</label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={80}
+                      value={videoBitrateMbps}
+                      disabled={isExporting}
+                      onChange={(e) => setVideoBitrateMbps(Math.max(1, Math.min(80, Number(e.target.value) || 8)))}
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-[#2F333B] bg-slate-50 dark:bg-[#141518]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-500 mb-1">Audio (kbps)</label>
+                    <select
+                      value={audioBitrateKbps}
+                      disabled={isExporting}
+                      onChange={(e) => setAudioBitrateKbps(Number(e.target.value))}
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-[#2F333B] bg-slate-50 dark:bg-[#141518]"
+                    >
+                      <option value={128}>128 kbps</option>
+                      <option value={192}>192 kbps</option>
+                      <option value={256}>256 kbps</option>
+                    </select>
+                  </div>
+                </div>
 
-            <div className="px-2.5 py-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900 text-[10.5px] text-emerald-700 dark:text-emerald-300">
-              Encoder chain (LGPL v3): QSV → NVENC → AMF → MF → OpenH264
-            </div>
+                <div className="px-2.5 py-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900 text-[10.5px] text-emerald-700 dark:text-emerald-300">
+                  Encoder chain (LGPL v3): QSV → NVENC → AMF → MF → OpenH264
+                </div>
+              </>
+            )}
 
             <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-[#141518] border border-slate-200 dark:border-[#2A2D34] space-y-2">
               <label className="flex items-center gap-2 text-[11px] font-semibold cursor-pointer">
@@ -342,6 +444,20 @@ export const ExportModal: React.FC<Props> = ({ project, totalDurationUs, onClose
 
         {/* Status / Errors / Progress */}
         <div className="px-5 space-y-2 pb-3">
+          {gifTooLong && (
+            <div className="p-2 rounded-lg bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 text-[11px] text-red-700 dark:text-red-200 flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>GIF export is blocked above 2 minutes ({formatTimeUs(totalDurationUs)}). Trim the timeline or export as MP4.</span>
+            </div>
+          )}
+
+          {gifLongWarning && (
+            <div className="p-2 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-[11px] text-amber-800 dark:text-amber-200 flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>GIF is over 30 seconds ({formatTimeUs(totalDurationUs)}). Output file size may be large.</span>
+            </div>
+          )}
+
           {diskWarning && (
             <div className="p-2 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-[11px] text-amber-800 dark:text-amber-200 flex items-center gap-2">
               <AlertCircle className="w-4 h-4 shrink-0" />
@@ -371,7 +487,7 @@ export const ExportModal: React.FC<Props> = ({ project, totalDurationUs, onClose
               </div>
               <div className="h-2 rounded-full bg-slate-200 dark:bg-[#2A2D34] overflow-hidden">
                 <div
-                  className="h-full bg-blue-600 dark:bg-[#00C4CC] transition-all duration-150"
+                  className="h-full bg-[#2F7CF6] transition-all duration-150"
                   style={{ width: `${progressPct}%` }}
                 />
               </div>
@@ -398,7 +514,7 @@ export const ExportModal: React.FC<Props> = ({ project, totalDurationUs, onClose
               </button>
               <button
                 onClick={handleExport}
-                disabled={project.clips.length === 0 || !folderPath}
+                disabled={project.clips.length === 0 || !folderPath || gifTooLong}
                 className="px-4 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-40 text-white text-[12px] font-semibold cursor-pointer"
               >
                 Export Now

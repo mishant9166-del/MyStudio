@@ -251,7 +251,7 @@ export const SilenceRemovalPanel: React.FC<Props> = ({
         <button
           onClick={handleDetect}
           disabled={busy || !selectedTrackId}
-          className="w-full flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-md bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-[11.5px] font-semibold cursor-pointer"
+          className="w-full h-8 flex items-center justify-center gap-1.5 px-2.5 rounded-[8px] bg-[#1D5FE0] hover:bg-[#174FC0] disabled:opacity-50 text-white text-[11.5px] font-semibold cursor-pointer"
         >
           {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
           Detect Silences

@@ -21,6 +21,8 @@ interface Props {
   onUpdateOverlay: (id: string, patch: Partial<Omit<TextOverlayItem, 'id'>>) => void;
   onRemoveOverlay: (id: string) => void;
   onSeek: (timeUs: number) => void;
+  showTitleOutline?: boolean;
+  onToggleTitleOutline?: (show: boolean) => void;
 }
 
 export const TitlesPanel: React.FC<Props> = ({
@@ -32,6 +34,8 @@ export const TitlesPanel: React.FC<Props> = ({
   onUpdateOverlay,
   onRemoveOverlay,
   onSeek,
+  showTitleOutline = false,
+  onToggleTitleOutline,
 }) => {
   const overlays = project.textOverlays ?? [];
   const selected = overlays.find((o) => o.id === selectedOverlayId) ?? overlays[0] ?? null;
@@ -89,10 +93,10 @@ export const TitlesPanel: React.FC<Props> = ({
                   onSelectOverlay(o.id);
                   onSeek(o.timelineStartUs);
                 }}
-                className={`flex items-center justify-between gap-1.5 px-2 py-1 rounded cursor-pointer border text-[10.5px] ${
+                className={`flex items-center justify-between gap-1.5 px-2 py-1 rounded-[6px] cursor-pointer border text-[10.5px] ${
                   active
-                    ? 'bg-purple-50 dark:bg-purple-950/40 border-purple-400 text-purple-800 dark:text-purple-200'
-                    : 'bg-slate-50 dark:bg-[#22252B] border-transparent text-slate-700 dark:text-slate-200'
+                    ? 'bg-[#F3EEFC] border-[#C4B5FD] text-[#5B21B6]'
+                    : 'bg-[#F8FAFC] border-transparent text-[#374151] hover:bg-[#EEF0F4]'
                 }`}
               >
                 <span className="truncate font-medium" style={{ fontFamily: OVERLAY_FONT_CSS_STACK }}>
@@ -142,15 +146,22 @@ export const TitlesPanel: React.FC<Props> = ({
                 <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">Position</label>
                 <select
                   value={selected.position}
-                  onChange={(e) =>
-                    onUpdateOverlay(selected.id, { position: e.target.value as TextOverlayPosition })
-                  }
+                  onChange={(e) => {
+                    const nextPos = e.target.value as TextOverlayPosition;
+                    onUpdateOverlay(
+                      selected.id,
+                      nextPos === 'custom'
+                        ? { position: 'custom', customXbp: selected.customXbp ?? 5000, customYbp: selected.customYbp ?? 5000 }
+                        : { position: nextPos }
+                    );
+                  }}
                   className="w-full px-1.5 py-1 rounded border border-slate-200 dark:border-[#32363F] bg-white dark:bg-[#141518] text-[10.5px]"
                 >
                   <option value="center">Center</option>
                   <option value="bottom-left">Bottom Left</option>
                   <option value="bottom-center">Bottom Center</option>
                   <option value="top-center">Top Center</option>
+                  <option value="custom">Custom (X / Y)</option>
                 </select>
               </div>
               <div>
@@ -167,6 +178,66 @@ export const TitlesPanel: React.FC<Props> = ({
                   <option value="slide-up">Slide Up</option>
                 </select>
               </div>
+            </div>
+
+            {selected.position === 'custom' && (
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
+                    X ({Math.round((selected.customXbp ?? 5000) / 100)}%)
+                  </label>
+                  <input
+                    type="range"
+                    min={0}
+                    max={10000}
+                    step={100}
+                    value={selected.customXbp ?? 5000}
+                    onChange={(e) =>
+                      onUpdateOverlay(selected.id, { customXbp: Math.trunc(Number(e.target.value)) })
+                    }
+                    className="w-full editor-light-slider"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
+                    Y ({Math.round((selected.customYbp ?? 5000) / 100)}%)
+                  </label>
+                  <input
+                    type="range"
+                    min={0}
+                    max={10000}
+                    step={100}
+                    value={selected.customYbp ?? 5000}
+                    onChange={(e) =>
+                      onUpdateOverlay(selected.id, { customYbp: Math.trunc(Number(e.target.value)) })
+                    }
+                    className="w-full editor-light-slider"
+                  />
+                </div>
+              </div>
+            )}
+
+            <div className="space-y-1 pt-0.5 text-[10.5px] text-[#374151]">
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={selected.locked !== false}
+                  onChange={(e) => onUpdateOverlay(selected.id, { locked: e.target.checked })}
+                  className="accent-[#1D5FE0]"
+                />
+                <span>Lock position (prevent accidental drag)</span>
+              </label>
+              {onToggleTitleOutline && (
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={showTitleOutline}
+                    onChange={(e) => onToggleTitleOutline(e.target.checked)}
+                    className="accent-[#1D5FE0]"
+                  />
+                  <span>Show box outline (preview only)</span>
+                </label>
+              )}
             </div>
 
             <div className="grid grid-cols-2 gap-2">

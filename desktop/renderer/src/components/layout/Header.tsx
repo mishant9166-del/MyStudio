@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, useId } from 'react';
 import { Crop, ZoomIn, Sun, Moon, RotateCcw, RotateCw, FlipHorizontal, FlipVertical, RefreshCw, ChevronDown, Plus, Minus, Settings } from 'lucide-react';
 import { useScenes } from '../../context/SceneContext';
 import { useLanguage } from '../../context/LanguageContext';
@@ -64,6 +64,9 @@ export function Header({ selectedSourceId, onOpenAuth, user, isBlocked = false, 
   const { state, dispatch } = useScenes();
   const { t } = useLanguage();
   const { isOpen: isAiOpen, setIsOpen: setAiOpen, isListening: isAiListening } = useAiCopilot();
+  const logoGradA = useId();
+  const logoGradB = useId();
+  const aiBtnGrad = useId();
 
   const activeScene = state.scenes.find(s => s.id === state.activeSceneId);
   const selectedSource = activeScene?.sources.find(s => s.id === selectedSourceId);
@@ -173,21 +176,21 @@ export function Header({ selectedSourceId, onOpenAuth, user, isBlocked = false, 
         </div>
         
         <div className="flex items-center pl-1 pr-4 select-none gap-2">
-          <svg className="w-5 h-5 shrink-0" viewBox="0 0 24 24" fill="none">
+          <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none">
             <defs>
-              <linearGradient id="mystudio-logo-a" x1="0" y1="0" x2="1" y2="1">
+              <linearGradient id={logoGradA} x1="0" y1="0" x2="1" y2="1">
                 <stop offset="0%" stopColor="#60A5FA" />
-                <stop offset="100%" stopColor="#4F46E5" />
+                <stop offset="100%" stopColor="#2F7CF6" />
               </linearGradient>
-              <linearGradient id="mystudio-logo-b" x1="0" y1="0" x2="1" y2="1">
-                <stop offset="0%" stopColor="#4F46E5" />
-                <stop offset="100%" stopColor="#312E81" />
+              <linearGradient id={logoGradB} x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stopColor="#2F7CF6" />
+                <stop offset="100%" stopColor="#1D4ED8" />
               </linearGradient>
             </defs>
-            <path d="M3 7.5C3 5.8 4.4 4.5 6.1 4.5H9.2C10.9 4.5 12.2 5.9 12.2 7.6V14.2C12.2 15.9 10.8 17.2 9.1 17.2H6C4.3 17.2 3 15.8 3 14.1V7.5Z" transform="skewX(-12) translate(2 1)" fill="url(#mystudio-logo-a)" opacity="0.92" />
-            <path d="M11.5 6.8C11.5 5.1 12.9 3.8 14.6 3.8H17.7C19.4 3.8 20.7 5.2 20.7 6.9V13.5C20.7 15.2 19.3 16.5 17.6 16.5H14.5C12.8 16.5 11.5 15.1 11.5 13.4V6.8Z" transform="skewX(-12) translate(2 1)" fill="url(#mystudio-logo-b)" />
+            <path d="M3 7.5C3 5.8 4.4 4.5 6.1 4.5H9.2C10.9 4.5 12.2 5.9 12.2 7.6V14.2C12.2 15.9 10.8 17.2 9.1 17.2H6C4.3 17.2 3 15.8 3 14.1V7.5Z" transform="skewX(-12) translate(2 1)" fill={`url(#${logoGradA})`} opacity="0.92" />
+            <path d="M11.5 6.8C11.5 5.1 12.9 3.8 14.6 3.8H17.7C19.4 3.8 20.7 5.2 20.7 6.9V13.5C20.7 15.2 19.3 16.5 17.6 16.5H14.5C12.8 16.5 11.5 15.1 11.5 13.4V6.8Z" transform="skewX(-12) translate(2 1)" fill={`url(#${logoGradB})`} />
           </svg>
-          <span className="text-[14px] font-bold text-slate-800 dark:text-slate-100 tracking-[0.02em] flex items-center">
+          <span className="text-[13px] font-bold text-slate-800 dark:text-[#E6E7EA] tracking-[0.02em] flex items-center">
             MYSTUDIO
           </span>
         </div>
@@ -195,25 +198,25 @@ export function Header({ selectedSourceId, onOpenAuth, user, isBlocked = false, 
         {/* Mode Switcher (Batch 4: only implemented modes shown) */}
         {onChangeAppMode && (
           <div
-            className="flex items-center p-0.5 rounded-lg bg-slate-100 dark:bg-[#252830] border border-slate-200/80 dark:border-[#2F333B]"
+            className="flex items-center p-0.5 rounded-md bg-slate-100 dark:bg-[#242529] border border-slate-200/80 dark:border-[#2E3036]"
             style={{ WebkitAppRegion: 'no-drag' } as any}
           >
             <button
               onClick={() => onChangeAppMode('studio')}
-              className={`px-3 py-1 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
+              className={`px-2.5 py-0.5 rounded text-[11px] font-semibold transition-colors cursor-pointer ${
                 appMode === 'studio'
-                  ? 'bg-blue-600 text-white shadow-sm dark:bg-[#00C4CC] dark:text-[#111315]'
-                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+                  ? 'bg-[#2F7CF6] text-white shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900 dark:text-[#9B9EA6] dark:hover:text-[#E6E7EA]'
               }`}
             >
               Studio
             </button>
             <button
               onClick={() => onChangeAppMode('editor')}
-              className={`px-3 py-1 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
+              className={`px-2.5 py-0.5 rounded text-[11px] font-semibold transition-colors cursor-pointer ${
                 appMode === 'editor'
-                  ? 'bg-blue-600 text-white shadow-sm dark:bg-[#00C4CC] dark:text-[#111315]'
-                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+                  ? 'bg-[#2F7CF6] text-white shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900 dark:text-[#9B9EA6] dark:hover:text-[#E6E7EA]'
               }`}
             >
               Video Editor
@@ -497,8 +500,8 @@ export function Header({ selectedSourceId, onOpenAuth, user, isBlocked = false, 
               isAiListening
                 ? 'bg-red-500/15 text-red-500 ring-1 ring-red-500/40 animate-pulse'
                 : isAiOpen
-                  ? 'bg-[#00C4CC]/15 text-[#008C99] dark:text-[#00C4CC] ring-1 ring-[#00C4CC]/40'
-                  : 'text-slate-600 hover:text-[#008C99] hover:bg-slate-100 dark:text-slate-300 dark:hover:text-[#00C4CC] dark:hover:bg-[#252830]'
+                  ? 'bg-[#2F7CF6]/15 text-[#2563EB] dark:text-[#5B9BFF] ring-1 ring-[#2F7CF6]/40'
+                  : 'text-slate-600 hover:text-[#2F7CF6] hover:bg-slate-100 dark:text-[#9B9EA6] dark:hover:text-[#5B9BFF] dark:hover:bg-[#242529]'
             }`}
             title={t('MyStudio AI')}
           >
@@ -509,21 +512,21 @@ export function Header({ selectedSourceId, onOpenAuth, user, isBlocked = false, 
               aria-hidden="true"
             >
               <defs>
-                <linearGradient id="mystudio-ai-btn-grad" x1="3" y1="3" x2="21" y2="21" gradientUnits="userSpaceOnUse">
-                  <stop offset="0%" stopColor="#00C4CC" />
-                  <stop offset="55%" stopColor="#0EA5E9" />
+                <linearGradient id={aiBtnGrad} x1="3" y1="3" x2="21" y2="21" gradientUnits="userSpaceOnUse">
+                  <stop offset="0%" stopColor="#2F7CF6" />
+                  <stop offset="55%" stopColor="#3B82F6" />
                   <stop offset="100%" stopColor="#6366F1" />
                 </linearGradient>
               </defs>
               {/* Main sculpted 4-point AI star */}
               <path
                 d="M11 2.5C11.4 7.2 13.8 9.6 18.5 10C13.8 10.4 11.4 12.8 11 17.5C10.6 12.8 8.2 10.4 3.5 10C8.2 9.6 10.6 7.2 11 2.5Z"
-                fill={isAiListening ? 'currentColor' : 'url(#mystudio-ai-btn-grad)'}
+                fill={isAiListening ? 'currentColor' : `url(#${aiBtnGrad})`}
               />
               {/* Secondary accent glint */}
               <path
                 d="M18.5 14.5C18.7 16.5 19.7 17.5 21.5 17.7C19.7 17.9 18.7 18.9 18.5 20.7C18.3 18.9 17.3 17.9 15.5 17.7C17.3 17.5 18.3 16.5 18.5 14.5Z"
-                fill={isAiListening ? 'currentColor' : 'url(#mystudio-ai-btn-grad)'}
+                fill={isAiListening ? 'currentColor' : `url(#${aiBtnGrad})`}
                 opacity="0.85"
               />
             </svg>
@@ -532,11 +535,11 @@ export function Header({ selectedSourceId, onOpenAuth, user, isBlocked = false, 
         </div>
 
         {/* Theme Toggle Button */}
-        <div className="relative h-full flex items-center px-2 border-r border-slate-200 dark:border-[#2A2D34]">
+        <div className="relative h-full flex items-center px-2 border-r border-slate-200 dark:border-[#2A2C31]">
           <button
             onClick={onToggleTheme}
             style={{ WebkitAppRegion: 'no-drag' } as any}
-            className="w-7 h-7 rounded-md flex items-center justify-center text-slate-500 hover:text-slate-800 hover:bg-slate-100 dark:text-slate-400 dark:hover:text-[#00C4CC] dark:hover:bg-[#252830] transition-colors cursor-pointer"
+            className="w-7 h-7 rounded-md flex items-center justify-center text-slate-500 hover:text-slate-800 hover:bg-slate-100 dark:text-[#9B9EA6] dark:hover:text-[#5B9BFF] dark:hover:bg-[#242529] transition-colors cursor-pointer"
             title={isDarkMode ? t('Switch to Light Mode') : t('Switch to Dark Mode')}
           >
             {isDarkMode ? (
@@ -548,11 +551,11 @@ export function Header({ selectedSourceId, onOpenAuth, user, isBlocked = false, 
         </div>
 
         {/* Settings Button */}
-        <div className="relative h-full flex items-center px-2 border-r border-slate-200 dark:border-[#2A2D34]">
+        <div className="relative h-full flex items-center px-2 border-r border-slate-200 dark:border-[#2A2C31]">
           <button
             onClick={() => onOpenSettings?.('general')}
             style={{ WebkitAppRegion: 'no-drag' } as any}
-            className="w-7 h-7 rounded-md flex items-center justify-center text-slate-500 hover:text-slate-800 hover:bg-slate-100 dark:text-slate-400 dark:hover:text-[#00C4CC] dark:hover:bg-[#252830] transition-colors cursor-pointer"
+            className="w-7 h-7 rounded-md flex items-center justify-center text-slate-500 hover:text-slate-800 hover:bg-slate-100 dark:text-[#9B9EA6] dark:hover:text-[#5B9BFF] dark:hover:bg-[#242529] transition-colors cursor-pointer"
             title={t('Settings')}
           >
             <Settings className="w-4 h-4" strokeWidth={1.8} />

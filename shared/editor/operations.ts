@@ -3,7 +3,12 @@ import {
   clampVolumeBp,
 } from './audio';
 import {
+  CLIP_EFFECT_IDS,
+  getClipDurationUs,
   isTrackSyncLocked,
+  type BlurRegion,
+  type ClipEffect,
+  type EndScreenConfig,
   type EditorProject,
   type MediaAsset,
   type SceneSwitchEvent,
@@ -14,8 +19,14 @@ import {
   type TimelineTransition,
   type TransitionType,
 } from './schema';
-import { discoverAdjacentVideoCuts } from './transitions';
+import { discoverAdjacentVideoCuts, pruneInvalidTransitions } from './transitions';
 import { assertSignedTimeUs, assertTimeUs, type TimeUs } from './time';
+import {
+  DEFAULT_CLIP_SPEED_BP,
+  isValidClipSpeedBp,
+  sourceOffsetToTimelineUs,
+  timelineOffsetToSourceUs,
+} from './speed';
 
 function touch(project: EditorProject, updatedAtIso?: string): EditorProject {
   return {
@@ -58,13 +69,152 @@ export function removeMedia(project: EditorProject, mediaId: string, updatedAtIs
   const exists = project.media.some((m) => m.id === mediaId);
   if (!exists) throw new Error(`Media asset "${mediaId}" not found.`);
   return touch(
-    {
+    pruneInvalidTransitions({
       ...project,
       media: project.media.filter((m) => m.id !== mediaId),
       clips: project.clips.filter((c) => c.mediaId !== mediaId),
-    },
+    }),
     updatedAtIso
   );
+}
+
+export interface ClipOverlapPair {
+  trackId: string;
+  firstClipId: string;
+  secondClipId: string;
+}
+
+/**
+ * Returns every overlapping clip pair on the same track (exact integer microsecond bounds).
+ * Used both to warn on legacy projects and to verify no edit introduces an overlap.
+ */
+export function findOverlappingClipPairs(clips: TimelineClip[]): ClipOverlapPair[] {
+  const byTrack = new Map<string, TimelineClip[]>();
+  for (const c of clips) {
+    const list = byTrack.get(c.trackId) ?? [];
+    list.push(c);
+    byTrack.set(c.trackId, list);
+  }
+  const pairs: ClipOverlapPair[] = [];
+  for (const [trackId, list] of byTrack.entries()) {
+    const sorted = [...list].sort((a, b) => a.timelineStartUs - b.timelineStartUs || a.id.localeCompare(b.id));
+    for (let i = 0; i < sorted.length; i++) {
+      const a = sorted[i];
+      const aEnd = a.timelineStartUs + getClipDurationUs(a);
+      for (let j = i + 1; j < sorted.length; j++) {
+        const b = sorted[j];
+        if (b.timelineStartUs < aEnd) {
+          pairs.push({ trackId, firstClipId: a.id, secondClipId: b.id });
+        } else {
+          break;
+        }
+      }
+    }
+  }
+  return pairs;
+}
+
+/**
+ * Clamps a moved clip's timelineStartUs so it never overlaps another clip on targetTrackId.
+ * Prefers snapping cleanly against the nearest touching neighbor edge.
+ */
+export function clampMoveStartNoOverlap(
+  clips: TimelineClip[],
+  clipId: string,
+  targetTrackId: string,
+  desiredStartUs: TimeUs
+): TimeUs {
+  const clip = clips.find((c) => c.id === clipId);
+  const safeDesired = Math.max(0, Math.trunc(desiredStartUs));
+  if (!clip) return safeDesired;
+  const durUs = getClipDurationUs(clip);
+  const others = clips
+    .filter((c) => c.trackId === targetTrackId && c.id !== clipId)
+    .map((c) => ({ start: c.timelineStartUs, end: c.timelineStartUs + getClipDurationUs(c) }))
+    .sort((a, b) => a.start - b.start);
+
+  const collides = (s: TimeUs) => others.some((o) => s < o.end && s + durUs > o.start);
+  if (!collides(safeDesired)) return safeDesired;
+
+  // If this clip is ALREADY overlapping some clip(s) on this track (e.g. a legacy project),
+  // avoid jumping it abruptly across a neighbor on small drags. Keep it at its current position
+  // until the user drags it to a non-overlapping spot.
+  const currentlyOverlapping = others.some(
+    (o) => clip.timelineStartUs < o.end && clip.timelineStartUs + durUs > o.start
+  );
+  if (currentlyOverlapping) {
+    return clip.timelineStartUs;
+  }
+
+  // Candidate non-overlapping positions: right edge of each blocking clip, or left edge minus durUs
+  const candidates: TimeUs[] = [0];
+  for (const o of others) {
+    if (o.start - durUs >= 0) candidates.push(o.start - durUs);
+    candidates.push(o.end);
+  }
+  const valid = candidates.filter((cand) => cand >= 0 && !collides(cand));
+  if (valid.length === 0) return clip.timelineStartUs;
+  valid.sort((a, b) => Math.abs(a - safeDesired) - Math.abs(b - safeDesired) || a - b);
+  return valid[0];
+}
+
+/**
+ * Clamps a clip trim's sourceInUs/sourceOutUs so extending an edge stops at the neighbor clip.
+ */
+export function clampTrimNoOverlap(
+  clips: TimelineClip[],
+  clipId: string,
+  desiredInUs: TimeUs,
+  desiredOutUs: TimeUs
+): { sourceInUs: TimeUs; sourceOutUs: TimeUs } {
+  const clip = clips.find((c) => c.id === clipId);
+  if (!clip) return { sourceInUs: desiredInUs, sourceOutUs: desiredOutUs };
+  const startUs = clip.timelineStartUs;
+  const others = clips
+    .filter((c) => c.trackId === clip.trackId && c.id !== clipId)
+    .map((c) => ({ start: c.timelineStartUs, end: c.timelineStartUs + getClipDurationUs(c) }))
+    .sort((a, b) => a.start - b.start);
+
+  let nextOutUs = desiredOutUs;
+  // Find the earliest neighbor starting at or after our clip start
+  for (const o of others) {
+    if (o.start >= startUs) {
+      const maxTimelineDur = Math.max(1000, o.start - startUs);
+      if (sourceOffsetToTimelineUs(clip, nextOutUs - desiredInUs) > maxTimelineDur) {
+        nextOutUs = desiredInUs + timelineOffsetToSourceUs(clip, maxTimelineDur);
+      }
+      break;
+    }
+  }
+  if (nextOutUs <= desiredInUs) {
+    return { sourceInUs: clip.sourceInUs, sourceOutUs: clip.sourceOutUs };
+  }
+  return { sourceInUs: desiredInUs, sourceOutUs: nextOutUs };
+}
+
+/**
+ * Finds the earliest non-overlapping start time >= preferredStartUs on trackId for a clip of durationUs.
+ */
+export function findNextAvailableSlotUs(
+  clips: TimelineClip[],
+  trackId: string,
+  durationUs: TimeUs,
+  preferredStartUs = 0
+): TimeUs {
+  const safeDur = Math.max(1000, Math.trunc(durationUs));
+  let candidate = Math.max(0, Math.trunc(preferredStartUs));
+  const others = clips
+    .filter((c) => c.trackId === trackId)
+    .map((c) => ({ start: c.timelineStartUs, end: c.timelineStartUs + getClipDurationUs(c) }))
+    .sort((a, b) => a.start - b.start);
+
+  for (const o of others) {
+    if (candidate + safeDur <= o.start) break;
+    if (candidate < o.end) {
+      candidate = o.end;
+    }
+  }
+  return candidate;
 }
 
 export function addTrack(project: EditorProject, track: TimelineTrack, updatedAtIso?: string): EditorProject {
@@ -191,7 +341,7 @@ export function setClipFades(
   assertTimeUs(fadeOutUs, 'fadeOutUs');
   const clip = project.clips.find((c) => c.id === clipId);
   if (!clip) throw new Error(`Clip "${clipId}" not found.`);
-  const durUs = clip.sourceOutUs - clip.sourceInUs;
+  const durUs = getClipDurationUs(clip);
   const clampedIn = Math.min(durUs, fadeInUs);
   const clampedOut = Math.min(durUs, fadeOutUs);
   return touch(
@@ -308,7 +458,13 @@ export function removeClip(project: EditorProject, clipId: string, updatedAtIso?
   if (!project.clips.some((c) => c.id === clipId)) {
     throw new Error(`Clip "${clipId}" not found.`);
   }
-  return touch({ ...project, clips: project.clips.filter((c) => c.id !== clipId) }, updatedAtIso);
+  return touch(
+    pruneInvalidTransitions({
+      ...project,
+      clips: project.clips.filter((c) => c.id !== clipId),
+    }),
+    updatedAtIso
+  );
 }
 
 /**
@@ -406,7 +562,7 @@ export function rippleDeleteRange(
       continue;
     }
 
-    const clipDurUs = c.sourceOutUs - c.sourceInUs;
+    const clipDurUs = getClipDurationUs(c);
     const clipStartUs = c.timelineStartUs;
     const clipEndUs = clipStartUs + clipDurUs;
 
@@ -423,10 +579,10 @@ export function rippleDeleteRange(
     } else if (clipStartUs < rangeStartUs && clipEndUs > rangeEndUs) {
       // Long clip spans entire deleted range -> split into left and right pieces
       const leftDurUs = rangeStartUs - clipStartUs;
-      const rightSourceInUs = c.sourceInUs + (rangeEndUs - clipStartUs);
+      const rightSourceInUs = c.sourceInUs + timelineOffsetToSourceUs(c, rangeEndUs - clipStartUs);
       const leftPiece: TimelineClip = {
         ...c,
-        sourceOutUs: c.sourceInUs + leftDurUs,
+        sourceOutUs: c.sourceInUs + timelineOffsetToSourceUs(c, leftDurUs),
       };
       const rightPiece: TimelineClip = {
         ...c,
@@ -443,7 +599,7 @@ export function rippleDeleteRange(
       nextClips.push(
         withEdgeFadeOut({
           ...c,
-          sourceOutUs: c.sourceInUs + keepDurUs,
+          sourceOutUs: c.sourceInUs + timelineOffsetToSourceUs(c, keepDurUs),
         })
       );
     } else {
@@ -453,7 +609,7 @@ export function rippleDeleteRange(
         withEdgeFadeIn({
           ...c,
           timelineStartUs: rangeStartUs,
-          sourceInUs: c.sourceInUs + trimLeftUs,
+          sourceInUs: c.sourceInUs + timelineOffsetToSourceUs(c, trimLeftUs),
         })
       );
     }
@@ -512,23 +668,14 @@ export function rippleDeleteRange(
     }
   }
 
-  // Drop transitions referencing deleted clips
-  const remainingClipIds = new Set(nextClips.map((c) => c.id));
-  const nextTransitions = project.transitions
-    ? project.transitions.filter(
-        (tr) => remainingClipIds.has(tr.fromClipId) && remainingClipIds.has(tr.toClipId)
-      )
-    : undefined;
-
   return touch(
-    {
+    pruneInvalidTransitions({
       ...project,
       clips: nextClips,
       markers: nextMarkers,
       sceneSwitches: nextSceneSwitches,
       ...(nextTextOverlays !== undefined ? { textOverlays: nextTextOverlays } : {}),
-      ...(nextTransitions !== undefined ? { transitions: nextTransitions } : {}),
-    },
+    }),
     updatedAtIso
   );
 }
@@ -542,7 +689,7 @@ export function rippleDeleteClip(project: EditorProject, clipId: string, updated
   const syncAcrossAllLocked = targetTrack ? isTrackSyncLocked(targetTrack) : false;
 
   const rangeStartUs = target.timelineStartUs;
-  const rangeDurationUs = target.sourceOutUs - target.sourceInUs;
+  const rangeDurationUs = getClipDurationUs(target);
   const rangeEndUs = rangeStartUs + rangeDurationUs;
 
   return rippleDeleteRange(project, {
@@ -568,16 +715,19 @@ export function moveClip(
   }
   const found = project.clips.some((c) => c.id === clipId);
   if (!found) throw new Error(`Clip "${clipId}" not found.`);
+  const existing = project.clips.find((c) => c.id === clipId)!;
+  const targetTrackId = newTrackId ?? existing.trackId;
+  const safeStartUs = clampMoveStartNoOverlap(project.clips, clipId, targetTrackId, newTimelineStartUs);
 
   return touch(
-    {
+    pruneInvalidTransitions({
       ...project,
       clips: project.clips.map((c) =>
         c.id === clipId
-          ? { ...c, timelineStartUs: newTimelineStartUs, trackId: newTrackId ?? c.trackId }
+          ? { ...c, timelineStartUs: safeStartUs, trackId: targetTrackId }
           : c
       ),
-    },
+    }),
     updatedAtIso
   );
 }
@@ -602,21 +752,22 @@ export function trimClip(
     throw new Error(`Trim error: sourceOutUs (${newSourceOutUs}) exceeds media duration (${asset.durationUs}).`);
   }
 
-  const newDurUs = newSourceOutUs - newSourceInUs;
+  const clamped = clampTrimNoOverlap(project.clips, clipId, newSourceInUs, newSourceOutUs);
+  const newDurUs = getClipDurationUs({ ...clip, sourceInUs: clamped.sourceInUs, sourceOutUs: clamped.sourceOutUs });
   return touch(
-    {
+    pruneInvalidTransitions({
       ...project,
       clips: project.clips.map((c) => {
         if (c.id !== clipId) return c;
         return {
           ...c,
-          sourceInUs: newSourceInUs,
-          sourceOutUs: newSourceOutUs,
+          sourceInUs: clamped.sourceInUs,
+          sourceOutUs: clamped.sourceOutUs,
           ...(c.fadeInUs !== undefined ? { fadeInUs: Math.min(newDurUs, c.fadeInUs) } : {}),
           ...(c.fadeOutUs !== undefined ? { fadeOutUs: Math.min(newDurUs, c.fadeOutUs) } : {}),
         };
       }),
-    },
+    }),
     updatedAtIso
   );
 }
@@ -635,7 +786,8 @@ export function splitClip(
     throw new Error(`Clip "${rightClipId}" already exists.`);
   }
 
-  const clipEndUs = clip.timelineStartUs + (clip.sourceOutUs - clip.sourceInUs);
+  const origDurUs = getClipDurationUs(clip);
+  const clipEndUs = clip.timelineStartUs + origDurUs;
   if (splitTimelineUs <= clip.timelineStartUs || splitTimelineUs >= clipEndUs) {
     throw new Error(
       `Split time (${splitTimelineUs}) must be strictly inside clip range (${clip.timelineStartUs}..${clipEndUs}).`
@@ -643,30 +795,47 @@ export function splitClip(
   }
 
   const offsetUs = splitTimelineUs - clip.timelineStartUs;
-  const splitSourceUs = clip.sourceInUs + offsetUs;
-  const leftDurUs = splitSourceUs - clip.sourceInUs;
-  const rightDurUs = clip.sourceOutUs - splitSourceUs;
+  const rawSplitSourceUs = clip.sourceInUs + timelineOffsetToSourceUs(clip, offsetUs);
+  let splitSourceUs = Math.max(clip.sourceInUs + 1, Math.min(clip.sourceOutUs - 1, rawSplitSourceUs));
+
+  // Avoid ±1 µs rounding drift between left+right timeline durations on non-integer speeds.
+  for (const delta of [0, -1, 1, -2, 2]) {
+    const cand = rawSplitSourceUs + delta;
+    if (cand <= clip.sourceInUs || cand >= clip.sourceOutUs) continue;
+    const ld = sourceOffsetToTimelineUs(clip, cand - clip.sourceInUs);
+    const rd = sourceOffsetToTimelineUs(clip, clip.sourceOutUs - cand);
+    if (ld + rd === origDurUs) {
+      splitSourceUs = cand;
+      break;
+    }
+  }
+
+  const leftDurUs = sourceOffsetToTimelineUs(clip, splitSourceUs - clip.sourceInUs);
+  const rightDurUs = sourceOffsetToTimelineUs(clip, clip.sourceOutUs - splitSourceUs);
+  const exactRightStartUs = clip.timelineStartUs + leftDurUs;
 
   const leftClip: TimelineClip = {
     ...clip,
     sourceOutUs: splitSourceUs,
+    ...(clip.blurRegions ? { blurRegions: clip.blurRegions.map((r) => ({ ...r })) } : {}),
     ...(clip.fadeInUs !== undefined ? { fadeInUs: Math.min(leftDurUs, clip.fadeInUs) } : {}),
     ...(clip.fadeOutUs !== undefined ? { fadeOutUs: 0 } : {}),
   };
   const rightClip: TimelineClip = {
     ...clip,
     id: rightClipId,
-    timelineStartUs: splitTimelineUs,
+    timelineStartUs: exactRightStartUs,
     sourceInUs: splitSourceUs,
+    ...(clip.blurRegions ? { blurRegions: clip.blurRegions.map((r) => ({ ...r })) } : {}),
     ...(clip.fadeInUs !== undefined ? { fadeInUs: 0 } : {}),
     ...(clip.fadeOutUs !== undefined ? { fadeOutUs: Math.min(rightDurUs, clip.fadeOutUs) } : {}),
   };
 
   return touch(
-    {
+    pruneInvalidTransitions({
       ...project,
       clips: project.clips.flatMap((c) => (c.id === clipId ? [leftClip, rightClip] : [c])),
-    },
+    }),
     updatedAtIso
   );
 }
@@ -880,4 +1049,235 @@ export function applyTransitionToAllCuts(
   }
 
   return { project: next, appliedCount, skippedRemovedCount };
+}
+
+/**
+ * Sets or removes the single visual effect on a timeline clip.
+ * Passing `null` removes the effect completely.
+ * Passing `strengthBp: 0` stores 0 (no filter emitted in preview or export).
+ */
+export function setClipEffect(
+  project: EditorProject,
+  clipId: string,
+  effect: ClipEffect | null,
+  updatedAtIso?: string
+): EditorProject {
+  const clip = project.clips.find((c) => c.id === clipId);
+  if (!clip) {
+    throw new Error(`Clip "${clipId}" not found.`);
+  }
+  if (effect !== null) {
+    if (!CLIP_EFFECT_IDS.includes(effect.id)) {
+      throw new Error(`Invalid effect id: ${String(effect.id)}.`);
+    }
+    if (!Number.isInteger(effect.strengthBp) || effect.strengthBp < 0 || effect.strengthBp > 10000) {
+      throw new Error('effect.strengthBp must be an integer between 0 and 10000.');
+    }
+  }
+  return touch(
+    {
+      ...project,
+      clips: project.clips.map((c) => {
+        if (c.id !== clipId) return c;
+        if (effect === null) {
+          const { effect: _removed, ...rest } = c;
+          return rest;
+        }
+        return { ...c, effect: { id: effect.id, strengthBp: effect.strengthBp } };
+      }),
+    },
+    updatedAtIso
+  );
+}
+
+/**
+ * Sets a clip's playback speed (2500..40000 in 1% steps of 100 bp; 10000 = 1.00x).
+ * - Disabled for still images.
+ * - Ripples later clips forward (slower) or backward (faster) across the clip's track
+ *   and all sync-locked tracks, and shifts later titles and markers by the exact delta.
+ * - Clamps fades and transitions safely so none exceed the new clip duration.
+ */
+export function setClipSpeed(
+  project: EditorProject,
+  clipId: string,
+  speedBp: number,
+  updatedAtIso?: string
+): EditorProject {
+  if (!isValidClipSpeedBp(speedBp)) {
+    throw new Error('speedBp must be an integer between 2500 (0.25x) and 40000 (4x) in steps of 100 (1%).');
+  }
+  const clip = project.clips.find((c) => c.id === clipId);
+  if (!clip) {
+    throw new Error(`Clip "${clipId}" not found.`);
+  }
+  const asset = project.media.find((m) => m.id === clip.mediaId);
+  if (asset && asset.kind === 'image') {
+    throw new Error('Clip speed cannot be changed for still images.');
+  }
+
+  const oldDurUs = getClipDurationUs(clip);
+  const oldEndUs = clip.timelineStartUs + oldDurUs;
+  const updatedClipBase: TimelineClip =
+    speedBp === DEFAULT_CLIP_SPEED_BP
+      ? (() => {
+          const { speedBp: _removed, ...rest } = clip;
+          return rest;
+        })()
+      : { ...clip, speedBp };
+  const newDurUs = getClipDurationUs(updatedClipBase);
+  const deltaUs = newDurUs - oldDurUs;
+
+  const updatedClip: TimelineClip = {
+    ...updatedClipBase,
+    ...(updatedClipBase.fadeInUs !== undefined
+      ? { fadeInUs: Math.min(newDurUs, updatedClipBase.fadeInUs) }
+      : {}),
+    ...(updatedClipBase.fadeOutUs !== undefined
+      ? { fadeOutUs: Math.min(newDurUs, updatedClipBase.fadeOutUs) }
+      : {}),
+  };
+
+  const trackMap = new Map(project.tracks.map((t) => [t.id, t]));
+  const targetTrack = trackMap.get(clip.trackId);
+  const syncRipple = targetTrack ? isTrackSyncLocked(targetTrack) : false;
+
+  const shouldShiftTrack = (trackId: string): boolean => {
+    if (trackId === clip.trackId) return true;
+    if (!syncRipple) return false;
+    const t = trackMap.get(trackId);
+    return t ? isTrackSyncLocked(t) : false;
+  };
+
+  // Detect linked companion audio/video clips sharing the same media & exact timeline span
+  // on sync-locked tracks so changing speed on a video also speeds its separated audio.
+  const mediaMap = new Map(project.media.map((m) => [m.id, m]));
+  const linkedClipIds = new Set<string>([clipId]);
+  if (syncRipple) {
+    for (const c of project.clips) {
+      if (c.id === clipId || !shouldShiftTrack(c.trackId)) continue;
+      if (c.mediaId !== clip.mediaId) continue;
+      const cAsset = mediaMap.get(c.mediaId);
+      if (cAsset && cAsset.kind === 'image') continue;
+      const cEndUs = c.timelineStartUs + getClipDurationUs(c);
+      if (c.timelineStartUs === clip.timelineStartUs && cEndUs === oldEndUs) {
+        linkedClipIds.add(c.id);
+      }
+    }
+  }
+
+  const nextClips = project.clips.map((c) => {
+    if (c.id === clipId) return updatedClip;
+    if (linkedClipIds.has(c.id)) {
+      const linkedBase: TimelineClip =
+        speedBp === DEFAULT_CLIP_SPEED_BP
+          ? (() => {
+              const { speedBp: _removed, ...rest } = c;
+              return rest;
+            })()
+          : { ...c, speedBp };
+      const linkedNewDur = getClipDurationUs(linkedBase);
+      return {
+        ...linkedBase,
+        ...(linkedBase.fadeInUs !== undefined ? { fadeInUs: Math.min(linkedNewDur, linkedBase.fadeInUs) } : {}),
+        ...(linkedBase.fadeOutUs !== undefined ? { fadeOutUs: Math.min(linkedNewDur, linkedBase.fadeOutUs) } : {}),
+      };
+    }
+    if (deltaUs !== 0 && shouldShiftTrack(c.trackId) && c.timelineStartUs >= oldEndUs) {
+      return { ...c, timelineStartUs: Math.max(0, c.timelineStartUs + deltaUs) };
+    }
+    return c;
+  });
+
+  const nextMarkers =
+    deltaUs !== 0 && syncRipple
+      ? project.markers.map((m) =>
+          m.timeUs >= oldEndUs ? { ...m, timeUs: Math.max(0, m.timeUs + deltaUs) } : m
+        )
+      : project.markers;
+
+  const nextTextOverlays =
+    deltaUs !== 0 && syncRipple && project.textOverlays
+      ? project.textOverlays.map((o) =>
+          o.timelineStartUs >= oldEndUs
+            ? { ...o, timelineStartUs: Math.max(0, o.timelineStartUs + deltaUs) }
+            : o
+        )
+      : project.textOverlays;
+
+  // Clamp or drop transitions referencing this clip if the new duration is shorter.
+  let nextTransitions = project.transitions;
+  if (project.transitions && project.transitions.length > 0) {
+    nextTransitions = [];
+    for (const tr of project.transitions) {
+      if (tr.fromClipId === clipId || tr.toClipId === clipId) {
+        if (newDurUs < 100_000) continue;
+        const clampedDur = Math.min(tr.durationUs, newDurUs);
+        nextTransitions.push(clampedDur === tr.durationUs ? tr : { ...tr, durationUs: clampedDur });
+      } else {
+        nextTransitions.push(tr);
+      }
+    }
+  }
+
+  return touch(
+    pruneInvalidTransitions({
+      ...project,
+      clips: nextClips,
+      markers: nextMarkers,
+      ...(nextTextOverlays !== undefined ? { textOverlays: nextTextOverlays } : {}),
+      ...(nextTransitions !== undefined ? { transitions: nextTransitions } : {}),
+    }),
+    updatedAtIso
+  );
+}
+
+/**
+ * Sets (or clears) fixed source-tied area-blur boxes on a clip as a single undo step.
+ */
+export function setClipBlurRegions(
+  project: EditorProject,
+  clipId: string,
+  blurRegions: BlurRegion[],
+  updatedAtIso?: string
+): EditorProject {
+  const clip = project.clips.find((c) => c.id === clipId);
+  if (!clip) {
+    throw new Error(`Clip "${clipId}" not found.`);
+  }
+  const cloned = blurRegions.map((r) => ({ ...r }));
+  return touch(
+    {
+      ...project,
+      clips: project.clips.map((c) => {
+        if (c.id !== clipId) return c;
+        if (cloned.length === 0) {
+          const { blurRegions: _removed, ...rest } = c;
+          return rest;
+        }
+        return { ...c, blurRegions: cloned };
+      }),
+    },
+    updatedAtIso
+  );
+}
+
+/**
+ * Sets or clears the project's end screen configuration as a single undo step.
+ */
+export function setProjectEndScreen(
+  project: EditorProject,
+  endScreen: EndScreenConfig | null,
+  updatedAtIso?: string
+): EditorProject {
+  if (endScreen === null) {
+    const { endScreen: _removed, ...rest } = project;
+    return touch(rest as EditorProject, updatedAtIso);
+  }
+  return touch(
+    {
+      ...project,
+      endScreen: { ...endScreen },
+    },
+    updatedAtIso
+  );
 }

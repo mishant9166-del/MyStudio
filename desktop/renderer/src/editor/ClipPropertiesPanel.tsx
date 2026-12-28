@@ -1,5 +1,14 @@
 import React from 'react';
-import { formatTimeUs, type MediaAsset, type TimelineClip } from '../../../../shared/editor/browser';
+import {
+  createDefaultBlurRegion,
+  formatSpeedLabel,
+  formatTimeUs,
+  getClipSpeedBp,
+  type BlurRegion,
+  type MediaAsset,
+  type TimelineClip,
+} from '../../../../shared/editor/browser';
+import { v4 as uuidv4 } from 'uuid';
 import type { MediaUiMeta } from './types';
 
 interface Props {
@@ -9,6 +18,11 @@ interface Props {
   onUpdateMediaSyncOffset: (mediaId: string, syncOffsetUs: number) => void;
   onUpdateClipVolumeBp?: (clipId: string, volumeBp: number) => void;
   onUpdateClipFades?: (clipId: string, fadeInUs: number, fadeOutUs: number) => void;
+  onUpdateClipSpeed?: (clipId: string, speedBp: number) => void;
+  onSpeedDragStart?: () => void;
+  onSpeedDragChange?: (clipId: string, speedBp: number) => void;
+  onSpeedDragEnd?: () => void;
+  onUpdateClipBlurRegions?: (clipId: string, regions: BlurRegion[]) => void;
   onUpdateClipFraming?: (
     clipId: string,
     patch: { layout?: TimelineClip['layout']; panXBp?: number; panYBp?: number; zoomBp?: number }
@@ -24,6 +38,11 @@ export const ClipPropertiesPanel: React.FC<Props> = ({
   onUpdateMediaSyncOffset,
   onUpdateClipVolumeBp,
   onUpdateClipFades,
+  onUpdateClipSpeed,
+  onSpeedDragStart,
+  onSpeedDragChange,
+  onSpeedDragEnd,
+  onUpdateClipBlurRegions,
   onUpdateClipFraming,
   onGestureStart,
   onGestureEnd,
@@ -32,16 +51,16 @@ export const ClipPropertiesPanel: React.FC<Props> = ({
 
   return (
     <div className="flex-1 min-h-0 flex flex-col overflow-y-auto">
-      <div className="px-4 pt-3.5 pb-2 border-b border-slate-100 dark:border-[#2A2D34]">
-        <h2 className="text-[13.5px] font-bold text-slate-800 dark:text-slate-100">Clip Properties</h2>
+      <div className="px-3 pt-2.5 pb-2 border-b border-[#EEF0F4]">
+        <h2 className="text-[12px] font-semibold text-[#1F2937] tracking-tight">Clip properties</h2>
       </div>
 
       {!selectedMedia ? (
-        <div className="p-4 text-[12px] text-slate-400">
-          Select a media item or timeline clip to inspect its metadata.
+        <div className="p-3 text-[11px] text-[#6B7280]">
+          Select a clip to see and change its settings.
         </div>
       ) : (
-        <div className="p-4 space-y-4 text-[12px]">
+        <div className="p-3 space-y-3 text-[11px] text-[#1F2937]">
           <div>
             <p className="font-bold text-slate-800 dark:text-slate-100 break-words">{selectedMedia.name}</p>
             <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
@@ -114,6 +133,61 @@ export const ClipPropertiesPanel: React.FC<Props> = ({
                 </span>
               </div>
 
+              {onUpdateClipSpeed && selectedMedia.kind !== 'image' && (
+                <div className="pt-2 border-t border-slate-100 dark:border-[#2A2D34] space-y-1.5">
+                  <div className="flex justify-between items-center">
+                    <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">Speed</span>
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono text-[10.5px] text-slate-500 tabular-nums">
+                        {formatSpeedLabel(getClipSpeedBp(selectedClip))}
+                      </span>
+                      {getClipSpeedBp(selectedClip) !== 10000 && (
+                        <button
+                          type="button"
+                          onClick={() => onUpdateClipSpeed(selectedClip.id, 10000)}
+                          className="text-[10px] text-blue-600 hover:underline cursor-pointer"
+                        >
+                          Reset
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <input
+                    type="range"
+                    min={2500}
+                    max={40000}
+                    step={100}
+                    value={getClipSpeedBp(selectedClip)}
+                    onPointerDown={onSpeedDragStart}
+                    onPointerUp={onSpeedDragEnd}
+                    onPointerCancel={onSpeedDragEnd}
+                    onBlur={onSpeedDragEnd}
+                    onChange={(e) => {
+                      const bp = Math.trunc(Number(e.target.value));
+                      if (onSpeedDragChange) onSpeedDragChange(selectedClip.id, bp);
+                      else onUpdateClipSpeed(selectedClip.id, bp);
+                    }}
+                    className="w-full editor-light-slider"
+                  />
+                  <div className="flex flex-wrap gap-1">
+                    {[2500, 5000, 10000, 15000, 20000, 40000].map((bp) => (
+                      <button
+                        key={bp}
+                        type="button"
+                        onClick={() => onUpdateClipSpeed(selectedClip.id, bp)}
+                        className={`px-1.5 py-0.5 rounded text-[10px] font-medium cursor-pointer border ${
+                          getClipSpeedBp(selectedClip) === bp
+                            ? 'bg-[#EAF1FD] border-[#1D5FE0] text-[#1D5FE0]'
+                            : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
+                        }`}
+                      >
+                        {formatSpeedLabel(bp)}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {onUpdateClipVolumeBp && (
                 <div className="pt-2 border-t border-slate-100 dark:border-[#2A2D34] space-y-1.5">
                   <div className="flex justify-between items-center">
@@ -129,7 +203,7 @@ export const ClipPropertiesPanel: React.FC<Props> = ({
                     step={100}
                     value={selectedClip.volumeBp}
                     onChange={(e) => onUpdateClipVolumeBp(selectedClip.id, Math.trunc(Number(e.target.value)))}
-                    className="w-full h-1.5 accent-blue-600 cursor-pointer"
+                    className="w-full editor-light-slider"
                   />
                 </div>
               )}
@@ -164,6 +238,81 @@ export const ClipPropertiesPanel: React.FC<Props> = ({
                       className="w-full px-2 py-1 rounded bg-slate-50 dark:bg-[#141518] border border-slate-200 dark:border-[#2A2D34] text-[11px] tabular-nums"
                     />
                   </div>
+                </div>
+              )}
+
+              {onUpdateClipBlurRegions && selectedMedia.kind !== 'audio' && (
+                <div className="pt-2 border-t border-slate-100 dark:border-[#2A2D34] space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10.5px] font-semibold text-slate-600 dark:text-slate-300">
+                      Area Blur (source-tied)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const existing = selectedClip.blurRegions ?? [];
+                        onUpdateClipBlurRegions(selectedClip.id, [...existing, createDefaultBlurRegion(uuidv4().slice(0, 8))]);
+                      }}
+                      className="text-[10px] text-[#1D5FE0] hover:underline font-medium cursor-pointer"
+                    >
+                      + Add Box
+                    </button>
+                  </div>
+                  {(selectedClip.blurRegions ?? []).map((br, idx) => {
+                    const patchRegion = (patch: Partial<BlurRegion>) => {
+                      const next = (selectedClip.blurRegions ?? []).map((item) => {
+                        if (item.id !== br.id) return item;
+                        const merged = { ...item, ...patch };
+                        const w = Math.max(100, Math.min(10000, merged.wBp));
+                        const h = Math.max(100, Math.min(10000, merged.hBp));
+                        const x = Math.max(0, Math.min(10000 - w, merged.xBp));
+                        const y = Math.max(0, Math.min(10000 - h, merged.yBp));
+                        return { ...merged, xBp: x, yBp: y, wBp: w, hBp: h };
+                      });
+                      onUpdateClipBlurRegions(selectedClip.id, next);
+                    };
+                    return (
+                      <div key={br.id} className="p-2 rounded-[8px] border border-[#E2E6EC] bg-[#F8FAFC] space-y-1.5 text-[10px]">
+                        <div className="flex items-center justify-between">
+                          <span className="font-semibold text-[#374151]">Box {idx + 1}</span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onUpdateClipBlurRegions(
+                                selectedClip.id,
+                                (selectedClip.blurRegions ?? []).filter((item) => item.id !== br.id)
+                              )
+                            }
+                            className="text-red-600 hover:underline cursor-pointer"
+                          >
+                            Remove
+                          </button>
+                        </div>
+                        <div className="grid grid-cols-2 gap-1.5">
+                          <label className="space-y-0.5">
+                            <span className="text-[#6B7280]">X ({Math.round(br.xBp / 100)}%)</span>
+                            <input type="range" min={0} max={10000 - br.wBp} step={100} value={br.xBp} onChange={(e) => patchRegion({ xBp: Math.trunc(Number(e.target.value)) })} className="w-full editor-light-slider" />
+                          </label>
+                          <label className="space-y-0.5">
+                            <span className="text-[#6B7280]">Y ({Math.round(br.yBp / 100)}%)</span>
+                            <input type="range" min={0} max={10000 - br.hBp} step={100} value={br.yBp} onChange={(e) => patchRegion({ yBp: Math.trunc(Number(e.target.value)) })} className="w-full editor-light-slider" />
+                          </label>
+                          <label className="space-y-0.5">
+                            <span className="text-[#6B7280]">W ({Math.round(br.wBp / 100)}%)</span>
+                            <input type="range" min={100} max={10000 - br.xBp} step={100} value={br.wBp} onChange={(e) => patchRegion({ wBp: Math.trunc(Number(e.target.value)) })} className="w-full editor-light-slider" />
+                          </label>
+                          <label className="space-y-0.5">
+                            <span className="text-[#6B7280]">H ({Math.round(br.hBp / 100)}%)</span>
+                            <input type="range" min={100} max={10000 - br.yBp} step={100} value={br.hBp} onChange={(e) => patchRegion({ hBp: Math.trunc(Number(e.target.value)) })} className="w-full editor-light-slider" />
+                          </label>
+                        </div>
+                        <label className="block space-y-0.5">
+                          <span className="text-[#6B7280]">Strength ({Math.round(br.strengthBp / 100)}%)</span>
+                          <input type="range" min={1000} max={10000} step={500} value={br.strengthBp} onChange={(e) => patchRegion({ strengthBp: Math.trunc(Number(e.target.value)) })} className="w-full editor-light-slider" />
+                        </label>
+                      </div>
+                    );
+                  })}
                 </div>
               )}
 
@@ -221,7 +370,7 @@ export const ClipPropertiesPanel: React.FC<Props> = ({
                       onChange={(e) =>
                         onUpdateClipFraming(selectedClip.id, { zoomBp: Math.trunc(Number(e.target.value)) })
                       }
-                      className="w-full h-1.5 accent-blue-600 cursor-pointer"
+                      className="w-full editor-light-slider"
                     />
                   </div>
 
@@ -243,7 +392,7 @@ export const ClipPropertiesPanel: React.FC<Props> = ({
                       onChange={(e) =>
                         onUpdateClipFraming(selectedClip.id, { panXBp: Math.trunc(Number(e.target.value)) })
                       }
-                      className="w-full h-1.5 accent-blue-600 cursor-pointer"
+                      className="w-full editor-light-slider"
                     />
                   </div>
 
@@ -265,7 +414,7 @@ export const ClipPropertiesPanel: React.FC<Props> = ({
                       onChange={(e) =>
                         onUpdateClipFraming(selectedClip.id, { panYBp: Math.trunc(Number(e.target.value)) })
                       }
-                      className="w-full h-1.5 accent-blue-600 cursor-pointer"
+                      className="w-full editor-light-slider"
                     />
                   </div>
                 </div>

@@ -577,6 +577,8 @@ declare global {
 
       // Video Editor IPC (Batch 4)
       editorImportMediaDialog?: () => Promise<{ canceled: boolean; items: any[]; error?: string }>;
+      editorCancelImport?: () => Promise<{ ok: boolean }>;
+      onEditorImportProgress?: (callback: (payload: { index: number; total: number; fileName: string; done?: boolean }) => void) => () => void;
       editorProbeMedia?: (filePath: string) => Promise<any>;
       editorSaveProject?: (filePath: string | null, project: any) => Promise<{ ok: boolean; canceled?: boolean; filePath?: string; error?: string }>;
       editorOpenProject?: () => Promise<{ ok: boolean; canceled?: boolean; filePath?: string; project?: any; error?: string }>;
@@ -706,6 +708,51 @@ declare global {
           error?: string;
         }) => void
       ) => () => void;
+      editorVoGetFolder?: () => Promise<{ folderPath: string }>;
+      editorVoOpenFolder?: () => Promise<{ ok: boolean; error?: string }>;
+      editorVoChooseFolder?: () => Promise<{ canceled: boolean; folderPath: string }>;
+      editorVoStart?: (params: {
+        startUs: number;
+        folderPath?: string;
+      }) => Promise<{ ok: boolean; sessionId?: string; tempPath?: string; finalWavPath?: string; error?: string }>;
+      editorVoChunk?: (
+        sessionId: string,
+        chunk: Uint8Array
+      ) => Promise<{ ok: boolean; bytesWritten?: number; error?: string }>;
+      editorVoFinish?: (sessionId: string) => Promise<{
+        ok: boolean;
+        filePath?: string;
+        name?: string;
+        durationUs?: number;
+        startUs?: number;
+        error?: string;
+      }>;
+      editorVoCancel?: (sessionId: string) => Promise<{ ok: boolean }>;
+      editorVoListRecoverable?: () => Promise<
+        Array<{
+          id: string;
+          tempWebmPath: string;
+          finalWavPath: string;
+          startUs: number;
+          createdAtIso: string;
+          sizeBytes: number;
+        }>
+      >;
+      editorVoRecover?: (id: string) => Promise<{
+        ok: boolean;
+        filePath?: string;
+        name?: string;
+        durationUs?: number;
+        startUs?: number;
+        error?: string;
+      }>;
+      editorVoDiscardRecoverable?: (id: string) => Promise<{ ok: boolean }>;
+      editorEndScreenGetDefault?: () => Promise<{ ok: boolean; config: any | null; error?: string }>;
+      editorEndScreenSaveDefault?: (config: any) => Promise<{ ok: boolean; error?: string }>;
+      editorEndScreenPickImage?: (
+        role: 'background' | 'logo'
+      ) => Promise<{ ok: boolean; canceled?: boolean; filePath?: string; name?: string; error?: string }>;
+      editorEndScreenCheckFiles?: (paths: string[]) => Promise<{ missing: string[] }>;
     };
   }
 }

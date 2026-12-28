@@ -1,36 +1,36 @@
 # MyStudio — Third-Party Licenses, Source Offer & Compliance Audit (Batch 13, Stage 13D)
 
-**Updated:** 27 December 2026  
+**Updated:** 28 December 2026  
 **Scope:** Desktop app (`desktop/`), bundled FFmpeg 8.1, Electron/Chromium, on-demand `whisper.cpp` + `ggml-small`, VC++ runtime assessment, and H.264 patent licensing check.  
-*No application code was changed during this audit. This document is engineering compliance documentation, not legal advice.*
+*Steps A–E, GIF export, Effects, and the UI redesign added **zero new dependencies** (all built on existing Chromium/Electron APIs and LGPL-only FFmpeg filters: `palettegen`, `paletteuse`, `atempo`, `setpts`, `xfade`, `gblur`, `crop`, `overlay`, `fade`, `afade`, `colorchannelmixer`, `colorbalance`, `colortemperature`, `vignette`, `hue`, `cas`, `unsharp`, `libass`). This document is engineering compliance documentation, not legal advice.*
 
 ---
 
-## 1. Actionable Red Flags (Fix Before Building a Public Installer)
+## 1. Status of Prior Red Flags
 
-1. **Stale GPLv3 `@ffmpeg-installer/*` in root `package-lock.json` & `node_modules/`:**
-   - `desktop/package.json` no longer lists `@ffmpeg-installer/ffmpeg`, **but** root `package-lock.json` still has `desktop -> @ffmpeg-installer/ffmpeg` (pulling `@ffmpeg-installer/win32-x64@4.1.0`, **`GPLv3`**), and `node_modules/@ffmpeg-installer/win32-x64` is still present on disk.
-   - **Action:** Run `npm install` cleanly / prune stale `@ffmpeg-installer` packages before packaging so zero GPLv3 binaries enter the installer.
-2. **Bundled FFmpeg `libopenh264` is self-compiled (NOT Cisco's binary):**
+1. **Stale GPLv3 `@ffmpeg-installer/*` — RESOLVED:**
+   - Verified absent from root `package-lock.json` (`0` matches), `node_modules/@ffmpeg-installer/`, and `desktop/node_modules/@ffmpeg-installer/`.
+2. **Bundled FFmpeg `libopenh264` is self-compiled (NOT Cisco's binary) — OPEN (Legal Review):**
    - Cisco's Via LA (MPEG LA) H.264 royalty coverage applies **only** to Cisco's official runtime-downloaded binary, **not** to `libopenh264` compiled inside BtbN's FFmpeg. See Section 7.
-3. **Matching FFmpeg source tarball not yet archived locally:**
-   - `.cache/ffmpeg-lgpl/` contains the pinned **binary** zip (`ffmpeg-n8.1.4-49-gaa9f7a5289-win64-lgpl-8.1.zip`), not the corresponding FFmpeg source tarball. See Section 4.
+3. **Matching FFmpeg source tarball — RESOLVED (Archived Outside Git):**
+   - Archived in `.cache/ffmpeg-lgpl/source/` with verified checksums in `SHA256SUMS.txt`. See Section 4.
 4. **13 npm packages in `package-lock.json` report `MISSING` license metadata** (mostly workspace packages + 4 old transitive `passport-*`/`pause`/`xtraverse` packages from `backend/`). See Section 2.
 
 ---
 
-## 2. npm Dependencies (Direct + All 759 Transitive Packages in `package-lock.json`)
+## 2. npm Dependencies (Direct `desktop/` + Transitive Audit)
 
 **Direct `desktop/` runtime dependencies (`desktop/package.json`):**
 | Package | Version | Declared License |
 |---|---|---|
+| `@google/genai` | `^3.12.0` | Apache-2.0 |
 | `lucide-react` | `^1.31.0` | ISC |
 | `pdfjs-dist` | `^6.2.108` | Apache-2.0 |
 | `react` | `^19.2.8` | MIT |
 | `react-dom` | `^19.2.8` | MIT |
 | `uuid` | `^14.0.1` | MIT |
 
-**All 759 packages across root `package-lock.json` (summary by SPDX/metadata):**
+**Transitive packages across root `package-lock.json` (summary prior to `@ffmpeg-installer` prune; re-run full count if releasing `backend/` separately):**
 - `MIT`: 591
 - `ISC`: 57
 - `MPL-2.0`: 24
@@ -38,8 +38,8 @@
 - `Apache-2.0`: 17
 - `BSD-2-Clause`: 9
 - `BlueOak-1.0.0`: 8
-- `GPLv3`: 6 (`@ffmpeg-installer/linux-arm`, `linux-arm64`, `linux-ia32`, `linux-x64`, `win32-ia32`, `win32-x64` — **stale lockfile entry; must prune before release!**)
-- `LGPL-2.1`: 2 (`@ffmpeg-installer/ffmpeg@1.1.0`, `@ffmpeg-installer/darwin-x64@4.1.0` — stale lockfile entry)
+- `GPLv3` (`@ffmpeg-installer/*`): **0 shipped** (pruned from `package-lock.json` and `node_modules/`!)
+- `LGPL-2.1` (`@ffmpeg-installer/ffmpeg`, `darwin-x64`): **0 shipped** (pruned!)
 - `(LGPL-2.0 or MIT)`: 1 (`xmldom@0.1.31`, pulled by `xtraverse` — transitive)
 - `Python-2.0`: 1, `CC-BY-4.0`: 1, `0BSD`: 1, `WTFPL`: 1, dual/compound MIT/ISC/BSD/MPL/Apache/CC0/WTFPL: 7
 - `https://git.ffmpeg.org/gitweb/ffmpeg.git/blob_plain/HEAD:/LICENSE.md`: 1
@@ -84,7 +84,9 @@
     cd FFmpeg-Builds
     ./build.sh win64 lgpl 8.1
     ```
-  - **Action required before public release:** Download and archive the exact `release/8.1` (`aa9f7a5289`) source snapshot + the `autobuild-2026-12-25-12-42` scripts (and SHA-256 checksums) so you can fulfill LGPL v3 corresponding-source obligations for at least 3 years (or provide them directly alongside releases).
+  - **Matching source archived locally in `.cache/ffmpeg-lgpl/source/` (outside Git, verified in `SHA256SUMS.txt`):**
+    - `ffmpeg-aa9f7a5289.tar.gz` — SHA-256 `1a0e8576391ed5aa46b8071355d331c86e3b1236ba4dc462d6e443612c09ce9a`
+    - `BtbN-FFmpeg-Builds-autobuild-2026-12-25-12-42.tar.gz` — SHA-256 `14ffd99bfe8c99350faa51a1af4811b60239c62ce32a9bd475b5433c84e4c1cf`
   - **Not individually confirmed here:** Exact upstream license text of every single minor library inside BtbN's static build (e.g. exact patch versions pinned in BtbN's `scripts.d/` for `libaribb24`, `liboapv`, `libuavs3d`, `libvvenc`, etc.) — verify BtbN's `autobuild-2026-12-25-12-42` release notes/scripts before commercial distribution.
 
 ---

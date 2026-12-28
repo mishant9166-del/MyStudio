@@ -18,10 +18,18 @@ interface Props {
 
 const TRANSITION_LABELS: Array<{ value: TransitionType; label: string }> = [
   { value: 'cross-dissolve', label: 'Cross Dissolve' },
+  { value: 'fade-black', label: 'Fade to Black' },
+  { value: 'fade-white', label: 'Fade to White' },
   { value: 'slide-left', label: 'Slide Left' },
   { value: 'slide-right', label: 'Slide Right' },
   { value: 'slide-up', label: 'Slide Up' },
   { value: 'slide-down', label: 'Slide Down' },
+  { value: 'wipe-left', label: 'Wipe Left' },
+  { value: 'wipe-right', label: 'Wipe Right' },
+  { value: 'wipe-up', label: 'Wipe Up' },
+  { value: 'wipe-down', label: 'Wipe Down' },
+  { value: 'circle-open', label: 'Circle Open' },
+  { value: 'zoom-in', label: 'Zoom In' },
 ];
 
 export const TransitionsPanel: React.FC<Props> = ({

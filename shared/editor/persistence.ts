@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { validateProject, type EditorProject } from './schema';
+import { sanitizeProjectTransitions } from './transitions';
 
 export const AUTOSAVE_SUFFIX = '.autosave.mystudio.json';
 
@@ -22,11 +23,12 @@ function writeJsonAtomic(filePath: string, data: unknown): void {
 }
 
 export function saveProject(filePath: string, project: EditorProject): void {
-  const validation = validateProject(project);
+  const { project: sanitized } = sanitizeProjectTransitions(project);
+  const validation = validateProject(sanitized);
   if (!validation.valid) {
     throw new Error(`Cannot save invalid project: ${validation.errors.join(' ')}`);
   }
-  writeJsonAtomic(filePath, project);
+  writeJsonAtomic(filePath, sanitized);
 }
 
 export function loadProject(filePath: string): EditorProject {
@@ -41,11 +43,15 @@ export function loadProject(filePath: string): EditorProject {
     const msg = err instanceof Error ? err.message : String(err);
     throw new Error(`Project file is corrupted (invalid JSON) at "${filePath}": ${msg}`);
   }
-  const validation = validateProject(parsed);
+  const candidate =
+    parsed && typeof parsed === 'object'
+      ? sanitizeProjectTransitions(parsed as EditorProject).project
+      : parsed;
+  const validation = validateProject(candidate);
   if (!validation.valid) {
     throw new Error(`Invalid project file "${filePath}": ${validation.errors.join(' ')}`);
   }
-  return parsed as EditorProject;
+  return candidate as EditorProject;
 }
 
 export function getAutosavePath(recoveryDir: string, projectId: string): string {
