@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { X, HelpCircle, Settings, Plus } from 'lucide-react';
 import { useLanguage } from '../../context/LanguageContext';
+import { useStreaming } from '../../context/StreamingContext';
 
 interface Props {
   onClose: () => void;
@@ -8,6 +9,7 @@ interface Props {
 
 export const StreamConfigModal = ({ onClose }: Props) => {
   const { t } = useLanguage();
+  const { isStreaming, startStreaming, stopStreaming } = useStreaming();
   const [facebookEnabled, setFacebookEnabled] = useState(false);
   const [youtubeEnabled, setYoutubeEnabled] = useState(false);
   const [twitchEnabled, setTwitchEnabled] = useState(false);
@@ -17,7 +19,6 @@ export const StreamConfigModal = ({ onClose }: Props) => {
   const [facebookAuth, setFacebookAuth] = useState<any>(null);
   const [youtubeAuth, setYoutubeAuth] = useState<any>(null);
   const [twitchAuth, setTwitchAuth] = useState<any>(null);
-  const [isStreaming, setIsStreaming] = useState(false);
 
   const handleOAuth = (provider: string) => {
     // Open in external default browser
@@ -43,21 +44,16 @@ export const StreamConfigModal = ({ onClose }: Props) => {
   };
 
   const handleStartStream = async () => {
-    setIsStreaming(true);
     try {
-      // Mock passing a stream key based on toggles
-      // In reality, this would pass the actual keys or use saved settings
-      await window.electronAPI.startStreaming('dummy-oauth-stream-key');
+      await startStreaming();
     } catch (e) {
       console.error('Failed to start stream:', e);
-      setIsStreaming(false);
     }
   };
 
   const handleStopStream = async () => {
-    setIsStreaming(false);
     try {
-      await window.electronAPI.stopStreaming();
+      await stopStreaming();
     } catch (e) {
       console.error('Failed to stop stream:', e);
     }

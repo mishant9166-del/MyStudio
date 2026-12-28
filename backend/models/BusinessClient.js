@@ -6,6 +6,7 @@ const businessClientSchema = new mongoose.Schema({
     contact_name: { type: String, default: '' },
     email: { type: String, unique: true, sparse: true },
     phone: { type: String, unique: true, sparse: true },
+    password: { type: String, default: '' },
     plan: { type: String, default: '' },
     status: { type: String, default: 'Active' },
     createdAt: { type: Date, default: Date.now }

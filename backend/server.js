@@ -3,6 +3,7 @@ const dns = require('dns');
 dns.setDefaultResultOrder('ipv4first');
 const express = require('express');
 const cors = require('cors');
+const crypto = require('crypto');
 const mongoose = require('mongoose');
 
 const License = require('./models/License');
@@ -15,6 +16,7 @@ const Message = require('./models/Message');
 
 const User = require('./models/User');
 const BusinessClient = require('./models/BusinessClient');
+const BusinessEmployee = require('./models/BusinessEmployee');
 const bcrypt = require('bcryptjs');
 
 const session = require('express-session');
@@ -22,6 +24,8 @@ const passport = require('passport');
 const GoogleStrategy = require('passport-google-oauth20').Strategy;
 const FacebookStrategy = require('passport-facebook').Strategy;
 const TwitterStrategy = require('passport-twitter').Strategy;
+const YoutubeStrategy = require('passport-youtube-v3').Strategy;
+const TwitchStrategy = require('passport-twitch-new').Strategy;
 
 const app = express();
 app.use(cors());
@@ -66,42 +70,127 @@ async function handleOAuthLogin(profile, email, done) {
     }
 }
 
-passport.use(new GoogleStrategy({
-    clientID: process.env.GOOGLE_CLIENT_ID,
-    clientSecret: process.env.GOOGLE_CLIENT_SECRET,
-    callbackURL: "http://localhost:3001/v1/auth/google/callback"
-  },
-  async (accessToken, refreshToken, profile, done) => {
-    const email = profile.emails && profile.emails[0] ? profile.emails[0].value : null;
-    return handleOAuthLogin(profile, email, done);
-  }
-));
+const PORT = process.env.PORT || 3001;
+const PUBLIC_BASE_URL = (process.env.PUBLIC_BASE_URL || `http://localhost:${PORT}`).replace(/\/+$/, '');
+const TOKEN_SECRET = process.env.SESSION_SECRET || 'mystudio_secret';
 
-passport.use(new FacebookStrategy({
-    clientID: process.env.FACEBOOK_APP_ID,
-    clientSecret: process.env.FACEBOOK_APP_SECRET,
-    callbackURL: "http://localhost:3001/v1/auth/facebook/callback",
-    profileFields: ['id', 'displayName', 'emails']
-  },
-  async (accessToken, refreshToken, profile, done) => {
-    const email = profile.emails && profile.emails[0] ? profile.emails[0].value : null;
-    return handleOAuthLogin(profile, email, done);
-  }
-));
+function signAuthToken(payload) {
+    const exp = Date.now() + 7 * 24 * 60 * 60 * 1000;
+    const data = Buffer.from(JSON.stringify({ ...payload, exp })).toString('base64url');
+    const sig = crypto.createHmac('sha256', TOKEN_SECRET).update(data).digest('base64url');
+    return `${data}.${sig}`;
+}
 
-passport.use(new TwitterStrategy({
-    consumerKey: process.env.TWITTER_CONSUMER_KEY,
-    consumerSecret: process.env.TWITTER_CONSUMER_SECRET,
-    callbackURL: "http://localhost:3001/v1/auth/twitter/callback",
-    includeEmail: true
-  },
-  async (token, tokenSecret, profile, done) => {
-    const email = profile.emails && profile.emails[0] ? profile.emails[0].value : null;
-    return handleOAuthLogin(profile, email, done);
-  }
-));
+function verifyAuthToken(token) {
+    if (!token || typeof token !== 'string' || !token.includes('.')) return null;
+    const [data, sig] = token.split('.');
+    const expected = crypto.createHmac('sha256', TOKEN_SECRET).update(data).digest('base64url');
+    if (sig.length !== expected.length) return null;
+    if (!crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) return null;
+    try {
+        const parsed = JSON.parse(Buffer.from(data, 'base64url').toString('utf8'));
+        if (!parsed.exp || Date.now() > parsed.exp) return null;
+        return parsed;
+    } catch {
+        return null;
+    }
+}
 
-const PORT = process.env.PORT || 3000;
+function requireAdmin(req, res, next) {
+    const token = req.headers['x-admin-token'] || (req.headers.authorization || '').replace(/^Bearer\s+/i, '');
+    const decoded = verifyAuthToken(token);
+    if (!decoded || decoded.scope !== 'admin') {
+        return res.status(401).json({ error: 'Admin authentication required.' });
+    }
+    req.adminUser = decoded;
+    next();
+}
+
+function requireBusiness(req, res, next) {
+    const token = req.headers['x-business-token'] || (req.headers.authorization || '').replace(/^Bearer\s+/i, '');
+    const decoded = verifyAuthToken(token);
+    if (!decoded || decoded.scope !== 'business') {
+        return res.status(401).json({ error: 'Business authentication required.' });
+    }
+    req.businessUser = decoded;
+    next();
+}
+
+function requireBusinessOwner(req, res, next) {
+    requireBusiness(req, res, () => {
+        if (req.businessUser.role !== 'owner') {
+            return res.status(403).json({ error: 'Restricted: only the Business Owner can perform this action.' });
+        }
+        next();
+    });
+}
+
+if (process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET) {
+    passport.use(new GoogleStrategy({
+        clientID: process.env.GOOGLE_CLIENT_ID,
+        clientSecret: process.env.GOOGLE_CLIENT_SECRET,
+        callbackURL: `${PUBLIC_BASE_URL}/v1/auth/google/callback`
+      },
+      async (accessToken, refreshToken, profile, done) => {
+        const email = profile.emails && profile.emails[0] ? profile.emails[0].value : null;
+        return handleOAuthLogin(profile, email, done);
+      }
+    ));
+}
+
+if (process.env.FACEBOOK_APP_ID && process.env.FACEBOOK_APP_SECRET) {
+    passport.use(new FacebookStrategy({
+        clientID: process.env.FACEBOOK_APP_ID,
+        clientSecret: process.env.FACEBOOK_APP_SECRET,
+        callbackURL: `${PUBLIC_BASE_URL}/v1/auth/facebook/callback`,
+        profileFields: ['id', 'displayName', 'emails']
+      },
+      async (accessToken, refreshToken, profile, done) => {
+        const email = profile.emails && profile.emails[0] ? profile.emails[0].value : null;
+        return handleOAuthLogin(profile, email, done);
+      }
+    ));
+}
+
+if (process.env.TWITTER_CONSUMER_KEY && process.env.TWITTER_CONSUMER_SECRET) {
+    passport.use(new TwitterStrategy({
+        consumerKey: process.env.TWITTER_CONSUMER_KEY,
+        consumerSecret: process.env.TWITTER_CONSUMER_SECRET,
+        callbackURL: `${PUBLIC_BASE_URL}/v1/auth/twitter/callback`,
+        includeEmail: true
+      },
+      async (token, tokenSecret, profile, done) => {
+        const email = profile.emails && profile.emails[0] ? profile.emails[0].value : null;
+        return handleOAuthLogin(profile, email, done);
+      }
+    ));
+}
+
+if (process.env.YOUTUBE_CLIENT_ID && process.env.YOUTUBE_CLIENT_SECRET) {
+    passport.use(new YoutubeStrategy({
+        clientID: process.env.YOUTUBE_CLIENT_ID,
+        clientSecret: process.env.YOUTUBE_CLIENT_SECRET,
+        callbackURL: `${PUBLIC_BASE_URL}/v1/auth/youtube/callback`,
+        scope: ['https://www.googleapis.com/auth/youtube.readonly']
+      },
+      async (accessToken, refreshToken, profile, done) => {
+        return handleOAuthLogin(profile, null, done);
+      }
+    ));
+}
+
+if (process.env.TWITCH_CLIENT_ID && process.env.TWITCH_CLIENT_SECRET) {
+    passport.use(new TwitchStrategy({
+        clientID: process.env.TWITCH_CLIENT_ID,
+        clientSecret: process.env.TWITCH_CLIENT_SECRET,
+        callbackURL: `${PUBLIC_BASE_URL}/v1/auth/twitch/callback`,
+        scope: ['user_read']
+      },
+      async (accessToken, refreshToken, profile, done) => {
+        return handleOAuthLogin(profile, profile.email || null, done);
+      }
+    ));
+}
 
 // Connect to MongoDB (with public DNS fallback for macOS/router SRV lookup failures)
 const mongoUri = process.env.MONGODB_URI || 'mongodb://localhost:27017/mystudio';
@@ -217,6 +306,11 @@ function handleOAuthCallback(provider) {
     };
 }
 
+// Health Check
+app.get('/health', (req, res) => {
+    res.json({ status: 'ok', service: 'mystudio-unified-backend' });
+});
+
 // OAuth Routes
 app.get('/v1/auth/google', startOAuth('google', { scope: ['profile', 'email'] }));
 app.get('/v1/auth/google/callback', handleOAuthCallback('google'));
@@ -226,6 +320,12 @@ app.get('/v1/auth/facebook/callback', handleOAuthCallback('facebook'));
 
 app.get('/v1/auth/twitter', startOAuth('twitter'));
 app.get('/v1/auth/twitter/callback', handleOAuthCallback('twitter'));
+
+app.get('/v1/auth/youtube', startOAuth('youtube'));
+app.get('/v1/auth/youtube/callback', handleOAuthCallback('youtube'));
+
+app.get('/v1/auth/twitch', startOAuth('twitch'));
+app.get('/v1/auth/twitch/callback', handleOAuthCallback('twitch'));
 
 app.get('/v1/auth/status', (req, res) => {
     res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
@@ -1066,7 +1166,13 @@ app.post('/api/business-clients', async (req, res) => {
         }
 
         const newClient = new BusinessClient({
-            client_id: generated_client_id, company_name, contact_name, email, phone, plan
+            client_id: generated_client_id,
+            company_name,
+            contact_name,
+            email,
+            phone,
+            password: password ? await bcrypt.hash(password, 10) : '',
+            plan
         });
         await newClient.save();
         
@@ -1457,8 +1563,273 @@ app.get('/api/analytics/summary', async (req, res) => {
 });
 
 
+// ============================================================================
+// Admin Security Auth Routes
+// ============================================================================
+app.post('/api/admin/login', async (req, res) => {
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    const password = String(req.body?.password || '');
+    const expectedEmail = String(process.env.ADMIN_EMAIL || 'admin@mystudio.com').trim().toLowerCase();
+    const expectedPassword = String(process.env.ADMIN_PASSWORD || 'Admin@123');
+    if (email !== expectedEmail || password !== expectedPassword) {
+        return res.status(401).json({ error: 'Invalid admin email or password.' });
+    }
+    const token = signAuthToken({ scope: 'admin', email, name: 'Super Admin' });
+    res.json({ token, admin: { email, name: 'Super Admin' } });
+});
+
+app.get('/api/admin/me', requireAdmin, (req, res) => {
+    res.json({ admin: { email: req.adminUser.email, name: req.adminUser.name } });
+});
+
+// ============================================================================
+// Business Owner & Employee Portal Auth + Role-Restricted Routes
+// ============================================================================
+app.post('/api/business/register', async (req, res) => {
+    try {
+        const { company_name, contact_name, email, password, phone } = req.body || {};
+        const cleanEmail = String(email || '').trim().toLowerCase();
+        if (!company_name || !cleanEmail || !password) {
+            return res.status(400).json({ error: 'Company name, email, and password are required.' });
+        }
+        const existingClient = await BusinessClient.findOne({ email: cleanEmail });
+        if (existingClient) return res.status(400).json({ error: 'Business email already registered.' });
+
+        const client_id = `BC-${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
+        const hashedPassword = await bcrypt.hash(String(password), 10);
+        const created = new BusinessClient({
+            client_id,
+            company_name: String(company_name).trim(),
+            contact_name: String(contact_name || company_name).trim(),
+            email: cleanEmail,
+            phone: phone ? String(phone).trim() : undefined,
+            password: hashedPassword,
+            plan: 'Trial',
+            status: 'Active',
+        });
+        await created.save();
+
+        const token = signAuthToken({
+            scope: 'business',
+            role: 'owner',
+            owner_client_id: created.client_id,
+            email: created.email,
+            name: created.contact_name || created.company_name,
+            company_name: created.company_name,
+        });
+        res.json({
+            token,
+            account: {
+                role: 'owner',
+                owner_client_id: created.client_id,
+                company_name: created.company_name,
+                name: created.contact_name || created.company_name,
+                email: created.email,
+                restrictions: {
+                    canManageBilling: true,
+                    canManageEmployees: true,
+                    canManageLicenses: true,
+                    canViewAnalytics: true,
+                },
+            },
+        });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+app.post('/api/business/login', async (req, res) => {
+    try {
+        const cleanEmail = String(req.body?.email || '').trim().toLowerCase();
+        const password = String(req.body?.password || '');
+        if (!cleanEmail || !password) {
+            return res.status(400).json({ error: 'Email and password are required.' });
+        }
+
+        // 1. Try Business Owner login
+        const owner = await BusinessClient.findOne({ email: cleanEmail });
+        if (owner) {
+            if (owner.status === 'Suspended' || owner.status === 'Inactive') {
+                return res.status(403).json({ error: 'Business account is suspended. Contact Admin.' });
+            }
+            let valid = false;
+            if (owner.password) {
+                valid = await bcrypt.compare(password, owner.password);
+            } else {
+                const linkedUser = await User.findOne({ email: cleanEmail });
+                if (linkedUser?.password) valid = await bcrypt.compare(password, linkedUser.password);
+            }
+            if (!valid) return res.status(401).json({ error: 'Invalid email or password.' });
+
+            const token = signAuthToken({
+                scope: 'business',
+                role: 'owner',
+                owner_client_id: owner.client_id,
+                email: owner.email,
+                name: owner.contact_name || owner.company_name,
+                company_name: owner.company_name,
+            });
+            return res.json({
+                token,
+                account: {
+                    role: 'owner',
+                    owner_client_id: owner.client_id,
+                    company_name: owner.company_name,
+                    name: owner.contact_name || owner.company_name,
+                    email: owner.email,
+                    restrictions: {
+                        canManageBilling: true,
+                        canManageEmployees: true,
+                        canManageLicenses: true,
+                        canViewAnalytics: true,
+                    },
+                },
+            });
+        }
+
+        // 2. Try Business Employee login
+        const emp = await BusinessEmployee.findOne({ email: cleanEmail });
+        if (!emp) return res.status(401).json({ error: 'Invalid email or password.' });
+        if (emp.status === 'Suspended') {
+            return res.status(403).json({ error: 'Employee account is suspended by Business Owner.' });
+        }
+        const ok = await bcrypt.compare(password, emp.password);
+        if (!ok) return res.status(401).json({ error: 'Invalid email or password.' });
+
+        const parentCompany = await BusinessClient.findOne({ client_id: emp.owner_client_id });
+        const token = signAuthToken({
+            scope: 'business',
+            role: 'employee',
+            employee_id: emp.employee_id,
+            owner_client_id: emp.owner_client_id,
+            email: emp.email,
+            name: emp.name,
+            company_name: parentCompany?.company_name || 'Company',
+            restrictions: emp.restrictions,
+        });
+        return res.json({
+            token,
+            account: {
+                role: 'employee',
+                employee_id: emp.employee_id,
+                owner_client_id: emp.owner_client_id,
+                company_name: parentCompany?.company_name || 'Company',
+                name: emp.name,
+                email: emp.email,
+                department: emp.department,
+                restrictions: emp.restrictions,
+            },
+        });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+app.get('/api/business/me', requireBusiness, (req, res) => {
+    res.json({ account: req.businessUser });
+});
+
+app.get('/api/business/dashboard', requireBusiness, async (req, res) => {
+    try {
+        const ownerId = req.businessUser.owner_client_id;
+        const owner = await BusinessClient.findOne({ client_id: ownerId });
+        const licenses = await License.find({
+            $or: [{ user_id: ownerId }, ...(owner?.email ? [{ user_email: owner.email }] : [])],
+        });
+        const licenseKeys = licenses.map((l) => l.license_key);
+        const devices = await Device.find({ license_key: { $in: licenseKeys } });
+        const employees = req.businessUser.role === 'owner'
+            ? await BusinessEmployee.find({ owner_client_id: ownerId }).select('-password')
+            : [];
+        res.json({
+            company: owner ? { company_name: owner.company_name, plan: owner.plan, status: owner.status } : null,
+            licenses,
+            devices,
+            employees,
+        });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+app.get('/api/business/employees', requireBusinessOwner, async (req, res) => {
+    try {
+        const employees = await BusinessEmployee.find({
+            owner_client_id: req.businessUser.owner_client_id,
+        }).select('-password').sort({ createdAt: -1 });
+        res.json(employees);
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+app.post('/api/business/employees', requireBusinessOwner, async (req, res) => {
+    try {
+        const { name, email, password, department, restrictions } = req.body || {};
+        const cleanEmail = String(email || '').trim().toLowerCase();
+        if (!name || !cleanEmail || !password) {
+            return res.status(400).json({ error: 'Name, email, and password are required.' });
+        }
+        const exists = await BusinessEmployee.findOne({ email: cleanEmail });
+        if (exists) return res.status(400).json({ error: 'Employee email already exists.' });
+
+        const hashedPassword = await bcrypt.hash(String(password), 10);
+        const emp = new BusinessEmployee({
+            employee_id: `EMP-${Math.random().toString(36).substring(2, 8).toUpperCase()}`,
+            owner_client_id: req.businessUser.owner_client_id,
+            name: String(name).trim(),
+            email: cleanEmail,
+            password: hashedPassword,
+            department: String(department || 'Studio').trim(),
+            restrictions: {
+                canManageBilling: false,
+                canManageEmployees: false,
+                canManageLicenses: Boolean(restrictions?.canManageLicenses),
+                canViewAnalytics: restrictions?.canViewAnalytics !== false,
+            },
+        });
+        await emp.save();
+        const safe = emp.toObject();
+        delete safe.password;
+        res.json(safe);
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+app.patch('/api/business/employees/:id', requireBusinessOwner, async (req, res) => {
+    try {
+        const { status, department, restrictions } = req.body || {};
+        const update = {};
+        if (status) update.status = status;
+        if (department !== undefined) update.department = department;
+        if (restrictions) update.restrictions = restrictions;
+        const updated = await BusinessEmployee.findOneAndUpdate(
+            { employee_id: req.params.id, owner_client_id: req.businessUser.owner_client_id },
+            update,
+            { new: true }
+        ).select('-password');
+        if (!updated) return res.status(404).json({ error: 'Employee not found.' });
+        res.json(updated);
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
+app.delete('/api/business/employees/:id', requireBusinessOwner, async (req, res) => {
+    try {
+        await BusinessEmployee.findOneAndDelete({
+            employee_id: req.params.id,
+            owner_client_id: req.businessUser.owner_client_id,
+        });
+        res.json({ success: true });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
 const server = app.listen(PORT, () => {
-    console.log(`Techris Admin Server running on http://localhost:${PORT}`);
+    console.log(`MyStudio Unified Backend running on http://localhost:${PORT}`);
 });
 server.on('error', (err) => {
     console.error(`Admin Server failed on port ${PORT}:`, err.message);

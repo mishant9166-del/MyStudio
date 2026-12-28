@@ -6,6 +6,13 @@ import { drawLowerThird } from '../effects/LowerThirdRenderer';
 import { drawTimeOverlays, activeTimeOverlayBounds } from '../time/TimeRenderer';
 import { drawCameraWithAiEnhancements, drawLiveCaptionsOnCanvas } from '../../ai/faceAutoFrame';
 import {
+  AI_VISUAL_EVENT,
+  getAiVisualSettings,
+  updateAiVisualSettings,
+  type AiVisualSettings,
+} from '../../ai/aiVisualState';
+import type { ChromaBrushStroke } from '../../../../shared/types/index.d';
+import {
   GENERAL_SETTINGS_EVENT,
   hydrateGeneralSettings,
   loadGeneralSettings,
@@ -1393,7 +1400,7 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
               
               if (sw > 0 && sh > 0) {
                 if (source.type === 'camera') {
-                  drawCameraWithAiEnhancements(ctx, source.id, frame, sx, sy, sw, sh, x, y, w, h, zoom, Boolean(source.flipX), Boolean(source.flipY));
+                  drawCameraWithAiEnhancements(ctx, source.id, frame, sx, sy, sw, sh, x, y, w, h, zoom, Boolean(source.flipX), Boolean(source.flipY), (source as any).chromaMaskStrokes);
                 } else if (zoom !== 1) {
                   const drawW = w * zoom;
                   const drawH = h * zoom;
@@ -1935,9 +1942,246 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
     };
   };
 
+  const [aiVisual, setAiVisual] = useState<AiVisualSettings>(() => getAiVisualSettings());
+  const [chromaCursor, setChromaCursor] = useState<{
+    x: number;
+    y: number;
+    radiusPx: number;
+    mode: 'erase' | 'keep' | 'reset';
+  } | null>(null);
+  const chromaBrushPaintingRef = useRef<{
+    active: boolean;
+    sourceId: string;
+    strokeId: string;
+    points: Array<{ x: number; y: number }>;
+  } | null>(null);
+  const chromaRedoRef = useRef<Map<string, ChromaBrushStroke[]>>(new Map());
+  const activeSceneRef = useRef(activeScene);
+  activeSceneRef.current = activeScene;
+
+  useEffect(() => {
+    const onVisualSync = (ev: Event) => {
+      const detail = (ev as CustomEvent<AiVisualSettings>).detail;
+      const next = detail || getAiVisualSettings();
+      setAiVisual(next);
+      if (!next.chromaBrushActive) {
+        setChromaCursor(null);
+      }
+    };
+    window.addEventListener(AI_VISUAL_EVENT, onVisualSync);
+    return () => window.removeEventListener(AI_VISUAL_EVENT, onVisualSync);
+  }, []);
+
+  useEffect(() => {
+    const getTargetCam = () => {
+      const scene = activeSceneRef.current;
+      if (!scene) return null;
+      const sel = scene.sources.find((s) => s.id === selectedSourceId && s.type === 'camera');
+      return sel || scene.sources.find((s) => s.type === 'camera' && s.visible) || null;
+    };
+
+    const emitHistory = (cam: any) => {
+      const undoCount = cam?.chromaMaskStrokes?.length || 0;
+      const redoCount = cam ? (chromaRedoRef.current.get(cam.id)?.length || 0) : 0;
+      window.dispatchEvent(
+        new CustomEvent('mystudio-chroma-brush-history', { detail: { undoCount, redoCount } })
+      );
+    };
+
+    const onUndo = () => {
+      const scene = activeSceneRef.current;
+      const cam = getTargetCam() as any;
+      if (!scene || !cam) return;
+      const strokes: ChromaBrushStroke[] = Array.isArray(cam.chromaMaskStrokes) ? cam.chromaMaskStrokes : [];
+      if (strokes.length === 0) return;
+      const removed = strokes[strokes.length - 1];
+      const nextStrokes = strokes.slice(0, -1);
+      const redoList = chromaRedoRef.current.get(cam.id) || [];
+      chromaRedoRef.current.set(cam.id, [...redoList, removed]);
+      dispatch({
+        type: 'UPDATE_SOURCE',
+        payload: { sceneId: scene.id, sourceId: cam.id, updates: { chromaMaskStrokes: nextStrokes } as any },
+      });
+      emitHistory({ ...cam, chromaMaskStrokes: nextStrokes });
+    };
+
+    const onRedo = () => {
+      const scene = activeSceneRef.current;
+      const cam = getTargetCam() as any;
+      if (!scene || !cam) return;
+      const redoList = chromaRedoRef.current.get(cam.id) || [];
+      if (redoList.length === 0) return;
+      const restored = redoList[redoList.length - 1];
+      chromaRedoRef.current.set(cam.id, redoList.slice(0, -1));
+      const strokes: ChromaBrushStroke[] = Array.isArray(cam.chromaMaskStrokes) ? cam.chromaMaskStrokes : [];
+      const nextStrokes = [...strokes, restored];
+      dispatch({
+        type: 'UPDATE_SOURCE',
+        payload: { sceneId: scene.id, sourceId: cam.id, updates: { chromaMaskStrokes: nextStrokes } as any },
+      });
+      emitHistory({ ...cam, chromaMaskStrokes: nextStrokes });
+    };
+
+    const onClear = () => {
+      const scene = activeSceneRef.current;
+      const cam = getTargetCam() as any;
+      if (!scene || !cam) return;
+      chromaRedoRef.current.delete(cam.id);
+      dispatch({
+        type: 'UPDATE_SOURCE',
+        payload: { sceneId: scene.id, sourceId: cam.id, updates: { chromaMaskStrokes: [] } as any },
+      });
+      emitHistory({ ...cam, chromaMaskStrokes: [] });
+    };
+
+    window.addEventListener('mystudio-chroma-brush-undo', onUndo);
+    window.addEventListener('mystudio-chroma-brush-redo', onRedo);
+    window.addEventListener('mystudio-chroma-brush-clear', onClear);
+    emitHistory(getTargetCam());
+    return () => {
+      window.removeEventListener('mystudio-chroma-brush-undo', onUndo);
+      window.removeEventListener('mystudio-chroma-brush-redo', onRedo);
+      window.removeEventListener('mystudio-chroma-brush-clear', onClear);
+    };
+  }, [activeScene?.id, selectedSourceId, dispatch]);
+
+  const getActiveChromaCamera = () => {
+    if (!activeScene) return null;
+    const sel = activeScene.sources.find((s) => s.id === selectedSourceId && s.type === 'camera' && s.visible);
+    return sel || activeScene.sources.find((s) => s.type === 'camera' && s.visible) || null;
+  };
+
+  const logicalToVideoNorm = (lx: number, ly: number, src: any): { vx: number; vy: number } | null => {
+    const t = src.transform;
+    if (!t || t.width <= 0 || t.height <= 0) return null;
+    let cx = lx;
+    let cy = ly;
+    const centerX = t.x + t.width / 2;
+    const centerY = t.y + t.height / 2;
+    if (t.rotation) {
+      const rad = (-t.rotation * Math.PI) / 180;
+      const dx = cx - centerX;
+      const dy = cy - centerY;
+      cx = centerX + dx * Math.cos(rad) - dy * Math.sin(rad);
+      cy = centerY + dx * Math.sin(rad) + dy * Math.cos(rad);
+    }
+    if (src.flipX) cx = centerX - (cx - centerX);
+    if (src.flipY) cy = centerY - (cy - centerY);
+
+    const u = (cx - t.x) / t.width;
+    const v = (cy - t.y) / t.height;
+    const zoom = src.zoom || 1;
+    const uCrop = (u - 0.5) / zoom + 0.5;
+    const vCrop = (v - 0.5) / zoom + 0.5;
+
+    const frame = frameCache.current[src.id] as any;
+    const fw = frame ? (frame.videoWidth || frame.naturalWidth || frame.width || 1920) : 1920;
+    const fh = frame ? (frame.videoHeight || frame.naturalHeight || frame.height || 1080) : 1080;
+    const sx = src.crop?.left || 0;
+    const sy = src.crop?.top || 0;
+    const sw = Math.max(1, fw - sx - (src.crop?.right || 0));
+    const sh = Math.max(1, fh - sy - (src.crop?.bottom || 0));
+
+    const vx = Math.max(0, Math.min(1, (sx + uCrop * sw) / fw));
+    const vy = Math.max(0, Math.min(1, (sy + vCrop * sh) / fh));
+    return { vx, vy };
+  };
+
+  const sampleAreaAverageHex = (src: any, vx: number, vy: number): string | null => {
+    const frame = frameCache.current[src.id] as any;
+    if (!frame) return null;
+    const fw = frame.videoWidth || frame.naturalWidth || frame.width || 0;
+    const fh = frame.videoHeight || frame.naturalHeight || frame.height || 0;
+    if (fw <= 0 || fh <= 0) return null;
+    try {
+      const c = document.createElement('canvas');
+      c.width = 7;
+      c.height = 7;
+      const ctx = c.getContext('2d');
+      if (!ctx) return null;
+      const px = Math.max(0, Math.min(fw - 7, Math.round(vx * fw - 3)));
+      const py = Math.max(0, Math.min(fh - 7, Math.round(vy * fh - 3)));
+      ctx.drawImage(frame, px, py, 7, 7, 0, 0, 7, 7);
+      const data = ctx.getImageData(0, 0, 7, 7).data;
+      let r = 0;
+      let g = 0;
+      let b = 0;
+      const n = 49;
+      for (let i = 0; i < data.length; i += 4) {
+        r += data[i];
+        g += data[i + 1];
+        b += data[i + 2];
+      }
+      const toHex = (v: number) => Math.round(v / n).toString(16).padStart(2, '0');
+      return `#${toHex(r)}${toHex(g)}${toHex(b)}`.toUpperCase();
+    } catch {
+      return null;
+    }
+  };
+
   const handleMouseDown = (e: React.MouseEvent) => {
     if (!activeScene) return;
     const { x, y } = getLogicalMousePos(e);
+
+    // Chroma Key Eyedropper or Correction Brush takes priority and disables layer drag/resize
+    if (aiVisual.virtualBgEnabled && aiVisual.virtualBgMode === 'chroma') {
+      const cam = getActiveChromaCamera() as any;
+      if (cam && aiVisual.chromaEyedropperActive) {
+        const norm = logicalToVideoNorm(x, y, cam);
+        if (norm) {
+          const hex = sampleAreaAverageHex(cam, norm.vx, norm.vy);
+          if (hex) {
+            const existing = Array.isArray(aiVisual.chromaSamples) ? aiVisual.chromaSamples : [];
+            const nextSamples = existing.includes(hex)
+              ? existing
+              : [...existing, hex].slice(-6);
+            updateAiVisualSettings({
+              chromaColor: hex,
+              chromaSamples: nextSamples,
+              chromaPickMode: 'picker',
+            });
+          }
+        }
+        return;
+      }
+
+      if (cam && aiVisual.chromaBrushActive) {
+        const norm = logicalToVideoNorm(x, y, cam);
+        if (norm) {
+          const strokeId = uuidv4();
+          const pt = { x: norm.vx, y: norm.vy };
+          const existing: ChromaBrushStroke[] = Array.isArray(cam.chromaMaskStrokes)
+            ? cam.chromaMaskStrokes
+            : [];
+          const newStroke: ChromaBrushStroke = {
+            id: strokeId,
+            mode: aiVisual.chromaBrushMode,
+            size: aiVisual.chromaBrushSize / 640,
+            softness: aiVisual.chromaBrushSoftness,
+            strength: aiVisual.chromaBrushStrength,
+            points: [pt],
+          };
+          chromaRedoRef.current.delete(cam.id);
+          chromaBrushPaintingRef.current = {
+            active: true,
+            sourceId: cam.id,
+            strokeId,
+            points: [pt],
+          };
+          const nextStrokes = [...existing, newStroke];
+          dispatch({
+            type: 'UPDATE_SOURCE',
+            payload: { sceneId: activeScene.id, sourceId: cam.id, updates: { chromaMaskStrokes: nextStrokes } as any },
+          });
+          window.dispatchEvent(
+            new CustomEvent('mystudio-chroma-brush-history', {
+              detail: { undoCount: nextStrokes.length, redoCount: 0 },
+            })
+          );
+        }
+        return;
+      }
+    }
     
     // Check if we are in drawing mode for Draw or Blur
     const drawingSources = activeScene.sources.filter(s => 
@@ -2028,6 +2272,56 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
 
   const handleMouseMove = (e: React.MouseEvent) => {
     const { x, y } = getLogicalMousePos(e);
+
+    if (aiVisual.virtualBgEnabled && aiVisual.virtualBgMode === 'chroma') {
+      if (aiVisual.chromaBrushActive) {
+        const canvas = canvasRef.current;
+        const cam = getActiveChromaCamera() as any;
+        if (canvas && cam) {
+          const rect = canvas.getBoundingClientRect();
+          const scale = Math.min(rect.width / 1920, rect.height / 1080);
+          const camDispW = (cam.transform?.width || 1920) * scale * (cam.zoom || 1);
+          const radiusPx = Math.max(4, ((aiVisual.chromaBrushSize / 640) * camDispW) / 2);
+          setChromaCursor({
+            x: e.clientX - rect.left,
+            y: e.clientY - rect.top,
+            radiusPx,
+            mode: aiVisual.chromaBrushMode,
+          });
+          if (cursorStyle !== 'none') setCursorStyle('none');
+
+          if (chromaBrushPaintingRef.current?.active && activeScene) {
+            const norm = logicalToVideoNorm(x, y, cam);
+            if (norm) {
+              const pts = chromaBrushPaintingRef.current.points;
+              const last = pts[pts.length - 1];
+              if (!last || Math.hypot(norm.vx - last.x, norm.vy - last.y) > 0.004) {
+                pts.push({ x: norm.vx, y: norm.vy });
+                const strokes: ChromaBrushStroke[] = Array.isArray(cam.chromaMaskStrokes)
+                  ? [...cam.chromaMaskStrokes]
+                  : [];
+                const idx = strokes.findIndex((s) => s.id === chromaBrushPaintingRef.current?.strokeId);
+                if (idx >= 0) {
+                  strokes[idx] = { ...strokes[idx], points: [...pts] };
+                  dispatch({
+                    type: 'UPDATE_SOURCE',
+                    payload: {
+                      sceneId: activeScene.id,
+                      sourceId: cam.id,
+                      updates: { chromaMaskStrokes: strokes } as any,
+                    },
+                  });
+                }
+              }
+            }
+          }
+        }
+        return;
+      } else if (aiVisual.chromaEyedropperActive) {
+        if (cursorStyle !== 'crosshair') setCursorStyle('crosshair');
+        return;
+      }
+    }
 
     // 0. Dragging Time Overlay
     if (draggingTimeOverlay) {
@@ -2222,6 +2516,10 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
   };
 
   const handleMouseUp = () => {
+    if (chromaBrushPaintingRef.current?.active) {
+      chromaBrushPaintingRef.current = null;
+      return;
+    }
     if (drawingRef.current.isDrawing && drawingRef.current.activeSourceId && drawingRef.current.currentPathId) {
       const sourceId = drawingRef.current.activeSourceId;
       const pathId = drawingRef.current.currentPathId;
@@ -2432,6 +2730,25 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
         onMouseDown={handleMouseDown}
         onDoubleClick={handleDoubleClick}
       />
+
+      {/* Chroma Key Correction Brush Cursor Outline */}
+      {chromaCursor && aiVisual.virtualBgEnabled && aiVisual.virtualBgMode === 'chroma' && aiVisual.chromaBrushActive && (
+        <div
+          className="pointer-events-none absolute z-30 rounded-full border-2 -translate-x-1/2 -translate-y-1/2 shadow-[0_0_0_1px_rgba(0,0,0,0.45)]"
+          style={{
+            left: `${chromaCursor.x}px`,
+            top: `${chromaCursor.y}px`,
+            width: `${chromaCursor.radiusPx * 2}px`,
+            height: `${chromaCursor.radiusPx * 2}px`,
+            borderColor:
+              chromaCursor.mode === 'erase'
+                ? '#ef4444'
+                : chromaCursor.mode === 'keep'
+                  ? '#10b981'
+                  : '#ffffff',
+          }}
+        />
+      )}
 
       {/* Web Source Interact Mode Overlay */}
       {selectedSource && selectedSource.type === 'web' && interactingWebId === selectedSource.id && (() => {

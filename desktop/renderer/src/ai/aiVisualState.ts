@@ -2,6 +2,9 @@ export type AutoFrameStrength = 'subtle' | 'medium' | 'tight';
 export type AiSmartPreset = 'none' | 'podcast' | 'lowlight' | 'presentation' | 'shorts_ready';
 export type VirtualBgMode = 'blur' | 'replace' | 'chroma';
 export type VirtualBgPreset = 'studio-dark' | 'ocean-blue' | 'warm-sunset' | 'soft-bokeh' | 'custom';
+export type ChromaAlgorithm = 'yuv' | 'hsl';
+export type ChromaPickMode = 'picker' | 'auto';
+export type ChromaBrushMode = 'erase' | 'keep' | 'reset';
 
 export interface AiVisualSettings {
   autoFraming: boolean;
@@ -22,9 +25,29 @@ export interface AiVisualSettings {
   virtualBgReplacePreset: VirtualBgPreset;
   virtualBgCustomImage: string; // data URL
   chromaColor: string; // hex e.g. #00B140
+  chromaSamples: string[]; // multiple sampled shades (light, medium, dark green)
   chromaSimilarity: number; // 1 - 100
   chromaSmoothness: number; // 0 - 100
   chromaSpillReduction: number; // 0 - 100
+  chromaBackdrop: string; // '' = transparent, or image URL
+  chromaPickMode: ChromaPickMode;
+  chromaBlurContour: number; // 0 - 100
+  chromaAlgorithm: ChromaAlgorithm;
+  chromaShrinkContour: number; // 0 - 100
+  chromaEdgeSoftness: number; // 0 - 100
+  chromaEdgeShrink: number; // 0 - 100
+  chromaTemporalSmoothing: number; // 0 - 100
+  chromaDebugMask: boolean;
+  chromaEyedropperActive: boolean;
+  chromaBrushActive: boolean;
+  chromaBrushMode: ChromaBrushMode;
+  chromaBrushSize: number; // 6 - 100
+  chromaBrushSoftness: number; // 0 - 100
+  chromaBrushStrength: number; // 10 - 100
+  chromaSpillToggle: boolean;
+  chromaHueRange: number; // 0 - 100
+  chromaSatRange: number; // 0 - 100
+  chromaLightRange: number; // 0 - 100
   virtualBgEdgeFeather: number; // 0 - 100
   virtualBgEdgeRefinement: boolean;
   virtualBgBlurDebugMask: boolean;
@@ -52,9 +75,29 @@ export const DEFAULT_AI_VISUAL_SETTINGS: AiVisualSettings = {
   virtualBgReplacePreset: 'custom',
   virtualBgCustomImage: '',
   chromaColor: '#00B140',
-  chromaSimilarity: 38,
-  chromaSmoothness: 22,
-  chromaSpillReduction: 40,
+  chromaSamples: ['#00B140'],
+  chromaSimilarity: 42,
+  chromaSmoothness: 28,
+  chromaSpillReduction: 45,
+  chromaBackdrop: '',
+  chromaPickMode: 'picker',
+  chromaBlurContour: 25,
+  chromaAlgorithm: 'yuv',
+  chromaShrinkContour: 15,
+  chromaEdgeSoftness: 30,
+  chromaEdgeShrink: 15,
+  chromaTemporalSmoothing: 45,
+  chromaDebugMask: false,
+  chromaEyedropperActive: false,
+  chromaBrushActive: false,
+  chromaBrushMode: 'erase',
+  chromaBrushSize: 32,
+  chromaBrushSoftness: 40,
+  chromaBrushStrength: 100,
+  chromaSpillToggle: false,
+  chromaHueRange: 30,
+  chromaSatRange: 25,
+  chromaLightRange: 20,
   virtualBgEdgeFeather: 35,
   virtualBgEdgeRefinement: true,
   virtualBgBlurDebugMask: false,
@@ -64,7 +107,12 @@ let currentVisualSettings: AiVisualSettings = (() => {
   try {
     const raw = localStorage.getItem(AI_VISUAL_STORAGE_KEY);
     if (raw) {
-      return { ...DEFAULT_AI_VISUAL_SETTINGS, ...JSON.parse(raw) };
+      return {
+        ...DEFAULT_AI_VISUAL_SETTINGS,
+        ...JSON.parse(raw),
+        chromaEyedropperActive: false,
+        chromaBrushActive: false,
+      };
     }
   } catch {}
   return { ...DEFAULT_AI_VISUAL_SETTINGS };
