@@ -64,7 +64,18 @@ function getOrCreateDeviceId(): string {
 function App() {
   const [selectedSourceId, setSelectedSourceId] = useState<string | null>(null);
   const [appMode, setAppMode] = useState<'studio' | 'editor'>('studio');
+  const [hasOpenedEditor, setHasOpenedEditor] = useState<boolean>(false);
+  const [isEditorRecordingVoice, setIsEditorRecordingVoice] = useState<boolean>(false);
+  const [blockedStudioSwitchCount, setBlockedStudioSwitchCount] = useState<number>(0);
   const [leftSidebarTab, setLeftSidebarTab] = useState<SidebarTab>('presets');
+
+  const handleChangeAppMode = useCallback((nextMode: 'studio' | 'editor') => {
+    if (appMode === 'editor' && nextMode === 'studio' && isEditorRecordingVoice) {
+      setBlockedStudioSwitchCount((n) => n + 1);
+      return;
+    }
+    setAppMode(nextMode);
+  }, [appMode, isEditorRecordingVoice]);
   const [isDarkMode, setIsDarkMode] = useState<boolean>(() => {
     return localStorage.getItem('mystudio_theme') === 'dark';
   });
@@ -85,6 +96,12 @@ function App() {
   const [readySession, setReadySession] = useState<{ manifest: LiveSessionManifest; manifestPath: string } | null>(null);
   const [editorInitialProject, setEditorInitialProject] = useState<{ project: EditorProject; warnings: string[] } | null>(null);
   const [authModalConfig, setAuthModalConfig] = useState<{ isOpen: boolean, mode: 'login' | 'signup' }>({ isOpen: false, mode: 'login' });
+
+  useEffect(() => {
+    if (appMode === 'editor' || editorInitialProject) {
+      setHasOpenedEditor(true);
+    }
+  }, [appMode, editorInitialProject]);
 
   useEffect(() => {
     window.electronAPI?.listRecoverableRecordings?.().then((items) => {
@@ -318,7 +335,7 @@ function App() {
                         isBlocked={isAccountBlocked}
                         isDarkMode={isDarkMode}
                         appMode={appMode}
-                        onChangeAppMode={setAppMode}
+                        onChangeAppMode={handleChangeAppMode}
                       onToggleTheme={() => setIsDarkMode(prev => !prev)}
                       onOpenAuth={(mode) => {
                         setIsSettingsModalOpen(false);
@@ -341,8 +358,8 @@ function App() {
                       rightPanel={<AiCopilotDrawer />}
                     />
                   </div>
-                  {appMode === 'editor' && (
-                    <div className="flex flex-col h-screen bg-[#F3F4F6] dark:bg-[#121214]">
+                  {(hasOpenedEditor || appMode === 'editor') && (
+                    <div className={appMode === 'editor' ? 'flex flex-col h-screen bg-[#F3F4F6] dark:bg-[#121214]' : 'hidden'}>
                       <header
                         className="h-9 bg-white dark:bg-[#191A1D] border-b border-slate-200 dark:border-[#2A2C31] flex items-center justify-between px-0 shrink-0 z-50 relative"
                         style={{ WebkitAppRegion: 'drag' } as any}
@@ -353,7 +370,7 @@ function App() {
                           isBlocked={isAccountBlocked}
                           isDarkMode={isDarkMode}
                           appMode={appMode}
-                          onChangeAppMode={setAppMode}
+                          onChangeAppMode={handleChangeAppMode}
                           onToggleTheme={() => setIsDarkMode(prev => !prev)}
                           onOpenAuth={(mode) => {
                             setIsSettingsModalOpen(false);
@@ -366,6 +383,9 @@ function App() {
                         />
                       </header>
                       <EditorWorkspace
+                        isActive={appMode === 'editor'}
+                        onRecordingActiveChange={setIsEditorRecordingVoice}
+                        blockedStudioSwitchCount={blockedStudioSwitchCount}
                         initialProject={editorInitialProject?.project ?? null}
                         initialWarnings={editorInitialProject?.warnings}
                         onConsumeInitialProject={() => setEditorInitialProject(null)}

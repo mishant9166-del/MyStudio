@@ -5,6 +5,7 @@
   "main": "dist/electron/main.js",
   "scripts": {
     "start": "node run-electron.js .",
+    "setup:ffmpeg": "node scripts/setup-ffmpeg.mjs",
     "dev:renderer": "vite",
     "dev:electron": "tsc -p ../shared/editor/tsconfig.json && node -e \"require('fs').cpSync('../shared/editor/dist','dist/shared-editor',{recursive:true,force:true})\" && tsc -p electron/tsconfig.json && cross-env NODE_ENV=development node run-electron.js .",
     "dev": "concurrently \"npm run dev:renderer\" \"npm run dev:electron\"",

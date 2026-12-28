@@ -71,12 +71,18 @@ import { ExportModal } from './ExportModal';
 import type { MediaUiMeta, ProbedImportItem } from './types';
 
 interface EditorWorkspaceProps {
+  isActive?: boolean;
+  onRecordingActiveChange?: (recording: boolean) => void;
+  blockedStudioSwitchCount?: number;
   initialProject?: EditorProject | null;
   initialWarnings?: string[];
   onConsumeInitialProject?: () => void;
 }
 
 export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
+  isActive = true,
+  onRecordingActiveChange,
+  blockedStudioSwitchCount = 0,
   initialProject,
   initialWarnings,
   onConsumeInitialProject,
@@ -297,10 +303,29 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
     return () => window.removeEventListener('beforeunload', onBeforeUnload);
   }, [isRecordingVoice]);
 
-  // Keyboard shortcuts (ignored while typing inside inputs/textareas or recording voiceover)
+  // Pause editor playback whenever the user switches away to Studio
+  useEffect(() => {
+    if (!isActive) {
+      setIsPlaying(false);
+    }
+  }, [isActive]);
+
+  // Report voiceover recording state so Studio mode switch can be blocked safely
+  useEffect(() => {
+    onRecordingActiveChange?.(isRecordingVoice);
+  }, [isRecordingVoice, onRecordingActiveChange]);
+
+  // Show a clear warning whenever switching to Studio is blocked by an active voiceover recording
+  useEffect(() => {
+    if (blockedStudioSwitchCount > 0 && isRecordingVoice) {
+      setErrorBanner('Stop or cancel your voiceover recording before switching to Studio.');
+    }
+  }, [blockedStudioSwitchCount, isRecordingVoice]);
+
+  // Keyboard shortcuts (ignored while in Studio, typing inside inputs/textareas, or recording voiceover)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (showExportModal || isRecordingVoice) return;
+      if (!isActive || showExportModal || isRecordingVoice) return;
       const target = e.target as HTMLElement | null;
       if (
         target &&
@@ -358,6 +383,7 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
     handleSplitAtPlayhead,
     handleDeleteClip,
     handleRippleDeleteClip,
+    isActive,
     selectedClipId,
     showExportModal,
     isRecordingVoice,

@@ -401,7 +401,9 @@ export const ExportModal: React.FC<Props> = ({ project, totalDurationUs, onClose
                 </div>
 
                 <div className="px-2.5 py-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900 text-[10.5px] text-emerald-700 dark:text-emerald-300">
-                  Encoder chain (LGPL v3): QSV → NVENC → AMF → MF → OpenH264
+                  {typeof navigator !== 'undefined' && /mac/i.test(navigator.platform || navigator.userAgent)
+                    ? 'Encoder chain (macOS): VideoToolbox → OpenH264'
+                    : 'Encoder chain (LGPL v3): QSV → NVENC → AMF → MF → OpenH264'}
                 </div>
               </>
             )}

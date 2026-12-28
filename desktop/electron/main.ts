@@ -2329,7 +2329,11 @@ function getFfmpegPath(): string {
 }
 
 function getLgplH264EncoderChain(preferred: string): string[] {
-  const ordered = [preferred, 'h264_qsv', 'h264_nvenc', 'h264_amf', 'h264_mf', 'libopenh264'];
+  const base =
+    process.platform === 'darwin'
+      ? ['h264_videotoolbox', 'libopenh264']
+      : ['h264_qsv', 'h264_nvenc', 'h264_amf', 'h264_mf', 'libopenh264'];
+  const ordered = [preferred, ...base];
   return Array.from(new Set(ordered.filter(Boolean)));
 }
 

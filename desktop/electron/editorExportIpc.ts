@@ -1,5 +1,5 @@
 import { app, dialog, ipcMain, type BrowserWindow } from 'electron';
-import { spawn, type ChildProcess } from 'child_process';
+import { spawn, spawnSync, type ChildProcess } from 'child_process';
 import crypto from 'crypto';
 import fs from 'fs';
 import os from 'os';
@@ -69,6 +69,28 @@ function getFreeDiskBytes(targetFolder: string): number | null {
   } catch {
     return null;
   }
+}
+
+export const FFMPEG_MISSING_ERROR_MESSAGE =
+  'FFmpeg is not installed yet, so MyStudio cannot export video. From the project folder, run: npm --prefix desktop run setup:ffmpeg (or reinstall MyStudio if using the packaged app).';
+
+/**
+ * Checks whether the resolved FFmpeg executable is actually available before
+ * creating temporary export files or iterating through encoders.
+ */
+export function checkFfmpegAvailable(ffmpegPath: string): { ok: true } | { ok: false; error: string } {
+  const looksLikePath = path.isAbsolute(ffmpegPath) || ffmpegPath.includes('/') || ffmpegPath.includes('\\');
+  if (looksLikePath) {
+    if (!fs.existsSync(ffmpegPath)) {
+      return { ok: false, error: FFMPEG_MISSING_ERROR_MESSAGE };
+    }
+    return { ok: true };
+  }
+  const probe = spawnSync(ffmpegPath, ['-version'], { windowsHide: true, timeout: 5000 });
+  if (probe.error || probe.status !== 0) {
+    return { ok: false, error: FFMPEG_MISSING_ERROR_MESSAGE };
+  }
+  return { ok: true };
 }
 
 export function registerEditorExportIpcHandlers(
@@ -160,6 +182,13 @@ export function registerEditorExportIpcHandlers(
     // Take an immutable deep snapshot so later edits cannot corrupt an active export
     const snapshot = JSON.parse(JSON.stringify(projectRaw)) as EditorProject;
 
+    const ffmpegPath = getFfmpegPath();
+    const ffmpegCheck = checkFfmpegAvailable(ffmpegPath);
+    if (!ffmpegCheck.ok) {
+      logger.error('editor:export', `${ffmpegCheck.error} (resolved=${ffmpegPath})`);
+      return { ok: false, error: ffmpegCheck.error };
+    }
+
     if (isSourceFilePath(snapshot, options.outputPath)) {
       const msg = 'Export blocked: output file cannot overwrite one of your source recordings.';
       logger.warn('editor:export', msg, { outputPath: options.outputPath });
@@ -236,6 +265,7 @@ export function registerEditorExportIpcHandlers(
     try {
       plan = buildExportPlan(snapshot, {
         ...options,
+        platform: process.platform,
         subtitleAssPath,
         graphicsAssPath,
         assetExists: (filePath) => fs.existsSync(filePath),
@@ -261,8 +291,7 @@ export function registerEditorExportIpcHandlers(
       return { ok: false, error: msg };
     }
 
-    const ffmpegPath = getFfmpegPath();
-  const isGif = options.format === 'gif';
+    const isGif = options.format === 'gif';
     const tempPaletteDir = isGif ? ensureTempAssDir() : null;
     const tempPalettePath = tempPaletteDir ? path.join(tempPaletteDir, 'palette.png') : null;
     const filterScriptPath = path.join(os.tmpdir(), `mystudio-export-${Date.now()}-${process.pid}.ffscript.txt`);
@@ -511,7 +540,11 @@ export function registerEditorExportIpcHandlers(
           activeTempFiles = [];
           activeTempDirs = [];
           sendProgress({ status: 'done', encoder: codec, percent: 100, outTimeUs: plan.totalDurationUs });
-          logger.info('editor:export', `Exported successfully using ${codec}`, { outputPath: options.outputPath });
+          logger.info('editor:export', `Exported successfully using ${codec}`, {
+            outputPath: options.outputPath,
+            ffmpegPath,
+            platform: process.platform,
+          });
           return { ok: true, outputPath: options.outputPath, encoder: codec };
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
@@ -526,7 +559,7 @@ export function registerEditorExportIpcHandlers(
     }
 
     cleanupAllActiveTemps();
-    const summary = `Export failed with all H.264 encoders: ${encoderErrors.join(' || ')}`;
+    const summary = `Export failed with all H.264 encoders (ffmpeg: ${ffmpegPath}): ${encoderErrors.join(' || ')}`;
     logger.error('editor:export', summary);
     sendProgress({ status: 'error', error: summary });
     return { ok: false, error: summary };

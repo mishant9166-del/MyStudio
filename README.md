@@ -33,14 +33,19 @@ project-root/
 - CMake 3.15+
 - FFmpeg (Windows Shared/Dev GPL Build) installed in `engine/third_party/ffmpeg`
 
-## Installation
+## Installation (Fresh Clone)
 1. Clone the repository.
 2. Run `npm install` in the root to install all workspace dependencies.
+3. Download and verify the pinned LGPL FFmpeg build (binaries are not committed to Git):
+   ```powershell
+   npm --prefix desktop run setup:ffmpeg
+   ```
+   This downloads `ffmpeg-n8.1.4-49-gaa9f7a5289-win64-lgpl-8.1.zip` from `BtbN/FFmpeg-Builds`, verifies its SHA-256 checksum, confirms `--enable-gpl` is absent, and installs `ffmpeg.exe`, `ffprobe.exe`, and `LICENSE.txt` into `desktop/resources/ffmpeg/`.
+   *(Without this step, the app runs but video export will show an error telling you to run `setup:ffmpeg`.)*
 
 ## Running the Desktop Application
 ```bash
-cd desktop
-npm run dev
+npm run dev:desktop
 ```
 *(This starts both the Vite dev server for React and the Electron app simultaneously).*
 
