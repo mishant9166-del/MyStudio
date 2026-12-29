@@ -7,8 +7,8 @@ export const TIMELINE_TRACK_ROW_PX = 36;
 export const TIMELINE_MIN_TRACKS = 2;
 export const TIMELINE_DEFAULT_TRACKS = 4;
 
-/** Top bar (44px) + project bar (60px) */
-export const TIMELINE_TOP_BARS_PX = 104;
+/** Top bar (44px) + project bar (36px) */
+export const TIMELINE_TOP_BARS_PX = 80;
 /** Minimum preview picture height required at max timeline height (U1 requirement #3). */
 export const TIMELINE_MIN_PREVIEW_PICTURE_PX = 200;
 /** Seek bar + transport controls below preview picture + panel padding. */

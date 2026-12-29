@@ -1,8 +1,11 @@
-import React, { useEffect, useState } from 'react';
-import { X, FolderOpen, Download, AlertCircle, CheckCircle2 } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { X, FolderOpen, AlertCircle, CheckCircle2, Film } from 'lucide-react';
 import {
+  clampExportBitrateMbps,
   estimateExportSizeBytes,
   estimateGifSizeBytes,
+  EXPORT_QUALITY_PRESETS,
+  findEarliestVisualClip,
   formatFpsLabel,
   formatTimeUs,
   getProjectCaptionCues,
@@ -10,14 +13,17 @@ import {
   GIF_WARN_DURATION_US,
   isSourceFilePath,
   resolveExportSourceFps,
+  resolveExportVideoBitrateMbps,
   resolveGifDelayCentiseconds,
   type EditorProject,
+  type ExportQualityPreset,
 } from '../../../../shared/editor/browser';
 
 interface Props {
   project: EditorProject;
   totalDurationUs: number;
   onClose: () => void;
+  onExportingChange?: (exporting: boolean) => void;
 }
 
 function formatBytes(bytes: number): string {
@@ -26,7 +32,12 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 }
 
-export const ExportModal: React.FC<Props> = ({ project, totalDurationUs, onClose }) => {
+export const ExportModal: React.FC<Props> = ({
+  project,
+  totalDurationUs,
+  onClose,
+  onExportingChange,
+}) => {
   const [format, setFormat] = useState<'mp4' | 'gif'>('mp4');
   const isGif = format === 'gif';
 
@@ -82,7 +93,8 @@ export const ExportModal: React.FC<Props> = ({ project, totalDurationUs, onClose
   const [fpsIdx, setFpsIdx] = useState(0);
   const [fileName, setFileName] = useState(`${project.name.replace(/[^\w\- ]+/g, '_') || 'export'}.mp4`);
   const [folderPath, setFolderPath] = useState('');
-  const [videoBitrateMbps, setVideoBitrateMbps] = useState(8);
+  const [qualityPreset, setQualityPreset] = useState<ExportQualityPreset>('recommended');
+  const [customBitrateMbps, setCustomBitrateMbps] = useState(8);
   const [audioBitrateKbps, setAudioBitrateKbps] = useState(192);
   const [burnCaptions, setBurnCaptions] = useState(false);
 
@@ -95,7 +107,50 @@ export const ExportModal: React.FC<Props> = ({ project, totalDurationUs, onClose
   const [speedText, setSpeedText] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [donePath, setDonePath] = useState<string | null>(null);
+  const [previewFrameUrl, setPreviewFrameUrl] = useState<string | null>(null);
+
   const captionCueCount = getProjectCaptionCues(project).length;
+  const videoBitrateMbps = resolveExportVideoBitrateMbps(qualityPreset, customBitrateMbps);
+
+  const earliestVisual = useMemo(() => findEarliestVisualClip(project), [project]);
+
+  useEffect(() => {
+    onExportingChange?.(isExporting);
+  }, [isExporting, onExportingChange]);
+
+  // Fetch preview frame at the earliest visual clip's trim-in point (sourceInUs) via allowlisted IPC
+  useEffect(() => {
+    if (!earliestVisual) {
+      setPreviewFrameUrl(null);
+      return;
+    }
+    let cancelled = false;
+    const api = window.electronAPI?.editorGetFrame;
+    if (earliestVisual.media.kind === 'image') {
+      window.electronAPI?.readImageFile?.(earliestVisual.media.filePath)
+        .then((res: any) => {
+          if (!cancelled && typeof res === 'string' && res.startsWith('data:')) {
+            setPreviewFrameUrl(res);
+          }
+        })
+        .catch(() => {});
+      return () => { cancelled = true; };
+    }
+    if (!api) return;
+    api({
+      filePath: earliestVisual.media.filePath,
+      sourceTimeUs: earliestVisual.sourceTimeUs,
+      widthPx: 640,
+      requestId: `export-preview-${earliestVisual.clip.id}`,
+    })
+      .then((res) => {
+        if (!cancelled && res?.ok && res.dataUrl) {
+          setPreviewFrameUrl(res.dataUrl);
+        }
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [earliestVisual]);
 
   const selectedRes = resolutions[resIdx] ?? resolutions[0];
   const selectedFps = fpsOptions[fpsIdx] ?? fpsOptions[0];
@@ -113,11 +168,16 @@ export const ExportModal: React.FC<Props> = ({ project, totalDurationUs, onClose
   const sep = folderPath.includes('\\') && !folderPath.includes('/') ? '\\' : '/';
   const outputPath = folderPath ? `${folderPath.replace(/[\\/]+$/, '')}${sep}${cleanFileName}` : '';
 
+  const encoderChainTooltip =
+    typeof navigator !== 'undefined' && /mac/i.test(navigator.platform || navigator.userAgent)
+      ? 'Encoder chain (macOS): VideoToolbox → OpenH264'
+      : 'Encoder chain (LGPL v3): QSV → NVENC → AMF → MF → OpenH264';
+
   const handleFormatChange = (next: 'mp4' | 'gif') => {
-    if (next === format) return;
+    if (isExporting || next === format) return;
     setFormat(next);
     setResIdx(0);
-    setFpsIdx(next === 'gif' ? 2 : 0); // Default 15 fps for GIF, Match Source for MP4
+    setFpsIdx(next === 'gif' ? 2 : 0);
     setErrorMsg(null);
     setDonePath(null);
     setFileName((prev) => {
@@ -155,6 +215,7 @@ export const ExportModal: React.FC<Props> = ({ project, totalDurationUs, onClose
   }, []);
 
   const handleBrowse = async () => {
+    if (isExporting) return;
     const picked = await window.electronAPI?.editorSelectExportFolder?.();
     if (picked) setFolderPath(picked);
   };
@@ -179,26 +240,30 @@ export const ExportModal: React.FC<Props> = ({ project, totalDurationUs, onClose
     setErrorMsg(null);
     setDonePath(null);
     setProgressPct(0);
+    setActiveEncoder(null);
+    setSpeedText(null);
     setIsExporting(true);
 
     try {
       const res = await window.electronAPI.editorStartExport(project, {
         outputPath,
+        format,
         width: selectedRes.width,
         height: selectedRes.height,
         fps: { num: selectedFps.num, den: selectedFps.den },
         videoBitrateKbps: videoBitrateMbps * 1000,
-        audioBitrateKbps,
-        format,
+        audioBitrateKbps: isGif ? 0 : audioBitrateKbps,
         burnCaptions,
       });
-      if (res.canceled) {
-        setErrorMsg(null);
-      } else if (!res.ok) {
-        setErrorMsg(res.error || 'Export failed.');
+      if (!res?.ok) {
+        if (res?.canceled) {
+          setErrorMsg('Export canceled. Your settings are unchanged.');
+        } else {
+          setErrorMsg(res?.error || 'Export failed.');
+        }
       } else {
-        setDonePath(res.outputPath || outputPath);
         setProgressPct(100);
+        setDonePath(res.outputPath || outputPath);
         if (res.encoder) setActiveEncoder(res.encoder);
       }
     } catch (err) {
@@ -208,321 +273,369 @@ export const ExportModal: React.FC<Props> = ({ project, totalDurationUs, onClose
     }
   };
 
-  const handleCancel = async () => {
-    await window.electronAPI?.editorCancelExport?.();
-    setIsExporting(false);
-    setProgressPct(0);
-  };
-
-  const handleExportSubtitles = async (format: 'srt' | 'vtt') => {
-    if (!window.electronAPI?.editorExportSubtitles) {
-      setErrorMsg('Subtitle export API is unavailable.');
+  const handleCancelExport = async () => {
+    if (!isExporting) {
+      onClose();
       return;
     }
+    await window.electronAPI?.editorCancelExport?.().catch(() => {});
+  };
+
+  const handleExportSubtitles = async (subFormat: 'srt' | 'vtt') => {
+    if (isExporting || !window.electronAPI?.editorExportSubtitles) return;
     setErrorMsg(null);
-    const base = fileName.replace(/\.mp4$/i, '').trim() || project.name;
-    const res = await window.electronAPI.editorExportSubtitles(project, format, base);
-    if (res.canceled) return;
-    if (!res.ok) {
-      setErrorMsg(res.error || `Failed to export ${format.toUpperCase()}.`);
-    } else if (res.outputPath) {
-      setDonePath(res.outputPath);
-      setActiveEncoder(`${format.toUpperCase()} (${res.cueCount ?? 0} cues)`);
+    try {
+      const base = cleanFileName.replace(/\.(mp4|gif)$/i, '') || 'captions';
+      const res = await window.electronAPI.editorExportSubtitles(project, subFormat, `${base}.${subFormat}`);
+      if (res && !res.ok && !res.canceled) {
+        setErrorMsg(res.error || `Failed to save ${subFormat.toUpperCase()}.`);
+      }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
     }
   };
 
   return (
-    <div className="fixed inset-0 z-[9998] bg-slate-950/60 backdrop-blur-[2px] flex items-center justify-center p-4">
-      <div className="w-[640px] max-w-[95vw] rounded-2xl bg-white dark:bg-[#1B1D21] border border-slate-200 dark:border-[#2A2D34] shadow-2xl overflow-hidden text-slate-800 dark:text-slate-100">
-        {/* Header */}
-        <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200 dark:border-[#2A2D34]">
-          <div className="flex items-center gap-2">
-            <Download className="w-4 h-4 text-[#2F7CF6]" />
-            <h2 className="text-[14.5px] font-bold">
-              {isGif ? 'Export Animated GIF' : 'Export Video (MP4 · H.264)'}
-            </h2>
-          </div>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Export"
+        className="ed-export-modal w-[calc(100vw-32px)] max-w-[920px] max-h-[calc(100vh-32px)] flex flex-col rounded-[6px] shadow-2xl overflow-hidden"
+      >
+        {/* Title bar */}
+        <div className="ed-exp-header px-4 h-10 shrink-0 border-b flex items-center justify-between">
+          <h2 className="text-[13px] font-semibold">Export</h2>
           <button
-            onClick={isExporting ? undefined : onClose}
+            type="button"
             disabled={isExporting}
-            className="p-1 rounded hover:bg-slate-100 dark:hover:bg-[#252830] disabled:opacity-40 cursor-pointer"
+            onClick={onClose}
+            aria-label="Close export window"
+            title={isExporting ? 'Cancel export before closing' : 'Close'}
+            className="w-7 h-7 rounded-[3px] inline-flex items-center justify-center hover:bg-black/10 dark:hover:bg-white/10 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        {/* Body */}
-        <div className="p-5 grid grid-cols-2 gap-4 text-[12px]">
-          <div className="space-y-3">
-            <div>
-              <label className="block text-[11px] font-semibold text-slate-500 mb-1">Format</label>
-              <div className="grid grid-cols-2 gap-1 p-0.5 rounded-lg bg-slate-100 dark:bg-[#141518] border border-slate-200 dark:border-[#2A2D34]">
-                <button
-                  type="button"
-                  disabled={isExporting}
-                  onClick={() => handleFormatChange('mp4')}
-                  className={`py-1 rounded-md text-[11px] font-semibold transition-colors cursor-pointer disabled:opacity-40 ${
-                    !isGif
-                      ? 'bg-[#2F7CF6] text-white shadow-sm'
-                      : 'text-slate-600 hover:text-slate-900 dark:text-[#9B9EA6] dark:hover:text-[#E6E7EA]'
-                  }`}
-                >
-                  MP4 (Video)
-                </button>
-                <button
-                  type="button"
-                  disabled={isExporting}
-                  onClick={() => handleFormatChange('gif')}
-                  className={`py-1 rounded-md text-[11px] font-semibold transition-colors cursor-pointer disabled:opacity-40 ${
-                    isGif
-                      ? 'bg-[#2F7CF6] text-white shadow-sm'
-                      : 'text-slate-600 hover:text-slate-900 dark:text-[#9B9EA6] dark:hover:text-[#E6E7EA]'
-                  }`}
-                >
-                  GIF (Animated)
-                </button>
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-[11px] font-semibold text-slate-500 mb-1">Output Filename</label>
-              <input
-                type="text"
-                value={fileName}
-                disabled={isExporting}
-                onChange={(e) => setFileName(e.target.value)}
-                className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-[#2F333B] bg-slate-50 dark:bg-[#141518]"
-              />
-            </div>
-
-            <div>
-              <label className="block text-[11px] font-semibold text-slate-500 mb-1">Save Location</label>
-              <div className="flex gap-1.5">
-                <input
-                  type="text"
-                  value={folderPath}
-                  readOnly
-                  className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-[#2F333B] bg-slate-50 dark:bg-[#141518] font-mono text-[10.5px]"
+        {/* Two-column body with 1px divider between left (#15171B) and right (#1C1F25) */}
+        <div className="flex-1 min-h-0 overflow-y-auto grid grid-cols-1 md:grid-cols-[minmax(300px,440px)_1fr]">
+          {/* Left: Vertically centred preview + project name (left) & duration (right), no file name, no monospace */}
+          <div className="ed-exp-left flex flex-col justify-center gap-3 p-6 border-b md:border-b-0 md:border-r min-w-0">
+            <div className="relative w-full aspect-video rounded-[2px] overflow-hidden border border-[#cfd3da] dark:border-[#2a2e37] bg-[#000000] flex items-center justify-center">
+              {previewFrameUrl ? (
+                <img
+                  src={previewFrameUrl}
+                  alt="Export preview"
+                  className="w-full h-full object-contain select-none"
                 />
-                <button
-                  onClick={handleBrowse}
-                  disabled={isExporting}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-[#2F333B] hover:bg-slate-100 dark:hover:bg-[#252830] cursor-pointer disabled:opacity-40"
-                >
-                  <FolderOpen className="w-3.5 h-3.5" /> Browse
-                </button>
-              </div>
+              ) : (
+                <div className="flex flex-col items-center gap-1.5 text-[#8b92a0]">
+                  <Film className="w-6 h-6 opacity-60" />
+                  <span className="text-[12px]">First frame of your video</span>
+                </div>
+              )}
             </div>
-
-            <div className="p-3 rounded-xl bg-slate-50 dark:bg-[#141518] border border-slate-200 dark:border-[#2A2D34] space-y-1.5 text-[11px]">
-              <div className="flex justify-between">
-                <span className="text-slate-500">Duration</span>
-                <span className="font-mono font-semibold">{formatTimeUs(totalDurationUs)}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-500">Estimated Size</span>
-                <span className="font-mono font-semibold">~{formatBytes(estimatedBytes)}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-500">Free Disk Space</span>
-                <span className="font-mono font-semibold">
-                  {freeBytes !== null ? formatBytes(freeBytes) : 'Checking...'}
-                </span>
-              </div>
+            <div className="flex items-center justify-between gap-3 min-w-0 text-[12px] text-[#5c6370] dark:text-[#a0a7b4]">
+              <span className="truncate" title={project.name}>
+                {project.name}
+              </span>
+              <span className="tabular-nums shrink-0">
+                {formatTimeUs(totalDurationUs)}
+              </span>
             </div>
           </div>
 
-          <div className="space-y-3">
-            <div>
-              <label className="block text-[11px] font-semibold text-slate-500 mb-1">Resolution</label>
-              <select
-                value={resIdx}
-                disabled={isExporting}
-                onChange={(e) => setResIdx(Number(e.target.value))}
-                className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-[#2F333B] bg-slate-50 dark:bg-[#141518]"
-              >
-                {resolutions.map((r, i) => (
-                  <option key={r.label} value={i}>{r.label}</option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-[11px] font-semibold text-slate-500 mb-1">Frame Rate</label>
-              <select
-                value={fpsIdx}
-                disabled={isExporting}
-                onChange={(e) => setFpsIdx(Number(e.target.value))}
-                className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-[#2F333B] bg-slate-50 dark:bg-[#141518]"
-              >
-                {fpsOptions.map((f, i) => (
-                  <option key={f.label} value={i}>{f.label}</option>
-                ))}
-              </select>
-            </div>
-
-            {isGif ? (
-              <div className="px-2.5 py-2 rounded-lg bg-slate-50 dark:bg-[#141518] border border-slate-200 dark:border-[#2A2D34] text-[10.5px] text-slate-600 dark:text-slate-300 space-y-1">
-                <p className="font-semibold text-slate-700 dark:text-slate-200">2-pass disk palette · No audio</p>
-                <p>
-                  {gifIsExactFps
-                    ? `Exact ${gifDelayCs} cs (10 ms) frame delay.`
-                    : `Alternating ${Math.floor((100 * selectedFps.den) / selectedFps.num)}–${Math.ceil((100 * selectedFps.den) / selectedFps.num)} cs (10 ms) delays keep total duration exact.`}
-                </p>
-              </div>
-            ) : (
-              <>
-                <div className="grid grid-cols-2 gap-2">
-                  <div>
-                    <label className="block text-[11px] font-semibold text-slate-500 mb-1">Video (Mbps)</label>
-                    <input
-                      type="number"
-                      min={1}
-                      max={80}
-                      value={videoBitrateMbps}
+          {/* Right: 3 sections separated by 1px horizontal dividers */}
+          <div className="ed-exp-right flex flex-col min-w-0">
+            {/* Section 1: File */}
+            <section className="p-5 space-y-2.5 border-b ed-exp-divider">
+              <h3 className="ed-exp-section-title">File</h3>
+              <div className="grid grid-cols-[100px_1fr] gap-x-3 gap-y-2 items-center">
+                <span className="ed-exp-label">Format</span>
+                <div>
+                  <div className="ed-exp-seg">
+                    <button
+                      type="button"
                       disabled={isExporting}
-                      onChange={(e) => setVideoBitrateMbps(Math.max(1, Math.min(80, Number(e.target.value) || 8)))}
-                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-[#2F333B] bg-slate-50 dark:bg-[#141518]"
-                    />
+                      data-active={!isGif ? 'true' : undefined}
+                      onClick={() => handleFormatChange('mp4')}
+                      className="ed-exp-seg-item"
+                    >
+                      MP4
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isExporting}
+                      data-active={isGif ? 'true' : undefined}
+                      onClick={() => handleFormatChange('gif')}
+                      className="ed-exp-seg-item"
+                    >
+                      GIF
+                    </button>
                   </div>
-                  <div>
-                    <label className="block text-[11px] font-semibold text-slate-500 mb-1">Audio (kbps)</label>
+                </div>
+
+                <label htmlFor="exp-name" className="ed-exp-label">Name</label>
+                <input
+                  id="exp-name"
+                  type="text"
+                  value={fileName}
+                  disabled={isExporting}
+                  title={fileName}
+                  onChange={(e) => setFileName(e.target.value)}
+                  className="ed-exp-input w-full min-w-0"
+                />
+
+                <label htmlFor="exp-folder" className="ed-exp-label">Folder</label>
+                <div className="flex items-center gap-2 min-w-0">
+                  <input
+                    id="exp-folder"
+                    type="text"
+                    value={folderPath}
+                    readOnly
+                    disabled={isExporting}
+                    title={folderPath}
+                    className="ed-exp-input flex-1 min-w-0 truncate"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleBrowse}
+                    disabled={isExporting}
+                    className="ed-exp-btn shrink-0"
+                  >
+                    <FolderOpen className="w-3.5 h-3.5" /> Browse
+                  </button>
+                </div>
+              </div>
+            </section>
+
+            {/* Section 2: Video and audio */}
+            <section className="p-5 space-y-2.5 border-b ed-exp-divider">
+              <h3 className="ed-exp-section-title">Video and audio</h3>
+              <div className="grid grid-cols-[100px_1fr] gap-x-3 gap-y-2 items-center">
+                {!isGif && (
+                  <>
+                    <label htmlFor="exp-quality" className="ed-exp-label">Quality</label>
+                    <div className="flex items-center gap-2 min-w-0">
+                      <select
+                        id="exp-quality"
+                        value={qualityPreset}
+                        disabled={isExporting}
+                        onChange={(e) => {
+                          const next = e.target.value as ExportQualityPreset;
+                          setQualityPreset(next);
+                          if (next !== 'custom') {
+                            setCustomBitrateMbps(resolveExportVideoBitrateMbps(next, customBitrateMbps));
+                          }
+                        }}
+                        className="ed-exp-select flex-1 min-w-0"
+                      >
+                        {EXPORT_QUALITY_PRESETS.map((p) => (
+                          <option key={p.id} value={p.id}>{p.label}</option>
+                        ))}
+                      </select>
+                      {qualityPreset === 'custom' && (
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <input
+                            type="number"
+                            aria-label="Custom video bitrate (Mbps)"
+                            min={1}
+                            max={80}
+                            value={customBitrateMbps}
+                            disabled={isExporting}
+                            onChange={(e) => setCustomBitrateMbps(clampExportBitrateMbps(Number(e.target.value)))}
+                            className="ed-exp-input w-16 text-right tabular-nums"
+                          />
+                          <span className="text-[12px] text-[#5c6370] dark:text-[#9097a6]">Mbps</span>
+                        </div>
+                      )}
+                    </div>
+                  </>
+                )}
+
+                <label htmlFor="exp-res" className="ed-exp-label">Resolution</label>
+                <select
+                  id="exp-res"
+                  value={resIdx}
+                  disabled={isExporting}
+                  onChange={(e) => setResIdx(Number(e.target.value))}
+                  className="ed-exp-select w-full min-w-0"
+                >
+                  {resolutions.map((r, i) => (
+                    <option key={r.label} value={i}>{r.label}</option>
+                  ))}
+                </select>
+
+                <label htmlFor="exp-fps" className="ed-exp-label">Frame rate</label>
+                <select
+                  id="exp-fps"
+                  value={fpsIdx}
+                  disabled={isExporting}
+                  onChange={(e) => setFpsIdx(Number(e.target.value))}
+                  className="ed-exp-select w-full min-w-0"
+                >
+                  {fpsOptions.map((f, i) => (
+                    <option key={f.label} value={i}>{f.label}</option>
+                  ))}
+                </select>
+
+                {!isGif ? (
+                  <>
+                    <label htmlFor="exp-audio" className="ed-exp-label">Audio</label>
                     <select
+                      id="exp-audio"
                       value={audioBitrateKbps}
                       disabled={isExporting}
                       onChange={(e) => setAudioBitrateKbps(Number(e.target.value))}
-                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-[#2F333B] bg-slate-50 dark:bg-[#141518]"
+                      className="ed-exp-select w-full min-w-0"
                     >
                       <option value={128}>128 kbps</option>
                       <option value={192}>192 kbps</option>
                       <option value={256}>256 kbps</option>
                     </select>
+                  </>
+                ) : (
+                  <>
+                    <span className="ed-exp-label">GIF info</span>
+                    <div className="text-[11.5px] text-[#5c6370] dark:text-[#9097a6] leading-snug">
+                      2-pass disk palette · No audio ·{' '}
+                      {gifIsExactFps
+                        ? `Exact ${gifDelayCs} cs frame delay.`
+                        : `Alternating ${Math.floor((100 * selectedFps.den) / selectedFps.num)}–${Math.ceil((100 * selectedFps.den) / selectedFps.num)} cs delays keep duration exact.`}
+                    </div>
+                  </>
+                )}
+              </div>
+            </section>
+
+            {/* Section 3: Captions on one row (no "Burn in" / "Sidecar" labels) */}
+            <section className="p-5 space-y-3">
+              <h3 className="ed-exp-section-title">Captions</h3>
+              <div className="flex items-center justify-between gap-3 flex-wrap">
+                <label className="inline-flex items-center gap-2 text-[12.5px] cursor-pointer min-w-0">
+                  <input
+                    type="checkbox"
+                    checked={burnCaptions}
+                    disabled={isExporting || captionCueCount === 0}
+                    onChange={(e) => setBurnCaptions(e.target.checked)}
+                    className="accent-[#2563b8]"
+                  />
+                  <span className="truncate">
+                    Burn into video{' '}
+                    <span className="text-[#5c6370] dark:text-[#9097a6]">
+                      ({captionCueCount} cue{captionCueCount === 1 ? '' : 's'})
+                    </span>
+                  </span>
+                </label>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => handleExportSubtitles('srt')}
+                    disabled={isExporting || captionCueCount === 0}
+                    className="ed-exp-btn"
+                  >
+                    Save SRT
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleExportSubtitles('vtt')}
+                    disabled={isExporting || captionCueCount === 0}
+                    className="ed-exp-btn"
+                  >
+                    Save VTT
+                  </button>
+                </div>
+              </div>
+            </section>
+
+            {/* Warnings, progress, success, error */}
+            <div className="px-5 pb-4 space-y-2 empty:hidden">
+              {gifTooLong && (
+                <div className="p-2 rounded-[3px] bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 text-[12px] text-red-700 dark:text-red-200 flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>GIF export is blocked above 2 minutes ({formatTimeUs(totalDurationUs)}). Trim the timeline or switch to MP4.</span>
+                </div>
+              )}
+
+              {gifLongWarning && (
+                <div className="p-2 rounded-[3px] bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-[12px] text-amber-800 dark:text-amber-200 flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>GIF is over 30 seconds ({formatTimeUs(totalDurationUs)}). Output file size may be large.</span>
+                </div>
+              )}
+
+              {diskWarning && (
+                <div className="p-2 rounded-[3px] bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-[12px] text-amber-800 dark:text-amber-200 flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>{diskWarning}</span>
+                </div>
+              )}
+
+              {errorMsg && (
+                <div className="p-2 rounded-[3px] bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 text-[12px] text-red-700 dark:text-red-200 flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span className="break-words min-w-0">{errorMsg}</span>
+                </div>
+              )}
+
+              {donePath && (
+                <div className="p-2 rounded-[3px] bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900 text-[12px] text-emerald-700 dark:text-emerald-200 flex items-center gap-2">
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  <span className="truncate min-w-0" title={donePath}>
+                    Exported{activeEncoder ? ` (${activeEncoder})` : ''}: {donePath}
+                  </span>
+                </div>
+              )}
+
+              {isExporting && (
+                <div className="space-y-1">
+                  <div className="flex justify-between text-[12px] text-[#5c6370] dark:text-[#9097a6]">
+                    <span>
+                      Exporting ({activeEncoder || 'starting...'}){speedText ? ` · ${speedText}` : ''}
+                    </span>
+                    <span className="font-mono font-semibold tabular-nums">{progressPct}%</span>
+                  </div>
+                  <div className="h-1.5 rounded-[3px] bg-[#d8dce3] dark:bg-[#2f333c] overflow-hidden">
+                    <div
+                      className="h-full bg-[#1f5aa6] transition-all duration-150"
+                      style={{ width: `${progressPct}%` }}
+                    />
                   </div>
                 </div>
-
-                <div className="px-2.5 py-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900 text-[10.5px] text-emerald-700 dark:text-emerald-300">
-                  {typeof navigator !== 'undefined' && /mac/i.test(navigator.platform || navigator.userAgent)
-                    ? 'Encoder chain (macOS): VideoToolbox → OpenH264'
-                    : 'Encoder chain (LGPL v3): QSV → NVENC → AMF → MF → OpenH264'}
-                </div>
-              </>
-            )}
-
-            <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-[#141518] border border-slate-200 dark:border-[#2A2D34] space-y-2">
-              <label className="flex items-center gap-2 text-[11px] font-semibold cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={burnCaptions}
-                  disabled={isExporting || captionCueCount === 0}
-                  onChange={(e) => setBurnCaptions(e.target.checked)}
-                  className="rounded border-slate-300 accent-blue-600"
-                />
-                <span>
-                  Burn captions into video{' '}
-                  <span className="font-normal text-slate-500">
-                    ({captionCueCount} cue{captionCueCount === 1 ? '' : 's'})
-                  </span>
-                </span>
-              </label>
-              <div className="flex gap-1.5">
-                <button
-                  onClick={() => handleExportSubtitles('srt')}
-                  disabled={isExporting || captionCueCount === 0}
-                  className="flex-1 px-2 py-1 rounded border border-slate-200 dark:border-[#2F333B] hover:bg-slate-100 dark:hover:bg-[#252830] disabled:opacity-40 text-[10.5px] font-semibold cursor-pointer"
-                >
-                  Export SRT
-                </button>
-                <button
-                  onClick={() => handleExportSubtitles('vtt')}
-                  disabled={isExporting || captionCueCount === 0}
-                  className="flex-1 px-2 py-1 rounded border border-slate-200 dark:border-[#2F333B] hover:bg-slate-100 dark:hover:bg-[#252830] disabled:opacity-40 text-[10.5px] font-semibold cursor-pointer"
-                >
-                  Export VTT
-                </button>
-              </div>
+              )}
             </div>
           </div>
         </div>
 
-        {/* Status / Errors / Progress */}
-        <div className="px-5 space-y-2 pb-3">
-          {gifTooLong && (
-            <div className="p-2 rounded-lg bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 text-[11px] text-red-700 dark:text-red-200 flex items-center gap-2">
-              <AlertCircle className="w-4 h-4 shrink-0" />
-              <span>GIF export is blocked above 2 minutes ({formatTimeUs(totalDurationUs)}). Trim the timeline or export as MP4.</span>
-            </div>
-          )}
+        {/* Footer: normal muted UI font, no monospace */}
+        <div className="ed-exp-footer px-5 h-12 shrink-0 border-t flex items-center justify-between gap-4">
+          <div
+            title={encoderChainTooltip}
+            className="text-[12px] text-[#5c6370] dark:text-[#9097a6] min-w-0 truncate cursor-help tabular-nums"
+          >
+            About {formatBytes(estimatedBytes)}
+            {freeBytes !== null ? ` · ${formatBytes(freeBytes)} free` : ' · Checking free space...'}
+          </div>
 
-          {gifLongWarning && (
-            <div className="p-2 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-[11px] text-amber-800 dark:text-amber-200 flex items-center gap-2">
-              <AlertCircle className="w-4 h-4 shrink-0" />
-              <span>GIF is over 30 seconds ({formatTimeUs(totalDurationUs)}). Output file size may be large.</span>
-            </div>
-          )}
-
-          {diskWarning && (
-            <div className="p-2 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-[11px] text-amber-800 dark:text-amber-200 flex items-center gap-2">
-              <AlertCircle className="w-4 h-4 shrink-0" />
-              <span>{diskWarning}</span>
-            </div>
-          )}
-
-          {errorMsg && (
-            <div className="p-2 rounded-lg bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 text-[11px] text-red-700 dark:text-red-200 flex items-center gap-2">
-              <AlertCircle className="w-4 h-4 shrink-0" />
-              <span className="break-words">{errorMsg}</span>
-            </div>
-          )}
-
-          {donePath && (
-            <div className="p-2 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900 text-[11px] text-emerald-700 dark:text-emerald-200 flex items-center gap-2">
-              <CheckCircle2 className="w-4 h-4 shrink-0" />
-              <span className="truncate">Exported with {activeEncoder}: {donePath}</span>
-            </div>
-          )}
-
-          {isExporting && (
-            <div className="space-y-1">
-              <div className="flex justify-between text-[11px] text-slate-500">
-                <span>Exporting ({activeEncoder || 'starting...'}){speedText ? ` · ${speedText}` : ''}</span>
-                <span className="font-mono font-semibold">{progressPct}%</span>
-              </div>
-              <div className="h-2 rounded-full bg-slate-200 dark:bg-[#2A2D34] overflow-hidden">
-                <div
-                  className="h-full bg-[#2F7CF6] transition-all duration-150"
-                  style={{ width: `${progressPct}%` }}
-                />
-              </div>
-            </div>
-          )}
-        </div>
-
-        {/* Footer */}
-        <div className="px-5 py-3.5 border-t border-slate-200 dark:border-[#2A2D34] flex justify-end gap-2 bg-slate-50 dark:bg-[#181A1E]">
-          {isExporting ? (
+          <div className="flex items-center gap-2 shrink-0">
             <button
-              onClick={handleCancel}
-              className="px-4 py-1.5 rounded-lg border border-red-300 bg-red-50 hover:bg-red-100 text-red-700 text-[12px] font-semibold cursor-pointer"
+              type="button"
+              onClick={handleCancelExport}
+              className="ed-exp-btn"
             >
-              Cancel Export
+              Cancel
             </button>
-          ) : (
-            <>
-              <button
-                onClick={onClose}
-                className="px-4 py-1.5 rounded-lg border border-slate-200 dark:border-[#2F333B] hover:bg-slate-100 dark:hover:bg-[#252830] text-[12px] font-medium cursor-pointer"
-              >
-                Close
-              </button>
-              <button
-                onClick={handleExport}
-                disabled={project.clips.length === 0 || !folderPath || gifTooLong}
-                className="ed-btn ed-btn-primary"
-              >
-                Export Now
-              </button>
-            </>
-          )}
+            <button
+              type="button"
+              onClick={handleExport}
+              disabled={isExporting || project.clips.length === 0 || !folderPath || gifTooLong}
+              className="ed-exp-btn"
+            >
+              Export
+            </button>
+          </div>
         </div>
       </div>
     </div>
