@@ -198,14 +198,14 @@ export function Header({ selectedSourceId, onOpenAuth, user, isBlocked = false, 
         {/* Mode Switcher (Batch 4: only implemented modes shown) */}
         {onChangeAppMode && (
           <div
-            className="flex items-center p-0.5 rounded-md bg-slate-100 dark:bg-[#242529] border border-slate-200/80 dark:border-[#2E3036]"
+            className="flex items-center p-0.5 rounded-[4px] bg-slate-100 dark:bg-[#242529] border border-slate-200/80 dark:border-[#2E3036] shrink-0"
             style={{ WebkitAppRegion: 'no-drag' } as any}
           >
             <button
               onClick={() => onChangeAppMode('studio')}
-              className={`px-2.5 py-0.5 rounded text-[11px] font-semibold transition-colors cursor-pointer ${
+              className={`px-2.5 h-6 inline-flex items-center justify-center rounded-[3px] text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                 appMode === 'studio'
-                  ? 'bg-[#2F7CF6] text-white shadow-sm'
+                  ? 'bg-[#1F5AA6] text-white shadow-sm'
                   : 'text-slate-600 hover:text-slate-900 dark:text-[#9B9EA6] dark:hover:text-[#E6E7EA]'
               }`}
             >
@@ -213,9 +213,9 @@ export function Header({ selectedSourceId, onOpenAuth, user, isBlocked = false, 
             </button>
             <button
               onClick={() => onChangeAppMode('editor')}
-              className={`px-2.5 py-0.5 rounded text-[11px] font-semibold transition-colors cursor-pointer ${
+              className={`px-2.5 h-6 inline-flex items-center justify-center rounded-[3px] text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                 appMode === 'editor'
-                  ? 'bg-[#2F7CF6] text-white shadow-sm'
+                  ? 'bg-[#1F5AA6] text-white shadow-sm'
                   : 'text-slate-600 hover:text-slate-900 dark:text-[#9B9EA6] dark:hover:text-[#E6E7EA]'
               }`}
             >

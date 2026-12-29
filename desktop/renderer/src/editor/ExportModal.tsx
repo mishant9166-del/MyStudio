@@ -517,7 +517,7 @@ export const ExportModal: React.FC<Props> = ({ project, totalDurationUs, onClose
               <button
                 onClick={handleExport}
                 disabled={project.clips.length === 0 || !folderPath || gifTooLong}
-                className="px-4 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-40 text-white text-[12px] font-semibold cursor-pointer"
+                className="ed-btn ed-btn-primary"
               >
                 Export Now
               </button>

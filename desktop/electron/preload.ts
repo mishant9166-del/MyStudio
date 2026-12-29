@@ -562,4 +562,17 @@ contextBridge.exposeInMainWorld('electronAPI', {
   editorEndScreenPickImage: (role: 'background' | 'logo') =>
     ipcRenderer.invoke('editor:end-screen-pick-image', role),
   editorEndScreenCheckFiles: (paths: string[]) => ipcRenderer.invoke('editor:end-screen-check-files', paths),
+
+  // Video Editor Thumbnails & Filmstrips (Stage R2, memory-only cache)
+  editorGetFrame: (req: {
+    filePath: string;
+    sourceTimeUs: number;
+    heightPx?: number;
+    widthPx?: number;
+    requestId?: string;
+  }) => ipcRenderer.invoke('editor:get-frame', req),
+  editorCancelThumbs: (payload?: { requestIdPrefix?: string }) =>
+    ipcRenderer.invoke('editor:cancel-thumbs', payload),
+  editorSetThumbsPaused: (paused: boolean) =>
+    ipcRenderer.invoke('editor:set-thumbs-paused', paused),
 });

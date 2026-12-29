@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Mic, Square, X, FolderOpen, RefreshCw, AlertTriangle } from 'lucide-react';
+import { Square, X, FolderOpen, RefreshCw, AlertTriangle } from 'lucide-react';
 import {
   createPreviewStallState,
   DEFAULT_VOICEOVER_CONSTRAINTS,
@@ -29,6 +29,7 @@ export interface FinishedVoiceoverPayload {
   durationUs: number;
   startUs: number;
   syncOffsetUs: number;
+  preferredTrackId?: string;
 }
 
 interface Props {
@@ -36,6 +37,9 @@ interface Props {
   livePlayheadUsRef: React.MutableRefObject<number>;
   hasVideoClips: boolean;
   isRecording: boolean;
+  voiceTracks?: Array<{ id: string; name: string }>;
+  selectedVoiceTrackId?: string;
+  onSelectVoiceTrack?: (trackId: string) => void;
   onRecordingStateChange: (recording: boolean, muteSpeakers: boolean) => void;
   onStartPreviewPlayback: () => void;
   onStopPreviewPlayback: () => void;
@@ -49,6 +53,9 @@ export const VoiceoverPanel: React.FC<Props> = ({
   livePlayheadUsRef,
   hasVideoClips,
   isRecording,
+  voiceTracks = [],
+  selectedVoiceTrackId,
+  onSelectVoiceTrack,
   onRecordingStateChange,
   onStartPreviewPlayback,
   onStopPreviewPlayback,
@@ -455,6 +462,7 @@ export const VoiceoverPanel: React.FC<Props> = ({
           durationUs: fin.durationUs,
           startUs: fin.startUs ?? startUsRef.current,
           syncOffsetUs: Math.round(syncNudgeMsRef.current) * 1000,
+          preferredTrackId: selectedVoiceTrackId,
         });
         if (finalStall && finalStall.shouldWarn && !finalStall.shouldStop) {
           onError(
@@ -592,6 +600,7 @@ export const VoiceoverPanel: React.FC<Props> = ({
         durationUs: res.durationUs,
         startUs: res.startUs ?? 0,
         syncOffsetUs: Math.round(syncNudgeMs) * 1000,
+        preferredTrackId: selectedVoiceTrackId,
       });
       onStatus('Recovered interrupted voiceover recording');
       await refreshRecoverable();
@@ -702,6 +711,23 @@ export const VoiceoverPanel: React.FC<Props> = ({
 
       {/* Record / Stop / Cancel */}
       <div className="space-y-2">
+        {voiceTracks.length > 0 && onSelectVoiceTrack && (
+          <div className="space-y-1">
+            <label className="block text-[10px] font-semibold text-[#6B7280]">Target Voice Track</label>
+            <select
+              value={selectedVoiceTrackId || voiceTracks[0].id}
+              disabled={isRecording}
+              onChange={(e) => onSelectVoiceTrack(e.target.value)}
+              className="w-full h-8 px-2 rounded-[6px] border border-[#E2E6EC] bg-white text-[11.5px] disabled:opacity-50"
+            >
+              {voiceTracks.map((vt) => (
+                <option key={vt.id} value={vt.id}>
+                  {vt.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
         <div className="flex items-center justify-between text-[10.5px] font-mono tabular-nums text-[#374151]">
           <span>Start: {formatTimeUs(isRecording ? startUsRef.current : playheadUs)}</span>
           <span className={isRecording ? 'text-red-600 font-semibold' : ''}>
@@ -713,15 +739,16 @@ export const VoiceoverPanel: React.FC<Props> = ({
           </span>
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-2">
           {!isRecording && countdownLeft === 0 ? (
             <button
               type="button"
               disabled={isFinalizing}
               onClick={handleRecordClick}
-              className="flex-1 h-8 px-3 rounded-[8px] bg-[#DC2626] hover:bg-[#B91C1C] disabled:opacity-50 text-white font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              className="ed-btn flex-1"
             >
-              <Mic className="w-3.5 h-3.5" /> Record
+              <span className="w-2 h-2 rounded-full bg-[#DC2626] shrink-0" aria-hidden="true" />
+              Record
             </button>
           ) : (
             <>
@@ -729,14 +756,14 @@ export const VoiceoverPanel: React.FC<Props> = ({
                 type="button"
                 onClick={() => stopRecording()}
                 disabled={countdownLeft > 0}
-                className="flex-1 h-8 px-3 rounded-[8px] bg-[#1D5FE0] hover:bg-[#174FC0] disabled:opacity-50 text-white font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                className="ed-btn ed-btn-recording flex-1"
               >
                 <Square className="w-3.5 h-3.5" /> Stop
               </button>
               <button
                 type="button"
                 onClick={cancelRecording}
-                className="h-8 px-2.5 rounded-[8px] border border-[#E2E6EC] bg-white hover:bg-[#F3F5F8] text-[#374151] font-medium inline-flex items-center gap-1 cursor-pointer"
+                className="ed-btn"
               >
                 <X className="w-3.5 h-3.5" /> Cancel
               </button>

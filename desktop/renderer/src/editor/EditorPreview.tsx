@@ -664,7 +664,8 @@ export const EditorPreview: React.FC<Props> = ({
     const allClips = clipsRef.current;
     const videoTracks = allTracks.filter((t) => t.kind === 'video');
     const baseTrack = getBaseTrack(allTracks);
-    const overlayTracks = videoTracks.filter((t) => baseTrack && t.id !== baseTrack.id);
+    // Bottom-to-top stacking order so the top overlay row in the timeline renders on top in preview (matches export).
+    const overlayTracks = videoTracks.filter((t) => baseTrack && t.id !== baseTrack.id).reverse();
 
     const baseClip = baseTrack ? findActiveClip(allClips, baseTrack.id, timeUs) : null;
     const baseEl = baseTrack ? videoElsRef.current.get(baseTrack.id) : undefined;
@@ -1218,7 +1219,7 @@ export const EditorPreview: React.FC<Props> = ({
   };
 
   return (
-    <div className="flex-1 min-w-0 min-h-0 flex flex-col items-center justify-between p-2.5 bg-white rounded-[12px] border border-[#E2E6EC] overflow-hidden gap-2">
+    <div className="flex-1 min-w-0 min-h-0 flex flex-col items-stretch justify-between bg-[var(--ed-bg-canvas)] overflow-hidden">
       {/* Hidden SVG filter defs using sRGB so colors match FFmpeg instead of linearRGB */}
       {activeSvgFilters.length > 0 && (
         <svg width="0" height="0" className="absolute pointer-events-none" aria-hidden="true">
@@ -1240,10 +1241,10 @@ export const EditorPreview: React.FC<Props> = ({
           </defs>
         </svg>
       )}
-      <div className="flex-1 min-h-0 w-full flex items-center justify-center overflow-hidden">
+      <div className="flex-1 min-h-0 w-full flex items-center justify-center p-3 overflow-hidden">
         <div
           style={{ aspectRatio: `${projectWidth} / ${projectHeight}` }}
-          className={`${isVertical ? 'h-full max-h-full' : 'w-full max-w-full max-h-full'} rounded-[8px] bg-[#0D0D0F] overflow-hidden flex items-center justify-center relative`}
+          className={`${isVertical ? 'h-full max-h-full' : 'w-full max-w-full max-h-full'} rounded-[2px] bg-[#0D0D0F] overflow-hidden flex items-center justify-center relative shadow-sm`}
         >
         <canvas
           ref={canvasRef}
@@ -1333,8 +1334,8 @@ export const EditorPreview: React.FC<Props> = ({
         </div>
       </div>
 
-      {/* Full-width seek bar + transport row (existing controls only — no Next or preview volume) */}
-      <div className="w-full shrink-0 space-y-1.5">
+      {/* Full-width seek bar + transport row (existing behaviour kept intact) */}
+      <div className="w-full shrink-0 bg-[var(--ed-bg-panel)] border-t border-[var(--ed-border)] px-3 py-2 space-y-1.5">
         <input
           type="range"
           min={0}
@@ -1347,17 +1348,17 @@ export const EditorPreview: React.FC<Props> = ({
         />
 
         <div className="flex items-center justify-between gap-2 flex-wrap">
-          <span className="text-[11px] font-mono tabular-nums whitespace-nowrap text-[#6B7280] shrink-0">
-            <span className="font-semibold text-[#1D5FE0]">{formatTimeUs(playheadUs)}</span>
+          <span className="text-[11.5px] font-mono tabular-nums whitespace-nowrap text-[var(--ed-text-muted)] shrink-0">
+            <span className="font-semibold text-[var(--ed-text)]">{formatTimeUs(playheadUs)}</span>
             {' / '}
             {formatTimeUs(totalDurationUs)}
           </span>
 
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex items-center gap-2 shrink-0">
             <button
               onClick={() => onPlayheadChange(0)}
               disabled={recordingLocked}
-              className="h-8 px-2.5 rounded-[8px] bg-[#F3F5F8] hover:bg-[#E7EBF2] disabled:opacity-45 text-[#374151] text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+              className="ed-btn"
               title="Jump to start"
             >
               <SkipBack className="w-3.5 h-3.5" />
@@ -1366,21 +1367,21 @@ export const EditorPreview: React.FC<Props> = ({
             <button
               onClick={onTogglePlay}
               disabled={clips.length === 0 || recordingLocked}
-              className="h-8 px-3.5 rounded-[8px] bg-[#1D5FE0] hover:bg-[#174FC0] disabled:opacity-45 text-white text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
-              title="Play / Pause (Space)"
+              className="w-9 h-9 rounded-full bg-[#1A1A1A] dark:bg-[#ECEEF3] hover:bg-[#333333] dark:hover:bg-white disabled:opacity-45 text-white dark:text-[#111214] inline-flex items-center justify-center cursor-pointer shrink-0 shadow-sm"
+              title={isPlaying ? 'Pause (Space)' : 'Play (Space)'}
+              aria-label={isPlaying ? 'Pause' : 'Play'}
             >
-              {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-              {isPlaying ? 'Pause' : 'Play'}
+              {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 ml-0.5" />}
             </button>
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex items-center gap-2 shrink-0">
             <button
               onClick={() => setShowSafeZones((s) => !s)}
-              className={`h-8 px-2.5 rounded-[8px] cursor-pointer border text-[11px] font-medium inline-flex items-center gap-1 whitespace-nowrap ${
+              className={`ed-btn ${
                 showSafeZones
-                  ? 'bg-amber-50 border-amber-400 text-amber-800'
-                  : 'bg-[#F3F5F8] border-transparent hover:bg-[#E7EBF2] text-[#374151]'
+                  ? '!bg-amber-50 !border-amber-400 !text-amber-800'
+                  : ''
               }`}
               title="Toggle preview-only safe zones (never exported)"
             >
@@ -1388,7 +1389,7 @@ export const EditorPreview: React.FC<Props> = ({
               Safe zones
             </button>
             {onSetAspect && (
-              <div className="flex items-center gap-1 shrink-0">
+              <div className="ed-seg shrink-0">
                 {[
                   { label: '16:9', w: 1920, h: 1080 },
                   { label: '9:16', w: 1080, h: 1920 },
@@ -1398,12 +1399,10 @@ export const EditorPreview: React.FC<Props> = ({
                   return (
                     <button
                       key={preset.label}
+                      type="button"
+                      data-active={active ? 'true' : undefined}
                       onClick={() => onSetAspect(preset.w, preset.h)}
-                      className={`h-8 px-2 rounded-[8px] text-[10.5px] font-semibold cursor-pointer whitespace-nowrap ${
-                        active
-                          ? 'bg-[#EAF1FD] text-[#1D5FE0]'
-                          : 'bg-[#F3F5F8] text-[#4B5563] hover:bg-[#E7EBF2]'
-                      }`}
+                      className="ed-seg-item"
                     >
                       {preset.label}
                     </button>

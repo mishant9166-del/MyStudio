@@ -1,5 +1,19 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { FolderOpen, Save, FilePlus, AlertCircle, X, Download } from 'lucide-react';
+import {
+  FolderOpen,
+  Save,
+  FilePlus,
+  AlertCircle,
+  X,
+  Download,
+  Film,
+  Type,
+  Shuffle,
+  Sparkles,
+  Mic,
+  Square,
+  Wand2,
+} from 'lucide-react';
 import { v4 as uuidv4 } from 'uuid';
 import {
   addClip,
@@ -11,6 +25,7 @@ import {
   computeContentEndUs,
   createEmptyProject,
   createProjectHistory,
+  createTrackForType,
   cutWordFromTimeline,
   deriveVisibleWords,
   editTranscriptWordText,
@@ -21,14 +36,18 @@ import {
   getClipDurationUs,
   getProjectTotalDurationUs,
   getSilenceTimelineFingerprint,
+  getTrackAudioRole,
   moveClip,
   placeVoiceoverRecording,
   reflowCaptionCuesForFrame,
   removeClip,
   removeMedia,
   removeTextOverlay,
+  removeTrack,
   removeTransition,
+  renameTrack,
   rippleDeleteClip,
+  type AddTrackKind,
   setClipBlurRegions,
   setClipEffect,
   setClipFades,
@@ -44,6 +63,7 @@ import {
   setTrackNoiseReduction,
   setTrackSolo,
   setTrackVolumeBp,
+  shouldPauseThumbnails,
   setTransition,
   splitClip,
   trimClip,
@@ -68,6 +88,9 @@ import { EndScreenPanel } from './EndScreenPanel';
 import { VoiceoverPanel, type FinishedVoiceoverPayload } from './VoiceoverPanel';
 import { EditorTimeline } from './EditorTimeline';
 import { ExportModal } from './ExportModal';
+import { resetThumbFailuresForMedia, setRendererThumbsPaused } from './thumbnailClient';
+import { useRecording } from '../context/RecordingContext';
+import { useStreaming } from '../context/StreamingContext';
 import type { MediaUiMeta, ProbedImportItem } from './types';
 
 interface EditorWorkspaceProps {
@@ -95,6 +118,8 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
   const [mediaMeta, setMediaMeta] = useState<Record<string, MediaUiMeta>>({});
   const [selectedMediaId, setSelectedMediaId] = useState<string | null>(null);
   const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
+  const [activeTrackId, setActiveTrackId] = useState<string>('track-v1');
+  const [targetVoiceTrackId, setTargetVoiceTrackId] = useState<string>('track-a1');
   const [playheadUs, setPlayheadUs] = useState(0);
   const livePlayheadUsRef = useRef<number>(0);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -107,6 +132,8 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
   const [mutePreviewForRecording, setMutePreviewForRecording] = useState(false);
   const [saving, setSaving] = useState(false);
   const [showExportModal, setShowExportModal] = useState(false);
+  const { isRecording: studioRecording } = useRecording();
+  const { isStreaming: studioStreaming } = useStreaming();
   const [railTool, setRailTool] = useState<'media' | 'titles' | 'transitions' | 'effects' | 'voice' | 'end' | 'ai'>('media');
   const [aiMode, setAiMode] = useState<'captions' | 'silences'>('captions');
   const [selectedOverlayId, setSelectedOverlayId] = useState<string | null>(null);
@@ -499,7 +526,20 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
     const current = historyRef.current.current();
     const asset = current.media.find((m) => m.id === mediaId);
     if (!asset) return;
-    const trackId = asset.kind === 'audio' ? 'track-a1' : 'track-v1';
+    const expectedKind = asset.kind === 'audio' ? 'audio' : 'video';
+    const preferredTrack = current.tracks.find((t) => t.id === activeTrackId && t.kind === expectedKind);
+    const fallbackTrack =
+      expectedKind === 'audio'
+        ? current.tracks.find((t) => t.kind === 'audio' && getTrackAudioRole(t) === 'voice') ??
+          current.tracks.find((t) => t.kind === 'audio')
+        : current.tracks.find((t) => t.id === 'track-v1') ??
+          current.tracks.find((t) => t.kind === 'video');
+    const targetTrack = preferredTrack ?? fallbackTrack;
+    if (!targetTrack) {
+      setErrorBanner(`No ${expectedKind} track available. Add a track first.`);
+      return;
+    }
+    const trackId = targetTrack.id;
     const clipDurationUs = Math.max(1000, asset.durationUs);
     const startUs = findNextAvailableSlotUs(current.clips, trackId, clipDurationUs, 0);
 
@@ -520,7 +560,7 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
       );
       setSelectedClipId(clipId);
       setSelectedMediaId(asset.id);
-      setStatusMessage(`Added "${asset.name}" to timeline`);
+      setStatusMessage(`Added "${asset.name}" to ${targetTrack.name}`);
     } catch (err) {
       setErrorBanner(err instanceof Error ? err.message : String(err));
     }
@@ -565,13 +605,70 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
     [commitProject]
   );
 
-  const handleMoveClip = (clipId: string, newStartUs: number) => {
+  const handleMoveClip = (clipId: string, newStartUs: number, newTrackId?: string) => {
     try {
-      setProject(historyRef.current.updateGesture(moveClip(historyRef.current.current(), clipId, newStartUs)));
+      setProject(
+        historyRef.current.updateGesture(
+          moveClip(historyRef.current.current(), clipId, newStartUs, newTrackId)
+        )
+      );
+      if (newTrackId) setActiveTrackId(newTrackId);
     } catch (err) {
       setErrorBanner(err instanceof Error ? err.message : String(err));
     }
   };
+
+  const handleAddTrack = useCallback(
+    (kind: AddTrackKind) => {
+      try {
+        const res = createTrackForType(historyRef.current.current(), kind);
+        commitProject(res.project);
+        setActiveTrackId(res.track.id);
+        if (kind === 'voice') setTargetVoiceTrackId(res.track.id);
+        setStatusMessage(`Added track "${res.track.name}"`);
+      } catch (err) {
+        setErrorBanner(err instanceof Error ? err.message : String(err));
+      }
+    },
+    [commitProject]
+  );
+
+  const handleRenameTrack = useCallback(
+    (trackId: string, name: string) => {
+      try {
+        commitProject(renameTrack(historyRef.current.current(), trackId, name));
+        setStatusMessage(`Renamed track to "${name.trim()}"`);
+      } catch (err) {
+        setErrorBanner(err instanceof Error ? err.message : String(err));
+      }
+    },
+    [commitProject]
+  );
+
+  const handleRemoveTrack = useCallback(
+    (trackId: string) => {
+      if (isRecordingVoice && trackId === targetVoiceTrackId) {
+        setErrorBanner('Cannot remove the target voice track while recording.');
+        return;
+      }
+      try {
+        const current = historyRef.current.current();
+        const removed = current.tracks.find((t) => t.id === trackId);
+        commitProject(removeTrack(current, trackId));
+        if (activeTrackId === trackId) setActiveTrackId('track-v1');
+        if (targetVoiceTrackId === trackId) {
+          const nextVoice = current.tracks.find(
+            (t) => t.id !== trackId && t.kind === 'audio' && getTrackAudioRole(t) === 'voice'
+          );
+          if (nextVoice) setTargetVoiceTrackId(nextVoice.id);
+        }
+        setStatusMessage(`Removed track "${removed?.name || trackId}"`);
+      } catch (err) {
+        setErrorBanner(err instanceof Error ? err.message : String(err));
+      }
+    },
+    [commitProject, isRecordingVoice, targetVoiceTrackId, activeTrackId]
+  );
 
   const handleTrimClip = (
     clipId: string,
@@ -764,6 +861,17 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
     }
   };
 
+  const thumbsPaused = shouldPauseThumbnails({
+    studioRecording,
+    studioStreaming,
+    voiceoverRecording: isRecordingVoice,
+    exporting: showExportModal,
+  });
+
+  useEffect(() => {
+    setRendererThumbsPaused(thumbsPaused);
+  }, [thumbsPaused]);
+
   const handleRecordingStateChange = useCallback((recording: boolean, muteSpeakers: boolean) => {
     setIsRecordingVoice(recording);
     setMutePreviewForRecording(recording && muteSpeakers);
@@ -783,17 +891,27 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
           durationUs: payload.durationUs,
           startUs: payload.startUs,
           syncOffsetUs: payload.syncOffsetUs,
+          preferredTrackId: payload.preferredTrackId ?? targetVoiceTrackId,
         });
         commitProject(placed.project);
         setSelectedMediaId(mediaId);
-        setSelectedClipId(clipId);
-        setStatusMessage(
-          `Saved voiceover "${payload.name}" on ${placed.project.tracks.find((t) => t.id === placed.trackId)?.name || placed.trackId}${placed.createdTrack ? ' (new track)' : ''}`
-        );
+        if (placed.trackLimitReached) {
+          setSelectedClipId(null);
+          setErrorBanner(
+            placed.message ||
+              `Track limit reached. "${payload.name}" was saved to Media — nothing was lost.`
+          );
+        } else {
+          setSelectedClipId(clipId);
+          setStatusMessage(
+            `Saved voiceover "${payload.name}" on ${placed.project.tracks.find((t) => t.id === placed.trackId)?.name || placed.trackId}${placed.createdTrack ? ' (new track)' : ''}`
+          );
+        }
         if (window.electronAPI?.editorProbeMedia) {
           window.electronAPI
             .editorProbeMedia(payload.filePath)
             .then((res: ProbedImportItem) => {
+              resetThumbFailuresForMedia(mediaId);
               setMediaMeta((prev) => ({
                 ...prev,
                 [mediaId]: {
@@ -817,48 +935,98 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
   const selectedClip = project.clips.find((c) => c.id === selectedClipId) ?? null;
 
   return (
-    <div className="flex flex-col flex-1 min-h-0 bg-[#F3F4F6] dark:bg-[#121214] text-slate-800 dark:text-[#E6E7EA]">
-      <div className="h-8 px-3 bg-white dark:bg-[#191A1D] border-b border-slate-200 dark:border-[#2A2C31] flex items-center justify-between gap-2 shrink-0">
-        <div className="flex items-center gap-2 text-[11.5px] min-w-0">
-          <span className="font-semibold text-slate-800 dark:text-[#E6E7EA] truncate">{project.name}</span>
+    <div className="editor-light-shell flex flex-col flex-1 min-h-0 bg-[var(--ed-bg-panel)] text-[var(--ed-text)] overflow-hidden">
+      {/* Project bar (60px): project name left, 7 tool tabs centred (icon-only below 1280px), actions right */}
+      <div className="h-[60px] px-3 xl:px-4 bg-[var(--ed-bg-panel)] border-b border-[var(--ed-border)] flex items-center justify-between gap-2 shrink-0">
+        <div className="flex flex-col justify-center min-w-0 max-w-[140px] lg:max-w-[180px] xl:max-w-[240px] shrink">
+          <span className="text-[13px] font-semibold text-[var(--ed-text)] truncate" title={project.name}>
+            {project.name}
+          </span>
           {projectFilePath && (
-            <span className="text-[10px] font-mono text-slate-400 dark:text-[#686B73] truncate max-w-[260px]" title={projectFilePath}>
+            <span className="text-[10px] font-mono text-[var(--ed-text-muted)] truncate" title={projectFilePath}>
               {projectFilePath}
             </span>
           )}
         </div>
-        <div className="flex items-center gap-1.5 shrink-0">
+
+        {/* Centred Tool Tabs — icon + single-line label on xl+, icon-only with tooltip below 1280px */}
+        <nav
+          aria-label="Editor tools"
+          className="flex items-stretch h-full gap-0.5 lg:gap-1 xl:gap-2 min-w-0 shrink-0"
+        >
+          {(
+            [
+              { id: 'media', label: 'Media', icon: Film },
+              { id: 'titles', label: 'Titles', icon: Type },
+              { id: 'transitions', label: 'Transitions', icon: Shuffle },
+              { id: 'effects', label: 'Effects', icon: Sparkles },
+              { id: 'voice', label: 'Voice', icon: Mic },
+              { id: 'end', label: 'End screen', icon: Square },
+              { id: 'ai', label: 'AI', icon: Wand2 },
+            ] as const
+          ).map((item) => {
+            const active = railTool === item.id;
+            const Icon = item.icon;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                title={item.label}
+                aria-label={item.label}
+                aria-current={active ? 'page' : undefined}
+                onClick={() => setRailTool(item.id)}
+                className={`relative px-2 xl:px-3 h-full inline-flex items-center justify-center gap-1.5 text-[12px] font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 border-b-2 ${
+                  active
+                    ? 'border-[var(--ed-accent)] text-[var(--ed-accent-text)] font-semibold'
+                    : 'border-transparent text-[var(--ed-text-secondary)] hover:text-[var(--ed-text)] hover:bg-[var(--ed-bg-subtle)]'
+                }`}
+              >
+                <Icon className="w-4 h-4 shrink-0" />
+                <span className="hidden xl:inline whitespace-nowrap">{item.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+
+        <div className="flex items-center gap-2 shrink-0">
           <button
             onClick={handleNew}
-            className="inline-flex items-center gap-1 px-2 h-6 rounded border border-slate-200 dark:border-[#2E3036] hover:bg-slate-100 dark:hover:bg-[#242529] text-slate-700 dark:text-[#C4C6CC] text-[10.5px] font-medium cursor-pointer whitespace-nowrap"
+            title="New project"
+            className="ed-btn px-2 xl:px-3 shrink-0"
           >
-            <FilePlus className="w-3 h-3" /> New
+            <FilePlus className="w-3.5 h-3.5" />
+            <span className="hidden lg:inline">New</span>
           </button>
           <button
             onClick={handleOpen}
-            className="inline-flex items-center gap-1 px-2 h-6 rounded border border-slate-200 dark:border-[#2E3036] hover:bg-slate-100 dark:hover:bg-[#242529] text-slate-700 dark:text-[#C4C6CC] text-[10.5px] font-medium cursor-pointer whitespace-nowrap"
+            title="Open project"
+            className="ed-btn px-2 xl:px-3 shrink-0"
           >
-            <FolderOpen className="w-3 h-3" /> Open
+            <FolderOpen className="w-3.5 h-3.5" />
+            <span className="hidden lg:inline">Open</span>
           </button>
           <button
             onClick={handleSave}
             disabled={saving}
-            className="inline-flex items-center gap-1 px-2 h-6 rounded border border-slate-200 dark:border-[#2E3036] hover:bg-slate-100 dark:hover:bg-[#242529] text-slate-700 dark:text-[#C4C6CC] disabled:opacity-50 text-[10.5px] font-medium cursor-pointer whitespace-nowrap"
+            title="Save project"
+            className="ed-btn px-2 xl:px-3 shrink-0"
           >
-            <Save className="w-3 h-3" /> {saving ? 'Saving...' : 'Save'}
+            <Save className="w-3.5 h-3.5" />
+            <span className="hidden lg:inline">{saving ? 'Saving...' : 'Save'}</span>
           </button>
           <button
             onClick={() => setShowExportModal(true)}
             disabled={project.clips.length === 0}
-            className="inline-flex items-center gap-1 px-2.5 h-6 rounded bg-[#2F7CF6] hover:bg-[#2563EB] disabled:opacity-45 text-white text-[10.5px] font-semibold cursor-pointer whitespace-nowrap shrink-0"
+            className="ed-btn ed-btn-primary shrink-0"
           >
-            <Download className="w-3 h-3" /> Export Video
+            <Download className="w-3.5 h-3.5" />
+            <span>Export video</span>
           </button>
         </div>
       </div>
 
       {nrProgress && (
-        <div className="px-3.5 py-1.5 bg-blue-50 dark:bg-blue-950/50 border-b border-blue-200 dark:border-blue-900 flex items-center justify-between gap-3 text-[11px] text-blue-800 dark:text-blue-200 shrink-0">
+        <div className="px-3.5 py-1.5 bg-[#EBF2FB] dark:bg-[#16243D] border-b border-[var(--ed-border)] flex items-center justify-between gap-3 text-[11px] text-[#1F5AA6] dark:text-[#6EA0FF] shrink-0">
           <div className="flex items-center gap-2 min-w-0">
             <span className="truncate">
               Preparing noise reduction preview ({nrProgress.label}) — {nrProgress.percent}%
@@ -866,24 +1034,7 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
           </div>
           <button
             onClick={() => window.electronAPI?.editorCancelNrCache?.(nrProgress.mediaId)}
-            className="px-2 py-0.5 rounded border border-blue-300 dark:border-blue-700 hover:bg-blue-100 dark:hover:bg-blue-900 cursor-pointer shrink-0"
-          >
-            Cancel
-          </button>
-        </div>
-      )}
-
-      <div className="editor-light-shell flex flex-col flex-1 min-h-0 bg-[#EEF0F4] p-2 gap-2 overflow-hidden text-[#1F2937]">
-      {nrProgress && (
-        <div className="px-3 py-1.5 rounded-[10px] bg-[#EAF1FD] border border-[#BFD5FA] flex items-center justify-between gap-3 text-[11px] text-[#1D4ED8] shrink-0">
-          <div className="flex items-center gap-2 min-w-0">
-            <span className="truncate">
-              Preparing noise reduction preview ({nrProgress.label}) — {nrProgress.percent}%
-            </span>
-          </div>
-          <button
-            onClick={() => window.electronAPI?.editorCancelNrCache?.(nrProgress.mediaId)}
-            className="h-7 px-2.5 rounded-[6px] border border-[#93C5FD] bg-white hover:bg-[#F3F5F8] text-[#1D4ED8] cursor-pointer shrink-0 font-medium"
+            className="h-7 px-2.5 rounded-[4px] border border-[#93C5FD] bg-white hover:bg-[#F3F5F8] text-[#1F5AA6] cursor-pointer shrink-0 font-medium"
           >
             Cancel
           </button>
@@ -891,7 +1042,7 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
       )}
 
       {errorBanner && (
-        <div className="px-3 py-1.5 rounded-[10px] bg-[#FEF2F2] border border-[#FECACA] flex items-center justify-between gap-2 text-[11.5px] text-[#B91C1C] shrink-0">
+        <div className="px-3.5 py-1.5 bg-[#FEF2F2] border-b border-[#FECACA] flex items-center justify-between gap-2 text-[11.5px] text-[#B91C1C] shrink-0">
           <div className="flex items-center gap-2 min-w-0">
             <AlertCircle className="w-4 h-4 shrink-0" />
             <span className="truncate" title={errorBanner}>{errorBanner}</span>
@@ -902,39 +1053,9 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
         </div>
       )}
 
-      <div className="flex flex-1 min-h-0 gap-2 overflow-hidden">
-        {/* Left Navigation Rail */}
-        <div className="w-[76px] shrink-0 bg-white rounded-[12px] border border-[#E2E6EC] p-1.5 flex flex-col gap-1 overflow-y-auto">
-          {(
-            [
-              { id: 'media', label: 'Media' },
-              { id: 'titles', label: 'Titles' },
-              { id: 'transitions', label: 'Transitions' },
-              { id: 'effects', label: 'Effects' },
-              { id: 'voice', label: 'Voice' },
-              { id: 'end', label: 'End' },
-              { id: 'ai', label: 'AI' },
-            ] as const
-          ).map((item) => {
-            const active = railTool === item.id;
-            return (
-              <button
-                key={item.id}
-                onClick={() => setRailTool(item.id)}
-                className={`w-full h-10 px-1 rounded-[8px] text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
-                  active
-                    ? 'bg-[#EAF1FD] text-[#1D5FE0] font-semibold'
-                    : 'text-[#4B5563] hover:bg-[#F3F5F8] hover:text-[#1F2937]'
-                }`}
-              >
-                {item.label}
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Left Tool Panel (only the selected rail tool renders here — never duplicated) */}
-        <div className="w-[224px] xl:w-[252px] shrink-0 bg-white rounded-[12px] border border-[#E2E6EC] flex flex-col min-h-0 overflow-hidden">
+      <div className="flex flex-1 min-h-0 overflow-hidden border-b border-[var(--ed-border)]">
+        {/* Left Tool Panel (~420px at 1920x1080, narrows cleanly at 1366x768 and 125%/150% DPI) */}
+        <div className="w-[248px] lg:w-[290px] xl:w-[350px] 2xl:w-[420px] shrink-0 bg-[var(--ed-bg-panel)] border-r border-[var(--ed-border)] flex flex-col min-h-0 overflow-hidden">
           {railTool === 'media' ? (
             <MediaLibraryPanel
               media={project.media}
@@ -1018,6 +1139,10 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
             <EffectsPanel
               selectedClip={selectedClip}
               selectedMedia={selectedMedia}
+              selectedMediaMeta={selectedMedia ? mediaMeta[selectedMedia.id] : null}
+              playheadUs={playheadUs}
+              isPlaying={isPlaying}
+              thumbsPaused={thumbsPaused}
               onSetClipEffect={(clipId, effect) => {
                 commitProject(setClipEffect(historyRef.current.current(), clipId, effect));
                 setStatusMessage(
@@ -1037,6 +1162,11 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
                 livePlayheadUsRef={livePlayheadUsRef}
                 hasVideoClips={project.clips.some((c) => c.trackId === 'track-v1')}
                 isRecording={isRecordingVoice}
+                voiceTracks={project.tracks
+                  .filter((t) => t.kind === 'audio' && getTrackAudioRole(t) === 'voice')
+                  .map((t) => ({ id: t.id, name: t.name }))}
+                selectedVoiceTrackId={targetVoiceTrackId}
+                onSelectVoiceTrack={setTargetVoiceTrackId}
                 onRecordingStateChange={handleRecordingStateChange}
                 onStartPreviewPlayback={() => setIsPlaying(true)}
                 onStopPreviewPlayback={() => setIsPlaying(false)}
@@ -1207,8 +1337,8 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
           }
         />
 
-        {/* Right Panel: Clip properties only */}
-        <div className="w-[208px] xl:w-[236px] shrink-0 bg-white rounded-[12px] border border-[#E2E6EC] flex flex-col min-h-0 overflow-hidden">
+        {/* Right Panel: Clip properties (~360px at 1920x1080, narrows cleanly at 1366x768 and 125%/150% DPI) */}
+        <div className="w-[228px] lg:w-[260px] xl:w-[300px] 2xl:w-[360px] shrink-0 bg-[var(--ed-bg-panel)] border-l border-[var(--ed-border)] flex flex-col min-h-0 overflow-hidden">
           <ClipPropertiesPanel
             selectedMedia={selectedMedia}
             selectedMediaMeta={selectedMedia ? mediaMeta[selectedMedia.id] ?? null : null}
@@ -1274,8 +1404,14 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
           setSelectedOverlayId(id);
           setRailTool('titles');
         }}
+        activeTrackId={activeTrackId}
+        onSelectTrack={setActiveTrackId}
+        onAddTrack={handleAddTrack}
+        onRenameTrack={handleRenameTrack}
+        onRemoveTrack={handleRemoveTrack}
+        recordingTargetTrackId={isRecordingVoice ? targetVoiceTrackId : null}
+        thumbsPaused={thumbsPaused}
       />
-      </div>
       </div>
 
       {showExportModal && (

@@ -1,4 +1,4 @@
-import { getClipDurationUs, isTrackSyncLocked, type EditorProject, type EndScreenConfig, type TimelineTrack } from './schema';
+import { getClipDurationUs, getTrackAudioRole, type EditorProject, type EndScreenConfig, type TimelineTrack } from './schema';
 import type { TimeUs } from './time';
 
 export const DEFAULT_END_SCREEN_DURATION_US: TimeUs = 4_000_000;
@@ -20,11 +20,12 @@ export function createDefaultEndScreen(overrides?: Partial<EndScreenConfig>): En
 }
 
 /**
- * Identifies background music tracks (audio tracks that are NOT sync-locked, e.g. track-a2).
+ * Identifies background music tracks using audioRole ('music'), falling back to
+ * legacy rule (syncLocked === false, e.g. track-a2) for old projects.
  * Music tracks continue under the end screen and fade out cleanly without pushing its start later.
  */
 export function isMusicTrack(track: TimelineTrack): boolean {
-  return track.kind === 'audio' && !isTrackSyncLocked(track);
+  return track.kind === 'audio' && getTrackAudioRole(track) === 'music';
 }
 
 /**
