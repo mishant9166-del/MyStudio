@@ -9,15 +9,17 @@ import {
   Film,
   Type,
   Shuffle,
-  Sparkles,
-  Mic,
-  Square,
-  Wand2,
+  SlidersHorizontal,
+  Music2,
+  LayoutTemplate,
+  Cpu,
 } from 'lucide-react';
 import { v4 as uuidv4 } from 'uuid';
 import {
   addClip,
   addMedia,
+  applyRelinkToProject,
+  backfillMediaFingerprint,
   addTextOverlay,
   applySilenceCuts,
   applyTransitionToAllCuts,
@@ -29,6 +31,7 @@ import {
   cutWordFromTimeline,
   deriveVisibleWords,
   editTranscriptWordText,
+  evaluateRelinkCandidate,
   findNextAvailableSlotUs,
   findOverlappingClipPairs,
   framesToTimeUs,
@@ -37,6 +40,8 @@ import {
   getProjectTotalDurationUs,
   getSilenceTimelineFingerprint,
   getTrackAudioRole,
+  hasPendingFolderTranscriptChoices,
+  matchFolderCandidatesForMissingMedia,
   moveClip,
   placeVoiceoverRecording,
   reflowCaptionCuesForFrame,
@@ -63,6 +68,7 @@ import {
   setTrackNoiseReduction,
   setTrackSolo,
   setTrackVolumeBp,
+  shouldPauseProxies,
   shouldPauseThumbnails,
   setTransition,
   splitClip,
@@ -70,6 +76,9 @@ import {
   updateTextOverlay,
   type DetectedSilenceRegion,
   type EditorProject,
+  type FolderRelinkMatch,
+  type RelinkCandidateInfo,
+  type RelinkValidationResult,
   type SourceTranscriptWord,
   type TextOverlayItem,
   type TimelineTransition,
@@ -86,6 +95,7 @@ import { TransitionsPanel } from './TransitionsPanel';
 import { EffectsPanel } from './EffectsPanel';
 import { EndScreenPanel } from './EndScreenPanel';
 import { VoiceoverPanel, type FinishedVoiceoverPayload } from './VoiceoverPanel';
+import { AudioLibraryPanel } from './AudioLibraryPanel';
 import { EditorTimeline } from './EditorTimeline';
 import { ExportModal } from './ExportModal';
 import { resetThumbFailuresForMedia, setRendererThumbsPaused } from './thumbnailClient';
@@ -127,6 +137,21 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
   const [importing, setImporting] = useState(false);
   const [importProgress, setImportProgress] = useState<{ index: number; total: number; fileName: string } | null>(null);
   const [removeMediaConfirmId, setRemoveMediaConfirmId] = useState<string | null>(null);
+  const [relinkModal, setRelinkModal] = useState<{
+    mediaId: string;
+    mediaName: string;
+    oldPath: string;
+    hasTranscript: boolean;
+    transcriptChoice: 'keep' | 'clear';
+    candidate: RelinkCandidateInfo & { thumbnailDataUrl?: string | null; waveformPeaks?: number[] };
+    validation: RelinkValidationResult;
+  } | null>(null);
+  const [folderRelinkModal, setFolderRelinkModal] = useState<{
+    folderPath: string;
+    matches: Array<FolderRelinkMatch & { candidate: FolderRelinkMatch['candidate'] & { thumbnailDataUrl?: string | null; waveformPeaks?: number[] } }>;
+    selectedIds: Record<string, boolean>;
+    transcriptChoices: Record<string, 'keep' | 'clear' | undefined>;
+  } | null>(null);
   const [showTitleOutline, setShowTitleOutline] = useState(false);
   const [isRecordingVoice, setIsRecordingVoice] = useState(false);
   const [mutePreviewForRecording, setMutePreviewForRecording] = useState(false);
@@ -135,7 +160,7 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
   const [isExportRunning, setIsExportRunning] = useState(false);
   const { isRecording: studioRecording } = useRecording();
   const { isStreaming: studioStreaming } = useStreaming();
-  const [railTool, setRailTool] = useState<'media' | 'titles' | 'transitions' | 'effects' | 'voice' | 'end' | 'ai'>('media');
+  const [railTool, setRailTool] = useState<'media' | 'audio' | 'titles' | 'transitions' | 'effects' | 'end' | 'ai'>('media');
   const [aiMode, setAiMode] = useState<'captions' | 'silences'>('captions');
   const [selectedOverlayId, setSelectedOverlayId] = useState<string | null>(null);
   const [silenceRegions, setSilenceRegions] = useState<DetectedSilenceRegion[]>([]);
@@ -179,6 +204,30 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [nrCachePaths, setNrCachePaths] = useState<Record<string, string>>({});
   const [nrProgress, setNrProgress] = useState<{ mediaId: string; percent: number; label: string } | null>(null);
+  const [proxyPaths, setProxyPaths] = useState<Record<string, string>>({});
+  const [useProxies, setUseProxies] = useState<boolean>(false);
+  const [proxyProgress, setProxyProgress] = useState<{ mediaId: string; percent: number; label: string } | null>(null);
+
+  useEffect(() => {
+    const unsub = window.electronAPI?.onEditorProxyProgress?.((payload: any) => {
+      if (payload.status === 'processing' || payload.status === 'queued') {
+        const asset = historyRef.current.current().media.find((m) => m.id === payload.mediaId);
+        setProxyProgress({
+          mediaId: payload.mediaId,
+          percent: payload.percent ?? 0,
+          label: asset?.name || 'video',
+        });
+      } else {
+        setProxyProgress(null);
+        if (payload.status === 'ready' && payload.proxyPath) {
+          setProxyPaths((prev) => ({ ...prev, [payload.mediaId]: payload.proxyPath }));
+        } else if (payload.status === 'error' && payload.error) {
+          setErrorBanner(payload.error);
+        }
+      }
+    });
+    return () => { unsub?.(); };
+  }, []);
 
   useEffect(() => {
     const unsub = window.electronAPI?.onEditorNrProgress?.((payload) => {
@@ -224,17 +273,193 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
     setProject(historyRef.current.current());
   }, []);
 
+  const syncChangedMediaAccess = useCallback((prev: EditorProject, next: EditorProject) => {
+    const prevById = new Map(prev.media.map((m) => [m.id, m]));
+    for (const m of next.media) {
+      const old = prevById.get(m.id);
+      if (old && old.filePath !== m.filePath) {
+        resetThumbFailuresForMedia(m.id);
+        window.electronAPI?.editorProbeMedia?.(m.filePath).then((res) => {
+          if (!res) return;
+          setMediaMeta((curr) => ({
+            ...curr,
+            [m.id]: {
+              status: res.status,
+              error: res.error,
+              thumbnailDataUrl: res.thumbnailDataUrl ?? null,
+              waveformPeaks: res.waveformPeaks,
+            },
+          }));
+        }).catch(() => {});
+      }
+    }
+  }, []);
+
   const handleUndo = useCallback(() => {
     if (!historyRef.current.canUndo()) return;
-    setProject(historyRef.current.undo());
+    const prev = historyRef.current.current();
+    const next = historyRef.current.undo();
+    setProject(next);
+    syncChangedMediaAccess(prev, next);
     setStatusMessage('Undid last action');
-  }, []);
+  }, [syncChangedMediaAccess]);
 
   const handleRedo = useCallback(() => {
     if (!historyRef.current.canRedo()) return;
-    setProject(historyRef.current.redo());
+    const prev = historyRef.current.current();
+    const next = historyRef.current.redo();
+    setProject(next);
+    syncChangedMediaAccess(prev, next);
     setStatusMessage('Redid action');
+  }, [syncChangedMediaAccess]);
+
+  const handleRelinkMedia = useCallback(async (mediaId: string) => {
+    const asset = historyRef.current.current().media.find((m) => m.id === mediaId);
+    if (!asset) return;
+    try {
+      const res = await window.electronAPI?.editorRelinkFileDialog?.(asset.kind);
+      if (!res || res.canceled) return;
+      if (res.error || !res.item) {
+        setErrorBanner(res.error || 'Could not inspect replacement file.');
+        return;
+      }
+      const candidate = res.item as RelinkCandidateInfo & { thumbnailDataUrl?: string | null; waveformPeaks?: number[] };
+      const validation = evaluateRelinkCandidate(historyRef.current.current(), asset, candidate);
+      setRelinkModal({
+        mediaId: asset.id,
+        mediaName: asset.name,
+        oldPath: asset.filePath,
+        hasTranscript: Boolean(asset.transcript && asset.transcript.length > 0),
+        transcriptChoice: validation.isDifferentFile ? 'clear' : 'keep',
+        candidate,
+        validation,
+      });
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : String(err));
+    }
   }, []);
+
+  const handleConfirmSingleRelink = useCallback(() => {
+    if (!relinkModal || !relinkModal.validation.ok) return;
+    try {
+      const clearTranscript = relinkModal.validation.isDifferentFile
+        ? true
+        : relinkModal.validation.needsTranscriptChoice
+        ? relinkModal.transcriptChoice === 'clear'
+        : false;
+      const next = applyRelinkToProject(
+        historyRef.current.current(),
+        relinkModal.mediaId,
+        relinkModal.candidate,
+        { clearTranscript }
+      );
+      commitProject(next);
+      resetThumbFailuresForMedia(relinkModal.mediaId);
+      setMediaMeta((curr) => ({
+        ...curr,
+        [relinkModal.mediaId]: {
+          status: relinkModal.candidate.status,
+          error: relinkModal.candidate.error,
+          thumbnailDataUrl: relinkModal.candidate.thumbnailDataUrl ?? null,
+          waveformPeaks: relinkModal.candidate.waveformPeaks,
+        },
+      }));
+      if (relinkModal.validation.isDifferentFile || clearTranscript) {
+        setSilenceRegions([]);
+        setSilenceTrackId(null);
+        setSilenceFingerprint(null);
+      }
+      setStatusMessage(`Relinked "${relinkModal.candidate.name}"`);
+      setRelinkModal(null);
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : String(err));
+    }
+  }, [relinkModal, commitProject]);
+
+  const handleRelinkFolder = useCallback(async () => {
+    const cur = historyRef.current.current();
+    const missing = cur.media.filter((m) => mediaMeta[m.id] && mediaMeta[m.id].status !== 'ok');
+    if (missing.length === 0) return;
+    try {
+      const res = await window.electronAPI?.editorRelinkFolderDialog?.(missing.map((m) => m.name));
+      if (!res || res.canceled) return;
+      if (res.error) {
+        setErrorBanner(res.error);
+        return;
+      }
+      const matches = matchFolderCandidatesForMissingMedia(
+        cur,
+        missing.map((m) => m.id),
+        res.items || []
+      );
+      if (matches.length === 0) {
+        setErrorBanner(`No matching files found in "${res.folderPath || 'selected folder'}".`);
+        return;
+      }
+      const selectedIds: Record<string, boolean> = {};
+      for (const m of matches) {
+        selectedIds[m.mediaId] = m.validation.ok;
+      }
+      setFolderRelinkModal({
+        folderPath: res.folderPath || '',
+        matches: matches as any,
+        selectedIds,
+        transcriptChoices: {},
+      });
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : String(err));
+    }
+  }, [mediaMeta]);
+
+  const handleConfirmFolderRelink = useCallback(() => {
+    if (!folderRelinkModal) return;
+    try {
+      let next = historyRef.current.current();
+      if (hasPendingFolderTranscriptChoices(next, folderRelinkModal.matches, folderRelinkModal.selectedIds, folderRelinkModal.transcriptChoices)) {
+        setErrorBanner('Choose Keep or Clear transcripts and captions for each selected file with no saved fingerprint.');
+        return;
+      }
+      const metaPatch: Record<string, MediaUiMeta> = {};
+      let relinkedCount = 0;
+      let anyDifferent = false;
+      for (const m of folderRelinkModal.matches) {
+        if (!folderRelinkModal.selectedIds[m.mediaId] || !m.validation.ok) continue;
+        const explicitChoice = folderRelinkModal.transcriptChoices[m.mediaId];
+        const clearTranscript = m.validation.isDifferentFile
+          ? true
+          : m.validation.needsTranscriptChoice
+          ? explicitChoice === 'clear'
+          : false;
+        next = applyRelinkToProject(next, m.mediaId, m.candidate, { clearTranscript });
+        metaPatch[m.mediaId] = {
+          status: m.candidate.status,
+          error: m.candidate.error,
+          thumbnailDataUrl: m.candidate.thumbnailDataUrl ?? null,
+          waveformPeaks: m.candidate.waveformPeaks,
+        };
+        if (m.validation.isDifferentFile || clearTranscript) anyDifferent = true;
+        relinkedCount++;
+      }
+      if (relinkedCount === 0) {
+        setFolderRelinkModal(null);
+        return;
+      }
+      commitProject(next);
+      for (const id of Object.keys(metaPatch)) {
+        resetThumbFailuresForMedia(id);
+      }
+      setMediaMeta((curr) => ({ ...curr, ...metaPatch }));
+      if (anyDifferent) {
+        setSilenceRegions([]);
+        setSilenceTrackId(null);
+        setSilenceFingerprint(null);
+      }
+      setStatusMessage(`Relinked ${relinkedCount} missing file(s)`);
+      setFolderRelinkModal(null);
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : String(err));
+    }
+  }, [folderRelinkModal, commitProject]);
 
   const endScreenStartUs = project.endScreen?.enabled ? computeContentEndUs(project) : null;
   const totalDurationUs = getProjectTotalDurationUs(project);
@@ -431,6 +656,16 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
           thumbnailDataUrl: res.thumbnailDataUrl,
           waveformPeaks: res.waveformPeaks,
         };
+        if (res.status === 'ok' && (res.fileSizeBytes !== undefined || res.quickHash !== undefined)) {
+          const cur = historyRef.current.current();
+          const backfilled = backfillMediaFingerprint(cur, asset.id, {
+            fileSizeBytes: res.fileSizeBytes,
+            quickHash: res.quickHash,
+          });
+          if (backfilled !== cur) {
+            setProject(historyRef.current.replacePresentSilently(backfilled));
+          }
+        }
       } catch (err) {
         nextMeta[asset.id] = {
           status: 'damaged',
@@ -479,6 +714,8 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
           rotationDeg: item.rotationDeg,
           fps: item.fps,
           hasAudio: item.hasAudio,
+          fileSizeBytes: item.fileSizeBytes,
+          quickHash: item.quickHash,
         });
         newMeta[mediaId] = {
           status: 'ok',
@@ -523,15 +760,23 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
     }
   };
 
-  const handleAddToTimeline = (mediaId: string) => {
+  const handleAddToTimeline = (mediaId: string, preferredRole?: 'music' | 'voice') => {
     const current = historyRef.current.current();
     const asset = current.media.find((m) => m.id === mediaId);
     if (!asset) return;
     const expectedKind = asset.kind === 'audio' ? 'audio' : 'video';
-    const preferredTrack = current.tracks.find((t) => t.id === activeTrackId && t.kind === expectedKind);
+    const preferredTrack = current.tracks.find(
+      (t) =>
+        t.id === activeTrackId &&
+        t.kind === expectedKind &&
+        (!preferredRole || (t.kind === 'audio' && getTrackAudioRole(t) === preferredRole))
+    );
     const fallbackTrack =
       expectedKind === 'audio'
-        ? current.tracks.find((t) => t.kind === 'audio' && getTrackAudioRole(t) === 'voice') ??
+        ? (preferredRole
+            ? current.tracks.find((t) => t.kind === 'audio' && getTrackAudioRole(t) === preferredRole)
+            : undefined) ??
+          current.tracks.find((t) => t.kind === 'audio' && getTrackAudioRole(t) === 'voice') ??
           current.tracks.find((t) => t.kind === 'audio')
         : current.tracks.find((t) => t.id === 'track-v1') ??
           current.tracks.find((t) => t.kind === 'video');
@@ -862,6 +1107,38 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
     }
   };
 
+  const proxiesPaused = shouldPauseProxies({
+    studioRecording,
+    studioStreaming,
+    voiceRecording: isRecordingVoice,
+    exporting: isExportRunning,
+  });
+
+  useEffect(() => {
+    window.electronAPI?.editorProxySetPaused?.(proxiesPaused).catch(() => {});
+  }, [proxiesPaused]);
+
+  const handleToggleProxies = useCallback((nextUse: boolean) => {
+    setUseProxies(nextUse);
+    if (!nextUse) {
+      setStatusMessage('Preview switched to original files');
+      return;
+    }
+    setStatusMessage('Preview switched to proxy mode (export always uses originals)');
+    if (proxiesPaused || !window.electronAPI?.editorProxyCreate) return;
+    const cur = historyRef.current.current();
+    for (const asset of cur.media) {
+      if (asset.kind !== 'video') continue;
+      if (proxyPaths[asset.id]) continue;
+      window.electronAPI.editorProxyCreate({
+        mediaId: asset.id,
+        filePath: asset.filePath,
+        durationUs: asset.durationUs,
+        hasAudio: asset.hasAudio,
+      }).catch(() => {});
+    }
+  }, [proxiesPaused, proxyPaths]);
+
   const thumbsPaused = shouldPauseThumbnails({
     studioRecording,
     studioStreaming,
@@ -987,6 +1264,22 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
         </div>
       </div>
 
+      {proxyProgress && (
+        <div className="px-3.5 py-1.5 bg-[#EBF2FB] dark:bg-[#16243D] border-b border-[var(--ed-border)] flex items-center justify-between gap-3 text-[11px] text-[#1F5AA6] dark:text-[#6EA0FF] shrink-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="truncate">
+              Building proxy ({proxyProgress.label}) — {proxyProgress.percent}%
+            </span>
+          </div>
+          <button
+            onClick={() => window.electronAPI?.editorProxyCancel?.(proxyProgress.mediaId)}
+            className="ed-btn !h-6 !px-2 !text-[10.5px] shrink-0"
+          >
+            Cancel
+          </button>
+        </div>
+      )}
+
       {nrProgress && (
         <div className="px-3.5 py-1.5 bg-[#EBF2FB] dark:bg-[#16243D] border-b border-[var(--ed-border)] flex items-center justify-between gap-3 text-[11px] text-[#1F5AA6] dark:text-[#6EA0FF] shrink-0">
           <div className="flex items-center gap-2 min-w-0">
@@ -1026,12 +1319,12 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
             {(
               [
                 { id: 'media', label: 'Media', icon: Film },
+                { id: 'audio', label: 'Audio', icon: Music2 },
                 { id: 'titles', label: 'Titles', icon: Type },
                 { id: 'transitions', label: 'Transitions', icon: Shuffle },
-                { id: 'effects', label: 'Effects', icon: Sparkles },
-                { id: 'voice', label: 'Voice', icon: Mic },
-                { id: 'end', label: 'End screen', icon: Square },
-                { id: 'ai', label: 'AI', icon: Wand2 },
+                { id: 'effects', label: 'Effects', icon: SlidersHorizontal },
+                { id: 'end', label: 'End screen', icon: LayoutTemplate },
+                { id: 'ai', label: 'AI', icon: Cpu },
               ] as const
             ).map((item) => {
               const active = railTool === item.id;
@@ -1074,6 +1367,8 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
               onImport={handleImport}
               onAddToTimeline={handleAddToTimeline}
               onRequestRemoveMedia={(id) => setRemoveMediaConfirmId(id)}
+              onRelinkMedia={handleRelinkMedia}
+              onRelinkFolder={handleRelinkFolder}
             />
           ) : railTool === 'titles' ? (
             <>
@@ -1155,29 +1450,90 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
               onGestureStart={handleGestureStart}
               onGestureEnd={handleGestureEnd}
             />
-          ) : railTool === 'voice' ? (
-            <>
-              <div className="px-3 pt-2.5 pb-2 border-b border-[#EEF0F4] shrink-0">
-                <h2 className="text-[12px] font-semibold text-[#1F2937]">Voiceover</h2>
-              </div>
-              <VoiceoverPanel
-                playheadUs={playheadUs}
-                livePlayheadUsRef={livePlayheadUsRef}
-                hasVideoClips={project.clips.some((c) => c.trackId === 'track-v1')}
-                isRecording={isRecordingVoice}
-                voiceTracks={project.tracks
-                  .filter((t) => t.kind === 'audio' && getTrackAudioRole(t) === 'voice')
-                  .map((t) => ({ id: t.id, name: t.name }))}
-                selectedVoiceTrackId={targetVoiceTrackId}
-                onSelectVoiceTrack={setTargetVoiceTrackId}
-                onRecordingStateChange={handleRecordingStateChange}
-                onStartPreviewPlayback={() => setIsPlaying(true)}
-                onStopPreviewPlayback={() => setIsPlaying(false)}
-                onRecordingFinished={handleRecordingFinished}
-                onError={(msg) => setErrorBanner(msg)}
-                onStatus={(msg) => setStatusMessage(msg)}
-              />
-            </>
+          ) : railTool === 'audio' ? (
+            <AudioLibraryPanel
+              media={project.media}
+              mediaMeta={mediaMeta}
+              importing={importing}
+              isRecordingVoice={isRecordingVoice}
+              onImport={handleImport}
+              onAddToTimeline={(id, role) => handleAddToTimeline(id, role)}
+              onError={(msg) => setErrorBanner(msg)}
+              onImportAndAddPath={async (filePath, role) => {
+                const cur = historyRef.current.current();
+                const existing = cur.media.find((m) => m.filePath === filePath);
+                if (existing) {
+                  handleAddToTimeline(existing.id, role);
+                  return;
+                }
+                if (!window.electronAPI?.editorProbeMedia) return;
+                const probed = await window.electronAPI.editorProbeMedia(filePath);
+                if (!probed || probed.status !== 'ok') {
+                  setErrorBanner(probed?.error || `Could not load "${filePath}".`);
+                  return;
+                }
+                const mediaId = uuidv4();
+                let nextProj = addMedia(cur, {
+                  id: mediaId,
+                  name: probed.name,
+                  filePath: probed.filePath,
+                  kind: 'audio',
+                  durationUs: probed.durationUs,
+                  syncOffsetUs: 0,
+                  hasAudio: true,
+                  fileSizeBytes: probed.fileSizeBytes,
+                  quickHash: probed.quickHash,
+                });
+                const track =
+                  nextProj.tracks.find((t) => t.kind === 'audio' && getTrackAudioRole(t) === role) ??
+                  nextProj.tracks.find((t) => t.kind === 'audio');
+                if (track) {
+                  const clipDurUs = Math.max(1000, probed.durationUs);
+                  const startUs = findNextAvailableSlotUs(nextProj.clips, track.id, clipDurUs, Math.max(0, Math.trunc(livePlayheadUsRef.current)));
+                  nextProj = addClip(nextProj, {
+                    id: uuidv4(),
+                    trackId: track.id,
+                    mediaId,
+                    timelineStartUs: startUs,
+                    sourceInUs: 0,
+                    sourceOutUs: clipDurUs,
+                    layout: 'fit',
+                    volumeBp: 10000,
+                    opacityBp: 10000,
+                  });
+                }
+                commitProject(nextProj);
+                setMediaMeta((prev) => ({
+                  ...prev,
+                  [mediaId]: {
+                    status: probed.status,
+                    error: probed.error,
+                    thumbnailDataUrl: probed.thumbnailDataUrl ?? null,
+                    waveformPeaks: probed.waveformPeaks,
+                  },
+                }));
+                setStatusMessage(`Added "${probed.name}" to ${track?.name || 'timeline'}`);
+              }}
+              voiceoverSlot={
+                <VoiceoverPanel
+                  playheadUs={playheadUs}
+                  livePlayheadUsRef={livePlayheadUsRef}
+                  hasVideoClips={project.clips.some((c) => c.trackId === 'track-v1')}
+                  isRecording={isRecordingVoice}
+                  voiceTracks={project.tracks
+                    .filter((t) => t.kind === 'audio' && getTrackAudioRole(t) === 'voice')
+                    .map((t) => ({ id: t.id, name: t.name }))}
+                  selectedVoiceTrackId={targetVoiceTrackId}
+                  onSelectVoiceTrack={setTargetVoiceTrackId}
+                  onRecordingStateChange={handleRecordingStateChange}
+                  onStartPreviewPlayback={() => setIsPlaying(true)}
+                  onStopPreviewPlayback={() => setIsPlaying(false)}
+                  onRecordingFinished={handleRecordingFinished}
+                  onError={(msg) => setErrorBanner(msg)}
+                  onStatus={(msg) => setStatusMessage(msg)}
+                />
+              }
+            />
           ) : railTool === 'end' ? (
             <>
               <div className="px-3 pt-2.5 pb-2 border-b border-[#EEF0F4] shrink-0">
@@ -1302,6 +1658,9 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
           onStopAtEnd={() => setIsPlaying(false)}
           onError={(msg) => setErrorBanner(msg)}
           nrCachePaths={nrCachePaths}
+          proxyPaths={proxyPaths}
+          useProxies={useProxies}
+          onToggleProxies={handleToggleProxies}
           forceMuteOutput={mutePreviewForRecording}
           recordingLocked={isRecordingVoice}
           projectWidth={project.settings.width}
@@ -1465,6 +1824,201 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
           </div>
         );
       })()}
+
+      {relinkModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <div className="w-full max-w-md rounded-[4px] bg-[var(--ed-bg-panel)] border border-[var(--ed-border)] shadow-xl p-4 space-y-3 text-[var(--ed-text)]">
+            <h3 className="text-[13px] font-semibold">
+              {relinkModal.validation.ok ? 'Confirm Relink Media' : 'Cannot Relink Media'}
+            </h3>
+            <div className="text-[11px] space-y-1 text-[var(--ed-text-secondary)]">
+              <div className="truncate" title={relinkModal.oldPath}>
+                <span className="font-semibold">Missing:</span> {relinkModal.oldPath}
+              </div>
+              <div className="truncate" title={relinkModal.candidate.filePath}>
+                <span className="font-semibold">Replacement:</span> {relinkModal.candidate.filePath}
+              </div>
+            </div>
+            {relinkModal.validation.blockedReasons.length > 0 && (
+              <div className="p-2 rounded-[4px] bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 text-red-700 dark:text-red-300 text-[11px] space-y-1">
+                {relinkModal.validation.blockedReasons.map((r, i) => (
+                  <p key={i}>{r}</p>
+                ))}
+              </div>
+            )}
+            {relinkModal.validation.warnings.length > 0 && (
+              <div className="p-2 rounded-[4px] bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900 text-amber-800 dark:text-amber-200 text-[11px] space-y-1">
+                {relinkModal.validation.warnings.map((w, i) => (
+                  <p key={i}>• {w}</p>
+                ))}
+              </div>
+            )}
+            {relinkModal.validation.ok && relinkModal.validation.needsTranscriptChoice && relinkModal.hasTranscript && (
+              <div className="p-2.5 rounded-[4px] border border-[var(--ed-border)] bg-[var(--ed-bg-subtle)] space-y-1.5 text-[11px]">
+                <p className="font-semibold text-[var(--ed-text)]">Existing transcripts and captions</p>
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="radio"
+                    name="relink-transcript-choice"
+                    checked={relinkModal.transcriptChoice === 'keep'}
+                    onChange={() => setRelinkModal((m) => (m ? { ...m, transcriptChoice: 'keep' } : m))}
+                    className="accent-[#1F5AA6]"
+                  />
+                  <span>Keep existing transcripts and captions</span>
+                </label>
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="radio"
+                    name="relink-transcript-choice"
+                    checked={relinkModal.transcriptChoice === 'clear'}
+                    onChange={() => setRelinkModal((m) => (m ? { ...m, transcriptChoice: 'clear' } : m))}
+                    className="accent-[#1F5AA6]"
+                  />
+                  <span>Clear transcripts and captions (re-transcribe later)</span>
+                </label>
+              </div>
+            )}
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button type="button" onClick={() => setRelinkModal(null)} className="ed-btn">
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={!relinkModal.validation.ok}
+                onClick={handleConfirmSingleRelink}
+                className="ed-btn ed-btn-primary"
+              >
+                Relink
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {folderRelinkModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <div className="w-full max-w-lg rounded-[4px] bg-[var(--ed-bg-panel)] border border-[var(--ed-border)] shadow-xl p-4 space-y-3 text-[var(--ed-text)] max-h-[85vh] flex flex-col">
+            <div>
+              <h3 className="text-[13px] font-semibold">Confirm Folder Relink Matches</h3>
+              <p className="text-[11px] text-[var(--ed-text-muted)] truncate" title={folderRelinkModal.folderPath}>
+                {folderRelinkModal.folderPath}
+              </p>
+            </div>
+            <div className="flex-1 min-h-0 overflow-y-auto space-y-2 pr-1">
+              {folderRelinkModal.matches.map((m) => (
+                <label
+                  key={m.mediaId}
+                  className={`block p-2 rounded-[4px] border text-[11px] space-y-1 ${
+                    m.validation.ok
+                      ? 'border-[var(--ed-border)] bg-[var(--ed-bg-subtle)] cursor-pointer'
+                      : 'border-red-200 dark:border-red-900 bg-red-50/60 dark:bg-red-950/30 opacity-85'
+                  }`}
+                >
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      disabled={!m.validation.ok}
+                      checked={Boolean(folderRelinkModal.selectedIds[m.mediaId]) && m.validation.ok}
+                      onChange={(e) =>
+                        setFolderRelinkModal((curr) =>
+                          curr
+                            ? { ...curr, selectedIds: { ...curr.selectedIds, [m.mediaId]: e.target.checked } }
+                            : curr
+                        )
+                      }
+                      className="accent-[#1F5AA6]"
+                    />
+                    <span className="font-semibold truncate">{m.mediaName}</span>
+                    <span className="text-[9.5px] px-1 rounded bg-[var(--ed-bg-panel)] border border-[var(--ed-border)] text-[var(--ed-text-muted)] shrink-0">
+                      {m.confidence}
+                    </span>
+                  </div>
+                  <div className="text-[10px] text-[var(--ed-text-muted)] truncate pl-5" title={m.candidatePath}>
+                    → {m.candidatePath}
+                  </div>
+                  {m.validation.blockedReasons.map((r, i) => (
+                    <div key={i} className="text-[10px] text-red-700 dark:text-red-300 pl-5">
+                      Blocked: {r}
+                    </div>
+                  ))}
+                  {m.validation.warnings.map((w, i) => (
+                    <div key={i} className="text-[10px] text-amber-800 dark:text-amber-200 pl-5">
+                      • {w}
+                    </div>
+                  ))}
+                  {m.validation.ok &&
+                    folderRelinkModal.selectedIds[m.mediaId] &&
+                    m.validation.needsTranscriptChoice &&
+                    Boolean(project.media.find((a) => a.id === m.mediaId)?.transcript?.length) && (
+                      <div className="pl-5 pt-1 flex items-center gap-3 text-[10px]">
+                        <span className="font-semibold text-[var(--ed-text)]">Transcripts:</span>
+                        <label className="inline-flex items-center gap-1 cursor-pointer">
+                          <input
+                            type="radio"
+                            name={`folder-tx-${m.mediaId}`}
+                            checked={folderRelinkModal.transcriptChoices[m.mediaId] === 'keep'}
+                            onChange={() =>
+                              setFolderRelinkModal((curr) =>
+                                curr
+                                  ? {
+                                      ...curr,
+                                      transcriptChoices: { ...curr.transcriptChoices, [m.mediaId]: 'keep' },
+                                    }
+                                  : curr
+                              )
+                            }
+                            className="accent-[#1F5AA6]"
+                          />
+                          <span>Keep</span>
+                        </label>
+                        <label className="inline-flex items-center gap-1 cursor-pointer">
+                          <input
+                            type="radio"
+                            name={`folder-tx-${m.mediaId}`}
+                            checked={folderRelinkModal.transcriptChoices[m.mediaId] === 'clear'}
+                            onChange={() =>
+                              setFolderRelinkModal((curr) =>
+                                curr
+                                  ? {
+                                      ...curr,
+                                      transcriptChoices: { ...curr.transcriptChoices, [m.mediaId]: 'clear' },
+                                    }
+                                  : curr
+                              )
+                            }
+                            className="accent-[#1F5AA6]"
+                          />
+                          <span>Clear</span>
+                        </label>
+                      </div>
+                    )}
+                </label>
+              ))}
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-1 border-t border-[var(--ed-border)]">
+              <button type="button" onClick={() => setFolderRelinkModal(null)} className="ed-btn">
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={
+                  !folderRelinkModal.matches.some((m) => m.validation.ok && folderRelinkModal.selectedIds[m.mediaId]) ||
+                  hasPendingFolderTranscriptChoices(
+                    project,
+                    folderRelinkModal.matches,
+                    folderRelinkModal.selectedIds,
+                    folderRelinkModal.transcriptChoices
+                  )
+                }
+                onClick={handleConfirmFolderRelink}
+                className="ed-btn ed-btn-primary"
+              >
+                Relink Selected
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

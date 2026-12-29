@@ -5,6 +5,8 @@ export interface MediaUiMeta {
   error?: string;
   thumbnailDataUrl?: string | null;
   waveformPeaks?: number[];
+  fileSizeBytes?: number;
+  quickHash?: string;
 }
 
 export interface ProbedImportItem {
@@ -21,4 +23,6 @@ export interface ProbedImportItem {
   hasAudio?: boolean;
   thumbnailDataUrl?: string | null;
   waveformPeaks?: number[];
+  fileSizeBytes?: number;
+  quickHash?: string;
 }

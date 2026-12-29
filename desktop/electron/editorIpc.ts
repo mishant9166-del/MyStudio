@@ -1,5 +1,6 @@
 import { app, dialog, ipcMain, type BrowserWindow } from 'electron';
 import { execFile } from 'child_process';
+import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import {
@@ -21,6 +22,8 @@ import type { EditorProject, MediaAsset, MediaStatus } from '../../shared/editor
 import type { FileLogger } from './logger';
 import { globalMediaAllowlist } from './mediaProtocolHelpers';
 import { createFrameExtractor, type FrameExtractRequest } from './editorThumbs';
+import { loadUserPresets, saveUserPresetsAtomic } from './exportPresetsStore';
+import { createProxyManager, type ProxyRequest } from './editorProxy';
 
 export interface ProbedMediaResult {
   filePath: string;
@@ -36,10 +39,49 @@ export interface ProbedMediaResult {
   hasAudio?: boolean;
   thumbnailDataUrl?: string | null;
   waveformPeaks?: number[];
+  fileSizeBytes?: number;
+  quickHash?: string;
+}
+
+const QUICK_HASH_EDGE_BYTES = 64 * 1024; // 64 KB start + 64 KB end (never reads middle of large files)
+
+function computeQuickFileHash(filePath: string, fileSizeBytes: number): string | undefined {
+  let fd: number | null = null;
+  try {
+    fd = fs.openSync(filePath, 'r');
+    const hash = crypto.createHash('sha256');
+    hash.update(String(fileSizeBytes));
+    hash.update(':');
+    const headLen = Math.min(QUICK_HASH_EDGE_BYTES, fileSizeBytes);
+    if (headLen > 0) {
+      const head = Buffer.allocUnsafe(headLen);
+      const readHead = fs.readSync(fd, head, 0, headLen, 0);
+      hash.update(head.subarray(0, readHead));
+    }
+    if (fileSizeBytes > QUICK_HASH_EDGE_BYTES) {
+      const tailLen = Math.min(QUICK_HASH_EDGE_BYTES, fileSizeBytes - QUICK_HASH_EDGE_BYTES);
+      if (tailLen > 0) {
+        const tail = Buffer.allocUnsafe(tailLen);
+        const readTail = fs.readSync(fd, tail, 0, tailLen, fileSizeBytes - tailLen);
+        hash.update(tail.subarray(0, readTail));
+      }
+    }
+    return hash.digest('hex');
+  } catch {
+    return undefined;
+  } finally {
+    if (fd !== null) {
+      try { fs.closeSync(fd); } catch {}
+    }
+  }
 }
 
 function getRecoveryDir(): string {
   return path.join(app.getPath('userData'), 'editor-recovery');
+}
+
+function getExportPresetsPath(): string {
+  return path.join(app.getPath('userData'), 'export-presets.json');
 }
 
 function runExecFile(
@@ -203,6 +245,9 @@ async function probeAndAnalyzeMedia(
     logger.warn('editor:probe-media', `Refused to allowlist "${filePath}": ${reg.reason}`);
   }
 
+  const fileSizeBytes = stats.size;
+  const quickHash = computeQuickFileHash(filePath, fileSizeBytes);
+
   return {
     filePath,
     name,
@@ -216,6 +261,8 @@ async function probeAndAnalyzeMedia(
     hasAudio: info.hasAudio,
     thumbnailDataUrl,
     waveformPeaks,
+    fileSizeBytes,
+    quickHash,
   };
 }
 
@@ -232,6 +279,46 @@ export function registerEditorIpcHandlers(
     logWarn: (scope, message) => logger.warn(scope, message),
     maxConcurrent: 2,
     timeoutMs: 12_000,
+  });
+
+  const proxyManager = createProxyManager({
+    getFfmpegPath,
+    getCacheDir: () => path.join(app.getPath('userData'), 'editor-proxies'),
+    registerAllowedPath: (p) => {
+      const reg = globalMediaAllowlist.register(p);
+      if (!reg.ok) logger.warn('editor:proxy', `Refused to allowlist proxy "${p}": ${reg.reason}`);
+    },
+    onProgress: (event) => {
+      const win = getMainWindow();
+      if (win && !win.isDestroyed()) {
+        win.webContents.send('editor:proxy-progress', event);
+      }
+    },
+    logWarn: (scope, message) => logger.warn(scope, message),
+  });
+
+  ipcMain.handle('editor:proxy-create', async (_event, req: ProxyRequest) => {
+    return proxyManager.generateProxyNow(req);
+  });
+
+  ipcMain.handle('editor:proxy-cancel', async (_event, mediaId?: string) => {
+    if (mediaId) proxyManager.cancelProxy(mediaId);
+    else proxyManager.cancelAll();
+    return { ok: true };
+  });
+
+  ipcMain.handle('editor:proxy-set-paused', async (_event, paused: boolean) => {
+    proxyManager.setPaused(Boolean(paused));
+    return { ok: true, paused: Boolean(paused) };
+  });
+
+  ipcMain.handle('editor:proxy-status', async () => {
+    return proxyManager.getStatus();
+  });
+
+  ipcMain.handle('editor:proxy-clear', async () => {
+    proxyManager.clearAll();
+    return { ok: true };
   });
 
   ipcMain.handle('editor:get-frame', async (_event, req: FrameExtractRequest) => {
@@ -311,6 +398,136 @@ export function registerEditorIpcHandlers(
     return probeAndAnalyzeMedia(target, getFfmpegPath(), logger);
   });
 
+  ipcMain.handle('editor:relink-file-dialog', async (_event, expectedKind?: MediaAsset['kind']) => {
+    try {
+      const parent = getMainWindow();
+      const extsForKind =
+        expectedKind === 'video'
+          ? VIDEO_EXTENSIONS
+          : expectedKind === 'audio'
+          ? AUDIO_EXTENSIONS
+          : expectedKind === 'image'
+          ? IMAGE_EXTENSIONS
+          : [...VIDEO_EXTENSIONS, ...AUDIO_EXTENSIONS, ...IMAGE_EXTENSIONS];
+      const result = await dialog.showOpenDialog(parent ?? undefined!, {
+        title: 'Relink Missing Media File',
+        properties: ['openFile'],
+        filters: [
+          { name: expectedKind ? `${expectedKind} files` : 'Supported Media', extensions: extsForKind.map((e) => e.replace(/^\./, '')) },
+          { name: 'All Files', extensions: ['*'] },
+        ],
+      });
+      if (result.canceled || result.filePaths.length === 0) {
+        return { canceled: true, item: null };
+      }
+      const selectedPath = result.filePaths[0];
+      frameExtractor.resetFailed(selectedPath);
+      const item = await probeAndAnalyzeMedia(selectedPath, getFfmpegPath(), logger);
+      return { canceled: false, item };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      logger.error('editor:relink-file-dialog', msg, err);
+      return { canceled: false, item: null, error: msg };
+    }
+  });
+
+  ipcMain.handle('editor:relink-folder-dialog', async (_event, missingNames?: string[]) => {
+    try {
+      const parent = getMainWindow();
+      const result = await dialog.showOpenDialog(parent ?? undefined!, {
+        title: 'Select Folder to Search for Missing Media',
+        properties: ['openDirectory'],
+      });
+      if (result.canceled || result.filePaths.length === 0) {
+        return { canceled: true, folderPath: null, items: [] as ProbedMediaResult[] };
+      }
+      const folderPath = result.filePaths[0];
+      const wantNames = new Set((missingNames ?? []).map((n) => n.toLowerCase()));
+      const wantStems = new Set(
+        (missingNames ?? []).map((n) => {
+          const base = n.replace(/^.*[\\/]/, '');
+          const dot = base.lastIndexOf('.');
+          return (dot > 0 ? base.slice(0, dot) : base).toLowerCase();
+        })
+      );
+
+      const candidatePaths: string[] = [];
+      const MAX_DEPTH = 3;
+      const MAX_FILES = 500;
+      const scanDir = (dir: string, depth: number) => {
+        if (depth > MAX_DEPTH || candidatePaths.length >= MAX_FILES) return;
+        let entries: fs.Dirent[];
+        try {
+          entries = fs.readdirSync(dir, { withFileTypes: true });
+        } catch {
+          return;
+        }
+        for (const entry of entries) {
+          if (candidatePaths.length >= MAX_FILES) break;
+          const full = path.join(dir, entry.name);
+          if (entry.isDirectory()) {
+            if (entry.name === 'node_modules' || entry.name === '.git') continue;
+            scanDir(full, depth + 1);
+          } else if (entry.isFile()) {
+            const kind = classifyMediaFile(full);
+            if (!kind) continue;
+            if (wantNames.size > 0) {
+              const lower = entry.name.toLowerCase();
+              const dot = entry.name.lastIndexOf('.');
+              const stem = (dot > 0 ? entry.name.slice(0, dot) : entry.name).toLowerCase();
+              if (!wantNames.has(lower) && !wantStems.has(stem)) continue;
+            }
+            candidatePaths.push(full);
+          }
+        }
+      };
+      scanDir(folderPath, 0);
+
+      const ffmpegPath = getFfmpegPath();
+      const items: ProbedMediaResult[] = [];
+      for (const fp of candidatePaths) {
+        frameExtractor.resetFailed(fp);
+        items.push(await probeAndAnalyzeMedia(fp, ffmpegPath, logger));
+      }
+      return { canceled: false, folderPath, items };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      logger.error('editor:relink-folder-dialog', msg, err);
+      return { canceled: false, folderPath: null, items: [] as ProbedMediaResult[], error: msg };
+    }
+  });
+
+  ipcMain.handle('editor:presets-load', async () => {
+    const filePath = getExportPresetsPath();
+    const res = loadUserPresets(filePath);
+    if (!res.ok && res.warning) {
+      logger.warn('editor:presets-load', res.warning);
+    }
+    return {
+      ok: res.ok,
+      presets: res.presets,
+      warning: res.warning,
+      backupPath: res.backupPath,
+    };
+  });
+
+  ipcMain.handle('editor:presets-save-all', async (_event, presets: unknown) => {
+    const filePath = getExportPresetsPath();
+    try {
+      const existing = loadUserPresets(filePath);
+      if (!existing.ok && existing.warning) {
+        logger.warn('editor:presets-save-all', existing.warning);
+      }
+      saveUserPresetsAtomic(filePath, presets as any);
+      return { ok: true, warning: existing.warning, backupPath: existing.backupPath };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      logger.error('editor:presets-save-all', msg, err);
+      return { ok: false, error: msg };
+    }
+  });
+
+
   ipcMain.handle('editor:save-project', async (_event, filePath: string | null, project: EditorProject) => {
     try {
       let targetPath = filePath;
@@ -335,6 +552,7 @@ export function registerEditorIpcHandlers(
       return { ok: false, error: msg };
     }
   });
+
 
   ipcMain.handle('editor:open-project', async () => {
     try {
@@ -366,6 +584,7 @@ export function registerEditorIpcHandlers(
     }
   });
 
+
   ipcMain.handle('editor:autosave', async (_event, project: EditorProject) => {
     try {
       const savedPath = writeAutosave(getRecoveryDir(), project);
@@ -375,6 +594,140 @@ export function registerEditorIpcHandlers(
       logger.error('editor:autosave', msg, err);
       return { ok: false, error: msg };
     }
+  });
+
+  ipcMain.handle('editor:audio-pick-folder', async (_event, title?: string) => {
+    try {
+      const parent = getMainWindow();
+      const result = await dialog.showOpenDialog(parent ?? undefined!, {
+        title: title || 'Choose Local Audio Folder',
+        properties: ['openDirectory'],
+      });
+      if (result.canceled || result.filePaths.length === 0) {
+        return { canceled: true, folderPath: null };
+      }
+      return { canceled: false, folderPath: result.filePaths[0] };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      logger.error('editor:audio-pick-folder', msg, err);
+      return { canceled: false, folderPath: null, error: msg };
+    }
+  });
+
+  ipcMain.handle('editor:audio-scan-folder', async (_event, folderPath: string) => {
+    try {
+      if (!folderPath || !fs.existsSync(folderPath)) {
+        return { ok: false, items: [], error: `Folder not found: "${folderPath}"` };
+      }
+      const audioExts = new Set(AUDIO_EXTENSIONS.map((e) => e.toLowerCase()));
+      const found: Array<{ filePath: string; name: string; sizeBytes: number }> = [];
+      const MAX_FILES = 200;
+      const scanDir = (dir: string, depth: number) => {
+        if (depth > 2 || found.length >= MAX_FILES) return;
+        let entries: fs.Dirent[];
+        try {
+          entries = fs.readdirSync(dir, { withFileTypes: true });
+        } catch {
+          return;
+        }
+        for (const entry of entries) {
+          if (found.length >= MAX_FILES) break;
+          const full = path.join(dir, entry.name);
+          if (entry.isDirectory()) {
+            if (entry.name === 'node_modules' || entry.name === '.git') continue;
+            scanDir(full, depth + 1);
+          } else if (entry.isFile()) {
+            const ext = path.extname(entry.name).toLowerCase();
+            if (!audioExts.has(ext)) continue;
+            let sizeBytes = 0;
+            try {
+              sizeBytes = fs.statSync(full).size;
+            } catch {
+              continue;
+            }
+            if (sizeBytes <= 0) continue;
+            globalMediaAllowlist.register(full);
+            found.push({ filePath: full, name: entry.name, sizeBytes });
+          }
+        }
+      };
+      scanDir(folderPath, 0);
+      found.sort((a, b) => a.name.localeCompare(b.name));
+      return { ok: true, items: found };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      logger.error('editor:audio-scan-folder', msg, err);
+      return { ok: false, items: [], error: msg };
+    }
+  });
+
+  // Stage 6D: .cube 3D LUT import, read & missing-file verification
+  const getLutAssetsDir = () => path.join(app.getPath('userData'), 'LutAssets');
+
+  ipcMain.handle('editor:lut-import-dialog', async () => {
+    try {
+      const parent = getMainWindow();
+      const result = await dialog.showOpenDialog(parent ?? undefined!, {
+        title: 'Import 3D LUT (.cube)',
+        properties: ['openFile'],
+        filters: [{ name: '3D LUT Files', extensions: ['cube'] }],
+      });
+      if (result.canceled || result.filePaths.length === 0) {
+        return { canceled: true, lut: null };
+      }
+      const srcPath = result.filePaths[0];
+      const stats = fs.statSync(srcPath);
+      if (stats.size > 16 * 1024 * 1024) {
+        return { canceled: false, lut: null, error: 'LUT file is too large (max 16 MB).' };
+      }
+      const rawText = fs.readFileSync(srcPath, 'utf8');
+      const primary = path.join(__dirname, '../shared-editor');
+      const resolved = fs.existsSync(primary) ? primary : path.join(__dirname, '../../../shared-editor');
+      const { parseCubeLut } = require(resolved);
+      const parsed = parseCubeLut(rawText);
+
+      const dir = getLutAssetsDir();
+      fs.mkdirSync(dir, { recursive: true });
+      const base = path.basename(srcPath);
+      const destName = `${Date.now()}_${base}`;
+      const destPath = path.join(dir, destName);
+      fs.copyFileSync(srcPath, destPath);
+
+      return {
+        canceled: false,
+        lut: {
+          id: `lut-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          name: parsed.title || base.replace(/\.cube$/i, ''),
+          filePath: destPath,
+          size: parsed.size,
+          fileSizeBytes: stats.size,
+        },
+      };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      logger.error('editor:lut-import-dialog', msg, err);
+      return { canceled: false, lut: null, error: msg };
+    }
+  });
+
+  ipcMain.handle('editor:lut-read', async (_event, filePath: string) => {
+    try {
+      if (!filePath || !path.extname(filePath).toLowerCase().endsWith('.cube')) {
+        return { ok: false, error: 'Only .cube LUT files can be read.' };
+      }
+      if (!fs.existsSync(filePath)) {
+        return { ok: false, error: `LUT file is missing: "${filePath}"` };
+      }
+      return { ok: true, content: fs.readFileSync(filePath, 'utf8') };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      return { ok: false, error: msg };
+    }
+  });
+
+  ipcMain.handle('editor:lut-check-files', async (_event, paths: string[]) => {
+    const missing = (paths || []).filter((p) => !p || !fs.existsSync(p));
+    return { ok: missing.length === 0, missing };
   });
 
   ipcMain.handle('editor:list-recovery', async () => {

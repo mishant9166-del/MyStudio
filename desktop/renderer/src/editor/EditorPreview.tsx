@@ -20,6 +20,7 @@ import {
   OVERLAY_FONT_CSS_STACK,
   resolveAllTransitionWindows,
   resolveBlurRegionPixels,
+  resolvePreviewMediaPath,
   timelineOffsetToSourceUs,
   US_PER_SECOND,
   type BlurRegion,
@@ -58,6 +59,9 @@ interface Props {
   onStopAtEnd: () => void;
   onError: (message: string) => void;
   nrCachePaths?: Record<string, string>;
+  proxyPaths?: Record<string, string>;
+  useProxies?: boolean;
+  onToggleProxies?: (useProxies: boolean) => void;
   forceMuteOutput?: boolean;
   recordingLocked?: boolean;
   captionText?: string | null;
@@ -118,6 +122,9 @@ export const EditorPreview: React.FC<Props> = ({
   onStopAtEnd,
   onError,
   nrCachePaths,
+  proxyPaths = {},
+  useProxies = false,
+  onToggleProxies,
   forceMuteOutput = false,
   recordingLocked = false,
   captionText = null,
@@ -157,6 +164,10 @@ export const EditorPreview: React.FC<Props> = ({
   } | null>(null);
   const transitionsRef = useRef<TimelineTransition[]>(transitions);
   transitionsRef.current = transitions;
+  const proxyPathsRef = useRef(proxyPaths);
+  proxyPathsRef.current = proxyPaths;
+  const useProxiesRef = useRef(useProxies);
+  useProxiesRef.current = useProxies;
   const endScreenRef = useRef<EndScreenConfig | undefined>(endScreen);
   endScreenRef.current = endScreen;
   const endScreenStartUsRef = useRef<number | null>(endScreenStartUs);
@@ -377,6 +388,8 @@ export const EditorPreview: React.FC<Props> = ({
     const nextSrc = toMediaUrl(
       track.kind === 'audio' && track.noiseReduction && nrCachePathsRef.current[asset.id]
         ? nrCachePathsRef.current[asset.id]
+        : track.kind === 'video' && asset.kind === 'video'
+        ? resolvePreviewMediaPath(asset.filePath, asset.id, proxyPathsRef.current, useProxiesRef.current)
         : asset.filePath
     );
     if (el.dataset.boundSrc !== nextSrc) {
@@ -723,7 +736,11 @@ export const EditorPreview: React.FC<Props> = ({
             }
             const trEl = trVideoElRef.current;
             if (trLoadedMediaIdRef.current !== otherAsset.id) {
-              trEl.src = toMediaUrl(otherAsset.filePath);
+              trEl.src = toMediaUrl(
+                otherAsset.kind === 'video'
+                  ? resolvePreviewMediaPath(otherAsset.filePath, otherAsset.id, proxyPathsRef.current, useProxiesRef.current)
+                  : otherAsset.filePath
+              );
               trLoadedMediaIdRef.current = otherAsset.id;
             }
             const targetSrcSec = isFirstHalf
@@ -1388,6 +1405,26 @@ export const EditorPreview: React.FC<Props> = ({
               <Frame className="w-3.5 h-3.5" />
               Safe zones
             </button>
+            {onToggleProxies && (
+              <div className="ed-seg shrink-0" title="Switch preview between original files and 540p proxies (export always uses originals)">
+                <button
+                  type="button"
+                  data-active={!useProxies ? 'true' : undefined}
+                  onClick={() => onToggleProxies(false)}
+                  className="ed-seg-item !px-2 !text-[11px]"
+                >
+                  Original
+                </button>
+                <button
+                  type="button"
+                  data-active={useProxies ? 'true' : undefined}
+                  onClick={() => onToggleProxies(true)}
+                  className="ed-seg-item !px-2 !text-[11px]"
+                >
+                  Proxy
+                </button>
+              </div>
+            )}
             {onSetAspect && (
               <div className="ed-seg shrink-0">
                 {[

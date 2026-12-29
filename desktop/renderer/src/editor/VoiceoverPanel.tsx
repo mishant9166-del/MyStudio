@@ -703,7 +703,7 @@ export const VoiceoverPanel: React.FC<Props> = ({
           <div
             style={{ width: `${levelPct}%` }}
             className={`h-full transition-all duration-75 ${
-              clipping ? 'bg-red-500' : levelPct > 75 ? 'bg-amber-500' : 'bg-[#1D5FE0]'
+              clipping ? 'bg-red-500' : levelPct > 75 ? 'bg-amber-500' : 'bg-[var(--ed-accent)]'
             }`}
           />
         </div>

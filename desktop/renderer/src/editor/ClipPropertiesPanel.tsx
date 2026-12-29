@@ -145,7 +145,7 @@ export const ClipPropertiesPanel: React.FC<Props> = ({
                         <button
                           type="button"
                           onClick={() => onUpdateClipSpeed(selectedClip.id, 10000)}
-                          className="text-[10px] text-blue-600 hover:underline cursor-pointer"
+                          className="ed-btn !h-6 !px-1.5 !text-[10px]"
                         >
                           Reset
                         </button>
@@ -250,7 +250,7 @@ export const ClipPropertiesPanel: React.FC<Props> = ({
                         const existing = selectedClip.blurRegions ?? [];
                         onUpdateClipBlurRegions(selectedClip.id, [...existing, createDefaultBlurRegion(uuidv4().slice(0, 8))]);
                       }}
-                      className="text-[10px] text-[#1D5FE0] hover:underline font-medium cursor-pointer"
+                      className="ed-btn !h-6 !px-2 !text-[10px]"
                     >
                       + Add Box
                     </button>
@@ -269,7 +269,7 @@ export const ClipPropertiesPanel: React.FC<Props> = ({
                       onUpdateClipBlurRegions(selectedClip.id, next);
                     };
                     return (
-                      <div key={br.id} className="p-2 rounded-[8px] border border-[#E2E6EC] bg-[#F8FAFC] space-y-1.5 text-[10px]">
+                      <div key={br.id} className="p-2 rounded-[4px] border border-[var(--ed-border)] bg-[var(--ed-bg-subtle)] space-y-1.5 text-[10px]">
                         <div className="flex items-center justify-between">
                           <span className="font-semibold text-[#374151]">Box {idx + 1}</span>
                           <button
@@ -327,7 +327,7 @@ export const ClipPropertiesPanel: React.FC<Props> = ({
                           zoomBp: 10000,
                         })
                       }
-                      className="text-[10px] text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                      className="ed-btn !h-6 !px-1.5 !text-[10px]"
                     >
                       Reset
                     </button>

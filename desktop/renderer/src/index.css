@@ -337,7 +337,7 @@ input[type='range'].editor-slider:focus-visible::-webkit-slider-thumb {
 }
 /* Keep filled primary buttons crisp #1D5FE0 with pure white text */
 .dark .editor-light-shell .bg-\[\#1D5FE0\] {
-  background-color: #1D5FE0;
+  background-color: #1F5AA6;
   color: #FFFFFF;
 }
 .dark .editor-light-shell .bg-\[\#1D5FE0\].text-white,
@@ -902,7 +902,7 @@ input[type="range"]::-moz-range-thumb {
 .editor-light-shell .ed-btn {
   height: 32px;
   padding: 0 12px;
-  border-radius: 6px;
+  border-radius: var(--ed-radius, 4px);
   border: 1px solid var(--ed-border, #d8dde6);
   background-color: var(--ed-bg-panel, #ffffff);
   color: var(--ed-text, #1f2937);
@@ -980,7 +980,7 @@ input[type="range"]::-moz-range-thumb {
   display: inline-flex;
   align-items: stretch;
   height: 32px;
-  border-radius: 6px;
+  border-radius: var(--ed-radius, 4px);
   border: 1px solid var(--ed-border, #d8dde6);
   background-color: var(--ed-bg-panel, #ffffff);
   overflow: hidden;

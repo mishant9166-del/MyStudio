@@ -1,7 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { X, FolderOpen, AlertCircle, CheckCircle2, Film } from 'lucide-react';
 import {
+  addUserPreset,
+  BUILT_IN_EXPORT_PRESETS,
+  checkPresetAspectCompatibility,
   clampExportBitrateMbps,
+  deleteUserPreset,
   estimateExportSizeBytes,
   estimateGifSizeBytes,
   EXPORT_QUALITY_PRESETS,
@@ -12,10 +16,13 @@ import {
   GIF_MAX_DURATION_US,
   GIF_WARN_DURATION_US,
   isSourceFilePath,
+  renameUserPreset,
   resolveExportSourceFps,
   resolveExportVideoBitrateMbps,
   resolveGifDelayCentiseconds,
   type EditorProject,
+  type ExportPreset,
+  type ExportPresetSettings,
   type ExportQualityPreset,
 } from '../../../../shared/editor/browser';
 
@@ -108,6 +115,128 @@ export const ExportModal: React.FC<Props> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [donePath, setDonePath] = useState<string | null>(null);
   const [previewFrameUrl, setPreviewFrameUrl] = useState<string | null>(null);
+
+  // Stage 6B: Export presets (built-in read-only + user-saved in userData)
+  const [userPresets, setUserPresets] = useState<ExportPreset[]>([]);
+  const [selectedPresetId, setSelectedPresetId] = useState<string>('');
+  const [presetWarning, setPresetWarning] = useState<string | null>(null);
+  const [presetFormMode, setPresetFormMode] = useState<'none' | 'save' | 'rename'>('none');
+  const [presetNameDraft, setPresetNameDraft] = useState('');
+
+  useEffect(() => {
+    let cancelled = false;
+    window.electronAPI?.editorPresetsLoad?.().then((res) => {
+      if (cancelled || !res) return;
+      setUserPresets(Array.isArray(res.presets) ? res.presets : []);
+      if (!res.ok && res.warning) setPresetWarning(res.warning);
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
+
+  const allPresets = useMemo(
+    () => [...BUILT_IN_EXPORT_PRESETS, ...userPresets],
+    [userPresets]
+  );
+  const selectedPreset = allPresets.find((p) => p.id === selectedPresetId) ?? null;
+
+  const getCurrentPresetSettings = (): ExportPresetSettings => {
+    const res = resolutions[resIdx] ?? resolutions[0];
+    const fps = fpsOptions[fpsIdx] ?? fpsOptions[0];
+    const isMatchProjectRes =
+      res.width === project.settings.width && res.height === project.settings.height && resIdx === 0 && !isGif;
+    const isMatchSourceFps = !isGif && fpsIdx === 0;
+    return {
+      format,
+      resolution: isMatchProjectRes
+        ? { mode: 'match-project' }
+        : { mode: 'fixed', width: res.width, height: res.height },
+      fps: isMatchSourceFps
+        ? { mode: 'match-source' }
+        : { mode: 'fixed', num: fps.num, den: fps.den },
+      qualityPreset,
+      customBitrateMbps: clampExportBitrateMbps(customBitrateMbps),
+      audioBitrateKbps,
+      burnCaptions,
+    };
+  };
+
+  const applyPreset = (preset: ExportPreset) => {
+    const compat = checkPresetAspectCompatibility(preset, project);
+    if (!compat.compatible) {
+      setPresetWarning(compat.reason || 'This preset does not match the project aspect ratio.');
+      return;
+    }
+    const s = preset.settings;
+    setFormat(s.format);
+    const targetResList = s.format === 'gif' ? gifResolutions : mp4Resolutions;
+    if (s.resolution.mode === 'match-project') {
+      const idx = targetResList.findIndex(
+        (r) => r.width === project.settings.width && r.height === project.settings.height
+      );
+      setResIdx(idx >= 0 ? idx : 0);
+    } else {
+      const { width, height } = s.resolution;
+      const idx = targetResList.findIndex((r) => r.width === width && r.height === height);
+      setResIdx(idx >= 0 ? idx : 0);
+    }
+    const targetFpsList = s.format === 'gif' ? gifFpsOptions : mp4FpsOptions;
+    if (s.fps.mode === 'match-source') {
+      setFpsIdx(0);
+    } else {
+      const { num, den } = s.fps;
+      const idx = targetFpsList.findIndex((f) => f.num === num && f.den === den);
+      setFpsIdx(idx >= 0 ? idx : 0);
+    }
+    setQualityPreset(s.qualityPreset);
+    setCustomBitrateMbps(clampExportBitrateMbps(s.customBitrateMbps));
+    setAudioBitrateKbps(s.audioBitrateKbps);
+    setBurnCaptions(s.burnCaptions);
+    setFileName((n) => {
+      const base = n.trim().replace(/\.(mp4|gif)$/i, '') || 'export';
+      return `${base}.${s.format}`;
+    });
+    setSelectedPresetId(preset.id);
+    setErrorMsg(null);
+  };
+
+  const persistUserPresets = async (next: ExportPreset[]) => {
+    setUserPresets(next);
+    const res = await window.electronAPI?.editorPresetsSaveAll?.(next);
+    if (res && !res.ok) {
+      setPresetWarning(res.error || 'Could not save export presets.');
+    } else if (res?.warning) {
+      setPresetWarning(res.warning);
+    }
+  };
+
+  const handleConfirmPresetForm = async () => {
+    try {
+      if (presetFormMode === 'save') {
+        const next = addUserPreset(userPresets, presetNameDraft, getCurrentPresetSettings());
+        const created = next[next.length - 1];
+        await persistUserPresets(next);
+        setSelectedPresetId(created.id);
+      } else if (presetFormMode === 'rename' && selectedPreset && !selectedPreset.builtin) {
+        const next = renameUserPreset(userPresets, selectedPreset.id, presetNameDraft);
+        await persistUserPresets(next);
+      }
+      setPresetFormMode('none');
+      setPresetNameDraft('');
+    } catch (err) {
+      setPresetWarning(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleDeleteSelectedPreset = async () => {
+    if (!selectedPreset || selectedPreset.builtin) return;
+    try {
+      const next = deleteUserPreset(userPresets, selectedPreset.id);
+      await persistUserPresets(next);
+      setSelectedPresetId('');
+    } catch (err) {
+      setPresetWarning(err instanceof Error ? err.message : String(err));
+    }
+  };
 
   const captionCueCount = getProjectCaptionCues(project).length;
   const videoBitrateMbps = resolveExportVideoBitrateMbps(qualityPreset, customBitrateMbps);
@@ -296,12 +425,12 @@ export const ExportModal: React.FC<Props> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-2 sm:p-4">
       <div
         role="dialog"
         aria-modal="true"
         aria-label="Export"
-        className="ed-export-modal w-[calc(100vw-32px)] max-w-[920px] max-h-[calc(100vh-32px)] flex flex-col rounded-[6px] shadow-2xl overflow-hidden"
+        className="ed-export-modal w-[calc(100vw-16px)] sm:w-[calc(100vw-32px)] max-w-[920px] max-h-[calc(100vh-16px)] sm:max-h-[calc(100vh-32px)] flex flex-col rounded-[6px] shadow-2xl overflow-hidden"
       >
         {/* Title bar */}
         <div className="ed-exp-header px-4 h-10 shrink-0 border-b flex items-center justify-between">
@@ -319,9 +448,9 @@ export const ExportModal: React.FC<Props> = ({
         </div>
 
         {/* Two-column body with 1px divider between left (#15171B) and right (#1C1F25) */}
-        <div className="flex-1 min-h-0 overflow-y-auto grid grid-cols-1 md:grid-cols-[minmax(300px,440px)_1fr]">
+        <div className="flex-1 min-h-0 overflow-y-auto grid grid-cols-1 sm:grid-cols-[minmax(220px,340px)_1fr] lg:grid-cols-[minmax(300px,420px)_1fr]">
           {/* Left: Vertically centred preview + project name (left) & duration (right), no file name, no monospace */}
-          <div className="ed-exp-left flex flex-col justify-center gap-3 p-6 border-b md:border-b-0 md:border-r min-w-0">
+          <div className="ed-exp-left flex flex-col justify-center gap-3 p-4 lg:p-6 border-b sm:border-b-0 sm:border-r min-w-0">
             <div className="relative w-full aspect-video rounded-[2px] overflow-hidden border border-[#cfd3da] dark:border-[#2a2e37] bg-[#000000] flex items-center justify-center">
               {previewFrameUrl ? (
                 <img
@@ -346,10 +475,147 @@ export const ExportModal: React.FC<Props> = ({
             </div>
           </div>
 
-          {/* Right: 3 sections separated by 1px horizontal dividers */}
+          {/* Right: Preset bar + 3 sections separated by 1px horizontal dividers */}
           <div className="ed-exp-right flex flex-col min-w-0">
+            {/* Preset section (Stage 6B) */}
+            <section className="px-4 py-3 lg:px-5 space-y-2 border-b ed-exp-divider">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="ed-exp-section-title">Preset</h3>
+                <span className="text-[10.5px] text-[#5c6370] dark:text-[#9097a6]">
+                  Does not change project aspect or framing
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <select
+                  aria-label="Export preset"
+                  disabled={isExporting}
+                  value={selectedPresetId}
+                  onChange={(e) => {
+                    const id = e.target.value;
+                    if (!id) {
+                      setSelectedPresetId('');
+                      return;
+                    }
+                    const found = allPresets.find((p) => p.id === id);
+                    if (found) applyPreset(found);
+                  }}
+                  className="ed-exp-select flex-1 min-w-[150px]"
+                >
+                  <option value="">Custom settings</option>
+                  <optgroup label="Built-in (read-only)">
+                    {BUILT_IN_EXPORT_PRESETS.map((p) => {
+                      const compat = checkPresetAspectCompatibility(p, project);
+                      return (
+                        <option
+                          key={p.id}
+                          value={p.id}
+                          disabled={!compat.compatible}
+                          title={compat.reason}
+                        >
+                          {p.name}{compat.compatible ? '' : ' (different aspect)'}
+                        </option>
+                      );
+                    })}
+                  </optgroup>
+                  {userPresets.length > 0 && (
+                    <optgroup label="Saved presets">
+                      {userPresets.map((p) => {
+                        const compat = checkPresetAspectCompatibility(p, project);
+                        return (
+                          <option
+                            key={p.id}
+                            value={p.id}
+                            disabled={!compat.compatible}
+                            title={compat.reason}
+                          >
+                            {p.name}{compat.compatible ? '' : ' (different aspect)'}
+                          </option>
+                        );
+                      })}
+                    </optgroup>
+                  )}
+                </select>
+                <button
+                  type="button"
+                  disabled={isExporting}
+                  onClick={() => {
+                    setPresetFormMode('save');
+                    setPresetNameDraft('');
+                  }}
+                  className="ed-exp-btn"
+                >
+                  Save…
+                </button>
+                <button
+                  type="button"
+                  disabled={isExporting || !selectedPreset || selectedPreset.builtin}
+                  title={!selectedPreset || selectedPreset.builtin ? 'Built-in presets are read-only' : 'Rename preset'}
+                  onClick={() => {
+                    if (!selectedPreset || selectedPreset.builtin) return;
+                    setPresetFormMode('rename');
+                    setPresetNameDraft(selectedPreset.name);
+                  }}
+                  className="ed-exp-btn"
+                >
+                  Rename
+                </button>
+                <button
+                  type="button"
+                  disabled={isExporting || !selectedPreset || selectedPreset.builtin}
+                  title={!selectedPreset || selectedPreset.builtin ? 'Built-in presets are read-only' : 'Delete preset'}
+                  onClick={handleDeleteSelectedPreset}
+                  className="ed-exp-btn"
+                >
+                  Delete
+                </button>
+              </div>
+              {presetFormMode !== 'none' && (
+                <div className="flex items-center gap-1.5 pt-0.5">
+                  <input
+                    type="text"
+                    autoFocus
+                    placeholder={presetFormMode === 'save' ? 'New preset name…' : 'Updated preset name…'}
+                    value={presetNameDraft}
+                    onChange={(e) => setPresetNameDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') handleConfirmPresetForm();
+                      else if (e.key === 'Escape') setPresetFormMode('none');
+                    }}
+                    className="ed-exp-input flex-1 min-w-0"
+                  />
+                  <button
+                    type="button"
+                    disabled={!presetNameDraft.trim()}
+                    onClick={handleConfirmPresetForm}
+                    className="ed-exp-btn"
+                  >
+                    {presetFormMode === 'save' ? 'Save' : 'Update'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPresetFormMode('none')}
+                    className="ed-exp-btn"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              )}
+              {presetWarning && (
+                <div className="p-2 rounded-[3px] bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900 text-amber-800 dark:text-amber-200 text-[11px] flex items-start justify-between gap-2">
+                  <span className="break-words">{presetWarning}</span>
+                  <button
+                    type="button"
+                    onClick={() => setPresetWarning(null)}
+                    className="text-[10px] underline shrink-0 cursor-pointer"
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              )}
+            </section>
+
             {/* Section 1: File */}
-            <section className="p-5 space-y-2.5 border-b ed-exp-divider">
+            <section className="p-4 lg:p-5 space-y-2.5 border-b ed-exp-divider">
               <h3 className="ed-exp-section-title">File</h3>
               <div className="grid grid-cols-[100px_1fr] gap-x-3 gap-y-2 items-center">
                 <span className="ed-exp-label">Format</span>

@@ -575,4 +575,36 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('editor:cancel-thumbs', payload),
   editorSetThumbsPaused: (paused: boolean) =>
     ipcRenderer.invoke('editor:set-thumbs-paused', paused),
+
+  // Video Editor Relink Missing Media (Stage 6A)
+  editorRelinkFileDialog: (expectedKind?: 'video' | 'audio' | 'image') =>
+    ipcRenderer.invoke('editor:relink-file-dialog', expectedKind),
+  editorRelinkFolderDialog: (missingNames?: string[]) =>
+    ipcRenderer.invoke('editor:relink-folder-dialog', missingNames),
+
+  // Video Editor Export Presets (Stage 6B)
+  editorPresetsLoad: () => ipcRenderer.invoke('editor:presets-load'),
+  editorPresetsSaveAll: (presets: any[]) => ipcRenderer.invoke('editor:presets-save-all', presets),
+
+  // Video Editor Audio Library Local Folders (Option A)
+  editorAudioPickFolder: (title?: string) => ipcRenderer.invoke('editor:audio-pick-folder', title),
+  editorAudioScanFolder: (folderPath: string) => ipcRenderer.invoke('editor:audio-scan-folder', folderPath),
+
+  // Video Editor Proxy Editing (Stage 6C — export ALWAYS uses originals)
+  editorProxyCreate: (req: { mediaId: string; filePath: string; durationUs: number; hasAudio?: boolean }) =>
+    ipcRenderer.invoke('editor:proxy-create', req),
+  editorProxyCancel: (mediaId?: string) => ipcRenderer.invoke('editor:proxy-cancel', mediaId),
+  editorProxySetPaused: (paused: boolean) => ipcRenderer.invoke('editor:proxy-set-paused', paused),
+  editorProxyStatus: () => ipcRenderer.invoke('editor:proxy-status'),
+  editorProxyClear: () => ipcRenderer.invoke('editor:proxy-clear'),
+  onEditorProxyProgress: (callback: (payload: any) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, payload: any) => callback(payload);
+    ipcRenderer.on('editor:proxy-progress', handler);
+    return () => ipcRenderer.removeListener('editor:proxy-progress', handler);
+  },
+
+  // Video Editor .cube 3D LUTs & Adjustment Layers (Stage 6D)
+  editorLutImportDialog: () => ipcRenderer.invoke('editor:lut-import-dialog'),
+  editorLutRead: (filePath: string) => ipcRenderer.invoke('editor:lut-read', filePath),
+  editorLutCheckFiles: (paths: string[]) => ipcRenderer.invoke('editor:lut-check-files', paths),
 });

@@ -6,8 +6,10 @@ import {
   type TimeUs,
 } from './time';
 import { isValidClipSpeedBp, sourceOffsetToTimelineUs } from './speed';
+import type { AdjustmentLayerItem, ImportedLutAsset } from './luts';
 
 export const PROJECT_SCHEMA_VERSION = 1 as const;
+export const PROJECT_SCHEMA_VERSION_WITH_LAYERS = 2 as const;
 
 export type MediaKind = 'video' | 'audio' | 'image';
 export type TrackKind = 'video' | 'audio';
@@ -111,6 +113,10 @@ export interface MediaAsset {
   transcript?: SourceTranscriptWord[];
   /** Optional language setting used when transcribing this media. */
   transcriptLanguage?: TranscriptLanguage;
+  /** Optional source file size in bytes (additive under schemaVersion: 1 for relink identity). */
+  fileSizeBytes?: number;
+  /** Optional quick SHA-256 fingerprint of file size + first 64 KB + last 64 KB (never hashes whole file). */
+  quickHash?: string;
 }
 
 export type TrackAudioRole = 'voice' | 'music';
@@ -246,7 +252,7 @@ export interface EndScreenConfig {
 }
 
 export interface EditorProject {
-  schemaVersion: typeof PROJECT_SCHEMA_VERSION;
+  schemaVersion: typeof PROJECT_SCHEMA_VERSION | typeof PROJECT_SCHEMA_VERSION_WITH_LAYERS;
   id: string;
   name: string;
   createdAt: string;
@@ -265,6 +271,10 @@ export interface EditorProject {
   transitions?: TimelineTransition[];
   /** Optional end screen appended dynamically after the last video/image/voiceover clip (Step E). */
   endScreen?: EndScreenConfig;
+  /** Optional imported .cube 3D LUT assets (Stage 6D; bumps schemaVersion to 2). */
+  luts?: ImportedLutAsset[];
+  /** Optional timeline adjustment layers (Stage 6D; bumps schemaVersion to 2). */
+  adjustmentLayers?: AdjustmentLayerItem[];
 }
 
 export interface ValidationResult {
@@ -340,9 +350,12 @@ export function validateProject(input: unknown): ValidationResult {
 
   const p = input as Partial<EditorProject>;
 
-  if (p.schemaVersion !== PROJECT_SCHEMA_VERSION) {
+  if (
+    p.schemaVersion !== PROJECT_SCHEMA_VERSION &&
+    p.schemaVersion !== PROJECT_SCHEMA_VERSION_WITH_LAYERS
+  ) {
     errors.push(
-      `Unsupported project schemaVersion: ${String(p.schemaVersion)} (expected ${PROJECT_SCHEMA_VERSION}).`
+      `Unsupported project schemaVersion: ${String(p.schemaVersion)} (expected ${PROJECT_SCHEMA_VERSION} or ${PROJECT_SCHEMA_VERSION_WITH_LAYERS}).`
     );
   }
   if (!p.id || typeof p.id !== 'string') errors.push('Project is missing a valid string id.');

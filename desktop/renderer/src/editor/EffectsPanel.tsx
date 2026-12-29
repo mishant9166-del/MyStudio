@@ -195,12 +195,12 @@ export const EffectsPanel: React.FC<Props> = ({
         <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-3">
           {/* Active effect controls */}
           {activeEffect && activeItem && (
-            <div className="p-2.5 rounded-[10px] border border-[#BFD5FA] bg-[#EAF1FD]/55 space-y-2">
+            <div className="p-2.5 rounded-[4px] border border-[var(--ed-accent)]/40 bg-[var(--ed-accent-soft)] space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[11px] font-semibold text-[#1F2937] truncate">
                   {activeItem.label}
                 </span>
-                <span className="text-[10.5px] font-mono font-semibold text-[#1D5FE0] tabular-nums">
+                <span className="text-[10.5px] font-mono font-semibold text-[var(--ed-accent-text)] tabular-nums">
                   {strengthPct}%
                 </span>
               </div>
@@ -228,7 +228,7 @@ export const EffectsPanel: React.FC<Props> = ({
               <div className="flex items-center gap-1.5 pt-0.5">
                 <button
                   onClick={handleReset}
-                  className="flex-1 h-8 px-2 rounded-[8px] border border-[#D8DDE6] bg-white hover:bg-[#F3F5F8] text-[#374151] text-[10.5px] font-medium inline-flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap"
+                  className="ed-btn flex-1 !h-7 !text-[10.5px] gap-1"
                   title="Reset strength to default"
                 >
                   <RotateCcw className="w-3 h-3" />
@@ -236,7 +236,7 @@ export const EffectsPanel: React.FC<Props> = ({
                 </button>
                 <button
                   onClick={handleRemove}
-                  className="flex-1 h-8 px-2 rounded-[8px] border border-[#FECACA] bg-[#FEF2F2] hover:bg-red-100 text-[#B91C1C] text-[10.5px] font-medium inline-flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap"
+                  className="ed-btn flex-1 !h-7 !text-[10.5px] gap-1 !border-[#FECACA] !bg-[#FEF2F2] hover:!bg-red-100 !text-[#B91C1C] dark:!border-red-900 dark:!bg-red-950/60 dark:hover:!bg-red-950/80 dark:!text-red-300"
                   title="Remove effect from clip"
                 >
                   <Trash2 className="w-3 h-3" />

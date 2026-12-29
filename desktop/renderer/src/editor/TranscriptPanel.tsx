@@ -311,7 +311,7 @@ export const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
             </div>
             <div className="w-full h-1.5 bg-slate-200 dark:bg-[#2E323A] rounded-full overflow-hidden">
               <div
-                className="h-full bg-blue-600 transition-all duration-150"
+                className="h-full bg-[var(--ed-accent)] transition-all duration-150"
                 style={{ width: `${Math.max(2, progress.percent)}%` }}
               />
             </div>
@@ -357,13 +357,13 @@ export const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
                   onSetTranscript(pendingReplace.mediaId, pendingReplace.words, pendingReplace.language);
                   setPendingReplace(null);
                 }}
-                className="px-2 py-1 rounded bg-amber-600 hover:bg-amber-700 text-white text-[10.5px] font-semibold cursor-pointer"
+                className="ed-btn !h-7 !px-2 !text-[10.5px] !bg-amber-600 !border-amber-600 !text-white hover:!bg-amber-700"
               >
                 Replace all
               </button>
               <button
                 onClick={() => setPendingReplace(null)}
-                className="px-2 py-1 rounded border border-slate-300 dark:border-[#3A3E47] text-slate-700 dark:text-slate-200 text-[10.5px] cursor-pointer"
+                className="ed-btn !h-7 !px-2 !text-[10.5px]"
               >
                 Cancel
               </button>
@@ -420,7 +420,7 @@ export const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
               >
                 <button
                   onClick={() => onSeek(w.timelineStartUs)}
-                  className="text-[9.5px] text-slate-400 tabular-nums shrink-0 hover:text-blue-600 cursor-pointer"
+                  className="text-[9.5px] text-slate-400 tabular-nums shrink-0 hover:text-[var(--ed-accent-text)] cursor-pointer"
                   title={`Seek to ${formatTimeUs(w.timelineStartUs)}`}
                 >
                   {formatTimeUs(w.timelineStartUs).slice(0, 8)}
@@ -471,7 +471,7 @@ export const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
                     >
                       {w.text}
                       {w.edited && (
-                        <span className="ml-1 text-[9px] text-blue-500 font-semibold" title="Edited manually">
+                        <span className="ml-1 text-[9px] text-[var(--ed-accent-text)] font-semibold" title="Edited manually">
                           •
                         </span>
                       )}
@@ -486,7 +486,7 @@ export const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
                     </button>
                     <button
                       onClick={() => startEditing(w.key, w.text)}
-                      className="opacity-0 group-hover:opacity-100 p-0.5 text-slate-400 hover:text-blue-600 rounded cursor-pointer"
+                      className="opacity-0 group-hover:opacity-100 p-0.5 text-slate-400 hover:text-[var(--ed-accent-text)] rounded cursor-pointer"
                       title="Edit word text"
                     >
                       <Edit3 className="w-3 h-3" />
