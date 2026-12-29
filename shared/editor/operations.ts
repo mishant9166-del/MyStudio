@@ -6,6 +6,9 @@ import {
   CLIP_EFFECT_IDS,
   getClipDurationUs,
   isTrackSyncLocked,
+  MAX_AUDIO_TRACKS,
+  MAX_TOTAL_TRACKS,
+  MAX_VIDEO_TRACKS,
   type BlurRegion,
   type ClipEffect,
   type EndScreenConfig,
@@ -17,6 +20,7 @@ import {
   type TimelineMarker,
   type TimelineTrack,
   type TimelineTransition,
+  type TrackAudioRole,
   type TransitionType,
 } from './schema';
 import { discoverAdjacentVideoCuts, pruneInvalidTransitions } from './transitions';
@@ -417,16 +421,132 @@ export function setProjectAspect(
   );
 }
 
-export function removeTrack(project: EditorProject, trackId: string, updatedAtIso?: string): EditorProject {
+export type AddTrackKind = 'overlay' | 'voice' | 'music';
+
+/**
+ * Creates and inserts a new track of the requested type (overlay, voice, or music).
+ * Track limits apply ONLY when adding new tracks; existing projects with more tracks
+ * always open and save cleanly.
+ */
+export function createTrackForType(
+  project: EditorProject,
+  kind: AddTrackKind,
+  opts?: { name?: string; id?: string; updatedAtIso?: string }
+): { project: EditorProject; track: TimelineTrack } {
+  const videoCount = project.tracks.filter((t) => t.kind === 'video').length;
+  const audioCount = project.tracks.filter((t) => t.kind === 'audio').length;
+
+  if (project.tracks.length >= MAX_TOTAL_TRACKS) {
+    throw new Error(`Track limit reached (maximum ${MAX_TOTAL_TRACKS} tracks). Remove a track before adding another.`);
+  }
+  if (kind === 'overlay' && videoCount >= MAX_VIDEO_TRACKS) {
+    throw new Error(`Video track limit reached (maximum ${MAX_VIDEO_TRACKS} video tracks).`);
+  }
+  if ((kind === 'voice' || kind === 'music') && audioCount >= MAX_AUDIO_TRACKS) {
+    throw new Error(`Audio track limit reached (maximum ${MAX_AUDIO_TRACKS} audio tracks).`);
+  }
+
+  const existingIds = new Set(project.tracks.map((t) => t.id));
+  const prefix = kind === 'overlay' ? 'track-v' : 'track-a';
+  let idx = kind === 'overlay' ? videoCount + 1 : audioCount + 1;
+  let newId = opts?.id && !existingIds.has(opts.id) ? opts.id : `${prefix}${idx}`;
+  while (existingIds.has(newId)) {
+    idx++;
+    newId = `${prefix}${idx}`;
+  }
+
+  const defaultName =
+    kind === 'overlay'
+      ? `V${idx} Overlay`
+      : kind === 'voice'
+      ? `A${idx} Voiceover`
+      : `A${idx} Music`;
+  const trimmedName = (opts?.name ?? '').trim() || defaultName;
+
+  const newTrack: TimelineTrack =
+    kind === 'overlay'
+      ? {
+          id: newId,
+          name: trimmedName,
+          kind: 'video',
+          muted: false,
+          locked: false,
+          volumeTenthsDb: 0,
+          volumeBp: 10000,
+          syncOffsetUs: 0,
+          syncLocked: true,
+        }
+      : {
+          id: newId,
+          name: trimmedName,
+          kind: 'audio',
+          audioRole: kind as TrackAudioRole,
+          muted: false,
+          locked: false,
+          volumeTenthsDb: 0,
+          volumeBp: 10000,
+          syncOffsetUs: 0,
+          syncLocked: kind === 'voice',
+        };
+
+  let nextTracks: TimelineTrack[];
+  if (kind === 'overlay') {
+    // Insert at the top of the overlay stack so timeline top-to-bottom matches preview/export z-order
+    const firstVideoIdx = project.tracks.findIndex((t) => t.kind === 'video');
+    if (firstVideoIdx >= 0) {
+      nextTracks = [
+        ...project.tracks.slice(0, firstVideoIdx),
+        newTrack,
+        ...project.tracks.slice(firstVideoIdx),
+      ];
+    } else {
+      nextTracks = [newTrack, ...project.tracks];
+    }
+  } else {
+    nextTracks = [...project.tracks, newTrack];
+  }
+
+  return {
+    project: touch({ ...project, tracks: nextTracks }, opts?.updatedAtIso),
+    track: newTrack,
+  };
+}
+
+export function renameTrack(
+  project: EditorProject,
+  trackId: string,
+  name: string,
+  updatedAtIso?: string
+): EditorProject {
   if (!project.tracks.some((t) => t.id === trackId)) {
     throw new Error(`Track "${trackId}" not found.`);
+  }
+  const trimmed = String(name ?? '').trim();
+  if (!trimmed) {
+    throw new Error('Track name cannot be empty.');
   }
   return touch(
     {
       ...project,
+      tracks: project.tracks.map((t) => (t.id === trackId ? { ...t, name: trimmed } : t)),
+    },
+    updatedAtIso
+  );
+}
+
+export function removeTrack(project: EditorProject, trackId: string, updatedAtIso?: string): EditorProject {
+  if (trackId === 'track-v1') {
+    throw new Error('V1 Main Video track cannot be removed.');
+  }
+  if (!project.tracks.some((t) => t.id === trackId)) {
+    throw new Error(`Track "${trackId}" not found.`);
+  }
+  return touch(
+    pruneInvalidTransitions({
+      ...project,
       tracks: project.tracks.filter((t) => t.id !== trackId),
       clips: project.clips.filter((c) => c.trackId !== trackId),
-    },
+    }),
     updatedAtIso
   );
 }
@@ -717,6 +837,13 @@ export function moveClip(
   if (!found) throw new Error(`Clip "${clipId}" not found.`);
   const existing = project.clips.find((c) => c.id === clipId)!;
   const targetTrackId = newTrackId ?? existing.trackId;
+  if (newTrackId && newTrackId !== existing.trackId) {
+    const srcTrack = project.tracks.find((t) => t.id === existing.trackId);
+    const dstTrack = project.tracks.find((t) => t.id === newTrackId);
+    if (srcTrack && dstTrack && srcTrack.kind !== dstTrack.kind) {
+      throw new Error(`Cannot move a ${srcTrack.kind} clip onto a ${dstTrack.kind} track.`);
+    }
+  }
   const safeStartUs = clampMoveStartNoOverlap(project.clips, clipId, targetTrackId, newTimelineStartUs);
 
   return touch(

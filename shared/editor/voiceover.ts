@@ -1,5 +1,12 @@
 import { addClip, addMedia } from './operations';
-import { getClipDurationUs, type EditorProject, type TimelineTrack } from './schema';
+import {
+  getClipDurationUs,
+  getTrackAudioRole,
+  MAX_AUDIO_TRACKS,
+  MAX_TOTAL_TRACKS,
+  type EditorProject,
+  type TimelineTrack,
+} from './schema';
 import { assertSignedTimeUs, assertTimeUs, type TimeUs } from './time';
 
 /** Default WebRTC mic processing constraints for voiceover (all off by default). */
@@ -261,17 +268,28 @@ export interface PlaceVoiceoverParams {
   updatedAtIso?: string;
 }
 
+export interface PlaceVoiceoverResult {
+  project: EditorProject;
+  /** Track ID where clip was placed, or null when saved to Media only because track limit was reached. */
+  trackId: string | null;
+  createdTrack: boolean;
+  trackLimitReached?: boolean;
+  message?: string;
+}
+
 /**
  * Adds a finished voiceover recording to the project library and places its clip
  * at the EXACT `startUs` without ever moving it in time.
- * - Uses `preferredTrackId` (default `track-a1`) if free over `[startUs, startUs + durationUs)`.
- * - Otherwise picks the first existing audio track that is free over that exact range.
- * - Otherwise creates a new audio track (`Voiceover 2`, `Voiceover 3`, ...) at that exact start point.
+ * Priority (Stage U2):
+ * 1. Chosen voice track (`preferredTrackId`, default `track-a1`) if free.
+ * 2. Another free VOICE track (never a music track).
+ * 3. Create a new voice track (undone together with the take).
+ * 4. If at the track limit: keep recorded file in Media library and warn (never lose a take).
  */
 export function placeVoiceoverRecording(
   project: EditorProject,
   params: PlaceVoiceoverParams
-): { project: EditorProject; trackId: string; createdTrack: boolean } {
+): PlaceVoiceoverResult {
   assertTimeUs(params.durationUs, 'durationUs');
   assertTimeUs(params.startUs, 'startUs');
   const syncOffsetUs = params.syncOffsetUs ?? 0;
@@ -292,11 +310,13 @@ export function placeVoiceoverRecording(
     return true;
   };
 
-  const audioTracks = project.tracks.filter((t) => t.kind === 'audio');
+  const voiceTracks = project.tracks.filter(
+    (t) => t.kind === 'audio' && getTrackAudioRole(t) === 'voice'
+  );
   const preferredId = params.preferredTrackId ?? 'track-a1';
   const orderedCandidates = [
-    ...audioTracks.filter((t) => t.id === preferredId),
-    ...audioTracks.filter((t) => t.id !== preferredId),
+    ...voiceTracks.filter((t) => t.id === preferredId),
+    ...voiceTracks.filter((t) => t.id !== preferredId),
   ];
 
   let chosenTrackId: string | null = null;
@@ -310,18 +330,43 @@ export function placeVoiceoverRecording(
 
   let next = project;
   if (!chosenTrackId) {
+    const audioCount = project.tracks.filter((t) => t.kind === 'audio').length;
+    if (project.tracks.length >= MAX_TOTAL_TRACKS || audioCount >= MAX_AUDIO_TRACKS) {
+      // Never lose a take: keep the recorded file in Media library and tell the user clearly.
+      next = addMedia(
+        next,
+        {
+          id: params.mediaId,
+          name: params.name,
+          filePath: params.filePath,
+          kind: 'audio',
+          durationUs: safeDurUs,
+          syncOffsetUs,
+          hasAudio: true,
+        },
+        params.updatedAtIso
+      );
+      return {
+        project: next,
+        trackId: null,
+        createdTrack: false,
+        trackLimitReached: true,
+        message: `All voice tracks are busy and the track limit (${MAX_AUDIO_TRACKS} audio / ${MAX_TOTAL_TRACKS} total) was reached. "${params.name}" was saved to Media — nothing was lost.`,
+      };
+    }
+
     const existingIds = new Set(project.tracks.map((t) => t.id));
-    let n = audioTracks.length + 1;
+    let n = audioCount + 1;
     let newId = `track-a${n}`;
     while (existingIds.has(newId)) {
       n++;
       newId = `track-a${n}`;
     }
-    const voIndex = audioTracks.filter((t) => t.name.toLowerCase().startsWith('voiceover')).length + 1;
     const newTrack: TimelineTrack = {
       id: newId,
-      name: `Voiceover ${voIndex}`,
+      name: `A${n} Voiceover`,
       kind: 'audio',
+      audioRole: 'voice',
       muted: false,
       locked: false,
       volumeTenthsDb: 0,

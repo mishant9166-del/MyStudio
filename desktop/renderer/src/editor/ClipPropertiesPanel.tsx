@@ -169,17 +169,14 @@ export const ClipPropertiesPanel: React.FC<Props> = ({
                     }}
                     className="w-full editor-light-slider"
                   />
-                  <div className="flex flex-wrap gap-1">
+                  <div className="ed-seg w-full">
                     {[2500, 5000, 10000, 15000, 20000, 40000].map((bp) => (
                       <button
                         key={bp}
                         type="button"
+                        data-active={getClipSpeedBp(selectedClip) === bp ? 'true' : undefined}
                         onClick={() => onUpdateClipSpeed(selectedClip.id, bp)}
-                        className={`px-1.5 py-0.5 rounded text-[10px] font-medium cursor-pointer border ${
-                          getClipSpeedBp(selectedClip) === bp
-                            ? 'bg-[#EAF1FD] border-[#1D5FE0] text-[#1D5FE0]'
-                            : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
-                        }`}
+                        className="ed-seg-item flex-1 px-1 text-[11px]"
                       >
                         {formatSpeedLabel(bp)}
                       </button>
@@ -336,16 +333,14 @@ export const ClipPropertiesPanel: React.FC<Props> = ({
                     </button>
                   </div>
 
-                  <div className="grid grid-cols-3 gap-1">
+                  <div className="ed-seg w-full">
                     {(['fit', 'fill', 'crop'] as const).map((mode) => (
                       <button
                         key={mode}
+                        type="button"
+                        data-active={selectedClip.layout === mode ? 'true' : undefined}
                         onClick={() => onUpdateClipFraming(selectedClip.id, { layout: mode })}
-                        className={`py-1 rounded text-[10.5px] font-semibold capitalize cursor-pointer border ${
-                          selectedClip.layout === mode
-                            ? 'bg-blue-600 border-blue-600 text-white'
-                            : 'bg-slate-50 dark:bg-[#141518] border-slate-200 dark:border-[#2A2D34] text-slate-600 dark:text-slate-300'
-                        }`}
+                        className="ed-seg-item flex-1 capitalize"
                       >
                         {mode}
                       </button>

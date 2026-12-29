@@ -61,10 +61,10 @@ export const MediaLibraryPanel: React.FC<Props> = ({
     <button
       key={key}
       onClick={() => setFilter(key)}
-      className={`px-2.5 h-7 rounded-full text-[11px] font-medium transition-colors cursor-pointer ${
+      className={`px-2 py-1 text-[11.5px] transition-colors cursor-pointer whitespace-nowrap border-b-2 ${
         filter === key
-          ? 'bg-[#1D5FE0] text-white'
-          : 'bg-[#F3F5F8] text-[#4B5563] hover:bg-[#E7EBF2]'
+          ? 'border-[var(--ed-accent)] text-[var(--ed-text)] font-semibold'
+          : 'border-transparent text-[var(--ed-text-muted)] hover:text-[var(--ed-text)]'
       }`}
     >
       {label}
@@ -72,12 +72,12 @@ export const MediaLibraryPanel: React.FC<Props> = ({
   );
 
   return (
-    <div className="flex flex-col flex-1 min-h-0 overflow-hidden bg-white text-[#1F2937]">
-      <div className="p-3 pb-2 space-y-2 shrink-0">
+    <div className="flex flex-col flex-1 min-h-0 overflow-hidden bg-[var(--ed-bg-panel)] text-[var(--ed-text)]">
+      <div className="p-3 pb-2 space-y-2.5 shrink-0 border-b border-[var(--ed-border)]">
         <button
           onClick={onImport}
           disabled={importing}
-          className="w-full h-8 inline-flex items-center justify-center gap-1.5 rounded-[8px] bg-[#1D5FE0] hover:bg-[#174FC0] disabled:opacity-50 text-white text-[11.5px] font-semibold transition-colors cursor-pointer whitespace-nowrap"
+          className="w-full h-9 inline-flex items-center justify-center gap-1.5 rounded-[4px] border border-[var(--ed-accent)] bg-transparent hover:bg-[var(--ed-accent-soft)] disabled:opacity-50 text-[var(--ed-accent-text)] text-[12px] font-semibold transition-colors cursor-pointer whitespace-nowrap"
           title="Import video, audio, or image files"
         >
           <Plus className="w-3.5 h-3.5" />

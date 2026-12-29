@@ -11,7 +11,7 @@ import {
   updateAiVisualSettings,
   type AiVisualSettings,
 } from '../../ai/aiVisualState';
-import type { ChromaBrushStroke } from '../../../../shared/types/index.d';
+import type { ChromaBrushStroke } from '../../../../../shared/types/index.d';
 import {
   GENERAL_SETTINGS_EVENT,
   hydrateGeneralSettings,

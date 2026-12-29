@@ -20,6 +20,7 @@ import {
 import type { EditorProject, MediaAsset, MediaStatus } from '../../shared/editor/dist';
 import type { FileLogger } from './logger';
 import { globalMediaAllowlist } from './mediaProtocolHelpers';
+import { createFrameExtractor, type FrameExtractRequest } from './editorThumbs';
 
 export interface ProbedMediaResult {
   filePath: string;
@@ -225,6 +226,28 @@ export function registerEditorIpcHandlers(
 ): void {
   let activeImportCancelRequested = false;
 
+  const frameExtractor = createFrameExtractor({
+    getFfmpegPath,
+    isAllowedPath: (p) => globalMediaAllowlist.isAllowed(p),
+    logWarn: (scope, message) => logger.warn(scope, message),
+    maxConcurrent: 2,
+    timeoutMs: 12_000,
+  });
+
+  ipcMain.handle('editor:get-frame', async (_event, req: FrameExtractRequest) => {
+    return frameExtractor.extract(req);
+  });
+
+  ipcMain.handle('editor:cancel-thumbs', async (_event, payload?: { requestIdPrefix?: string }) => {
+    const canceled = frameExtractor.cancel(payload?.requestIdPrefix);
+    return { ok: true, canceled };
+  });
+
+  ipcMain.handle('editor:set-thumbs-paused', async (_event, paused: boolean) => {
+    frameExtractor.setPaused(Boolean(paused));
+    return { ok: true, paused: frameExtractor.isPaused() };
+  });
+
   ipcMain.handle('editor:cancel-import', async () => {
     activeImportCancelRequested = true;
     return { ok: true };
@@ -283,7 +306,9 @@ export function registerEditorIpcHandlers(
   });
 
   ipcMain.handle('editor:probe-media', async (_event, filePath: string) => {
-    return probeAndAnalyzeMedia(String(filePath || ''), getFfmpegPath(), logger);
+    const target = String(filePath || '');
+    frameExtractor.resetFailed(target);
+    return probeAndAnalyzeMedia(target, getFfmpegPath(), logger);
   });
 
   ipcMain.handle('editor:save-project', async (_event, filePath: string | null, project: EditorProject) => {

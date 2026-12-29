@@ -113,10 +113,18 @@ export interface MediaAsset {
   transcriptLanguage?: TranscriptLanguage;
 }
 
+export type TrackAudioRole = 'voice' | 'music';
+
+export const MAX_VIDEO_TRACKS = 4; // V1 Main Video + up to 3 overlays
+export const MAX_AUDIO_TRACKS = 8; // Any mix of Voiceover and Music
+export const MAX_TOTAL_TRACKS = 12;
+
 export interface TimelineTrack {
   id: string;
   name: string;
   kind: TrackKind;
+  /** Optional role for audio tracks ('voice' | 'music'); additive under schemaVersion: 1. */
+  audioRole?: TrackAudioRole;
   muted: boolean;
   locked: boolean;
   /** Integer tenths of a dB (kept for backward compatibility with older v1 files). */
@@ -267,6 +275,17 @@ export interface ValidationResult {
 export function isTrackSyncLocked(track: TimelineTrack): boolean {
   if (typeof track.syncLocked === 'boolean') return track.syncLocked;
   return track.id !== 'track-a2';
+}
+
+/**
+ * Resolves the effective audio role for a track.
+ * Uses explicit `track.audioRole` if set; otherwise falls back to legacy rule
+ * (`syncLocked === true` -> 'voice', `false` -> 'music', matching A1/A2).
+ */
+export function getTrackAudioRole(track: TimelineTrack): TrackAudioRole | null {
+  if (track.kind !== 'audio') return null;
+  if (track.audioRole === 'voice' || track.audioRole === 'music') return track.audioRole;
+  return isTrackSyncLocked(track) ? 'voice' : 'music';
 }
 
 export function createDefaultTracks(): TimelineTrack[] {
@@ -431,6 +450,9 @@ export function validateProject(input: unknown): ValidationResult {
       }
       if (t.syncLocked !== undefined && typeof t.syncLocked !== 'boolean') {
         errors.push(`Track "${t.id}" syncLocked must be a boolean.`);
+      }
+      if (t.audioRole !== undefined && t.audioRole !== 'voice' && t.audioRole !== 'music') {
+        errors.push(`Track "${t.id}" audioRole must be 'voice' or 'music'.`);
       }
       if (t.solo !== undefined && typeof t.solo !== 'boolean') {
         errors.push(`Track "${t.id}" solo must be a boolean.`);

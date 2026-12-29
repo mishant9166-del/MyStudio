@@ -307,7 +307,8 @@ export function buildExportPlan(
 
   const videoTracks = projectSnapshot.tracks.filter((t) => t.kind === 'video');
   const baseTrack = videoTracks.find((t) => t.id === 'track-v1') ?? videoTracks[0] ?? null;
-  const overlayTracks = videoTracks.filter((t) => baseTrack && t.id !== baseTrack.id);
+  // Bottom-to-top stacking order so the top overlay row in the timeline renders on top in export (matches preview).
+  const overlayTracks = videoTracks.filter((t) => baseTrack && t.id !== baseTrack.id).reverse();
 
   type ClipRenderItem = { clip: TimelineClip; track: TimelineTrack; asset: MediaAsset; slotIdx: number };
   const isGif = options.format === 'gif';

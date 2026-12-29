@@ -1,17 +1,34 @@
-import React from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { RotateCcw, Trash2 } from 'lucide-react';
 import {
   EFFECT_CATALOG,
+  EFFECT_THUMB_SVG_ID_PREFIX,
+  EFFECT_THUMB_WIDTH_PX,
+  getCanvasEffectSpec,
   getEffectCatalogItem,
+  getVignetteGradientStops,
+  makeEffectFrameKey,
+  timelineOffsetToSourceUs,
+  type CanvasEffectSpec,
   type ClipEffect,
   type ClipEffectId,
   type MediaAsset,
   type TimelineClip,
 } from '../../../../shared/editor/browser';
+import type { MediaUiMeta } from './types';
+import {
+  effectBaseFrameCache,
+  failedThumbMedia,
+  requestEffectBaseFrame,
+} from './thumbnailClient';
 
 interface Props {
   selectedClip: TimelineClip | null;
   selectedMedia: MediaAsset | null;
+  selectedMediaMeta?: MediaUiMeta | null;
+  playheadUs?: number;
+  isPlaying?: boolean;
+  thumbsPaused?: boolean;
   onSetClipEffect: (clipId: string, effect: ClipEffect | null) => void;
   onGestureStart: () => void;
   onGestureEnd: () => void;
@@ -20,6 +37,10 @@ interface Props {
 export const EffectsPanel: React.FC<Props> = ({
   selectedClip,
   selectedMedia,
+  selectedMediaMeta,
+  playheadUs = 0,
+  isPlaying = false,
+  thumbsPaused = false,
   onSetClipEffect,
   onGestureStart,
   onGestureEnd,
@@ -32,6 +53,99 @@ export const EffectsPanel: React.FC<Props> = ({
   const activeEffect = selectedClip?.effect ?? null;
   const activeItem = activeEffect ? getEffectCatalogItem(activeEffect.id) : null;
   const strengthPct = activeEffect ? Math.round(activeEffect.strengthBp / 100) : 0;
+
+  // Map current playhead to integer source timestamp inside selected clip (clamped)
+  const sourceTimeUs = useMemo(() => {
+    if (!selectedClip || !selectedMedia || selectedMedia.kind !== 'video') return 0;
+    const relUs = Math.max(0, playheadUs - selectedClip.timelineStartUs);
+    const mapped = selectedClip.sourceInUs + timelineOffsetToSourceUs(selectedClip, relUs);
+    const maxUs = Math.max(0, selectedMedia.durationUs - 1);
+    return Math.max(0, Math.min(maxUs, Math.round(mapped)));
+  }, [selectedClip, selectedMedia, playheadUs]);
+
+  const [baseFrameUrl, setBaseFrameUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!selectedMedia || !isVideoOrImage) {
+      setBaseFrameUrl(null);
+      return;
+    }
+    if (selectedMedia.kind === 'image') {
+      setBaseFrameUrl(selectedMediaMeta?.thumbnailDataUrl ?? null);
+      return;
+    }
+    if (failedThumbMedia.isFailed(selectedMedia.id)) {
+      setBaseFrameUrl(null);
+      return;
+    }
+
+    const key = makeEffectFrameKey(selectedMedia.id, sourceTimeUs);
+    const hit = effectBaseFrameCache.get(key);
+    if (hit) {
+      setBaseFrameUrl(hit);
+      return;
+    }
+
+    // Keep previous base frame visible while playing or paused for recording/export
+    if (isPlaying || thumbsPaused) return;
+
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      if (cancelled) return;
+      requestEffectBaseFrame({
+        mediaId: selectedMedia.id,
+        filePath: selectedMedia.filePath,
+        cacheKey: key,
+        sourceTimeUs,
+        widthPx: EFFECT_THUMB_WIDTH_PX,
+      }).then((url) => {
+        if (cancelled) return;
+        if (url) {
+          setBaseFrameUrl(url);
+        } else if (failedThumbMedia.isFailed(selectedMedia.id)) {
+          setBaseFrameUrl(null);
+        }
+      });
+    }, 180);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [selectedMedia, selectedMediaMeta?.thumbnailDataUrl, isVideoOrImage, sourceTimeUs, isPlaying, thumbsPaused]);
+
+  // Compute preview-matching effect specs with isolated thumbnail SVG filter IDs
+  const cardSpecs = useMemo(() => {
+    const specs: Array<{
+      id: ClipEffectId;
+      spec: CanvasEffectSpec;
+      vignetteGradient: string | null;
+    }> = [];
+    const svgMap = new Map<string, NonNullable<CanvasEffectSpec['svgFilter']>>();
+
+    for (const item of EFFECT_CATALOG) {
+      const strengthBp =
+        activeEffect?.id === item.id ? activeEffect.strengthBp : item.defaultStrengthBp;
+      const spec = getCanvasEffectSpec(
+        { id: item.id, strengthBp },
+        EFFECT_THUMB_WIDTH_PX,
+        EFFECT_THUMB_SVG_ID_PREFIX
+      );
+      if (spec.svgFilter && !svgMap.has(spec.svgFilter.id)) {
+        svgMap.set(spec.svgFilter.id, spec.svgFilter);
+      }
+      let vignetteGradient: string | null = null;
+      if (spec.vignetteAlpha > 0.0001) {
+        const stops = getVignetteGradientStops(spec.vignetteAlpha, 16)
+          .map((s) => `rgba(0,0,0,${s.alpha.toFixed(3)}) ${(s.offset * 100).toFixed(1)}%`)
+          .join(', ');
+        vignetteGradient = `radial-gradient(ellipse at center, ${stops})`;
+      }
+      specs.push({ id: item.id, spec, vignetteGradient });
+    }
+
+    return { specs, svgFilters: Array.from(svgMap.values()) };
+  }, [activeEffect?.id, activeEffect?.strengthBp]);
 
   const handleSelectEffect = (id: ClipEffectId) => {
     if (!selectedClip || !isVideoOrImage) return;
@@ -132,10 +246,33 @@ export const EffectsPanel: React.FC<Props> = ({
             </div>
           )}
 
-          {/* Our own CSS gradient miniature swatches (no third-party assets) */}
+          {/* Isolated SVG filter defs for effect thumbnails (never clash with preview IDs) */}
+          {cardSpecs.svgFilters.length > 0 && (
+            <svg width="0" height="0" className="absolute pointer-events-none" aria-hidden="true">
+              <defs>
+                {cardSpecs.svgFilters.map((f) => (
+                  <filter key={f.id} id={f.id} colorInterpolationFilters="sRGB">
+                    {f.kind === 'colorMatrix' ? (
+                      <feColorMatrix type="matrix" values={f.values} />
+                    ) : (
+                      <feConvolveMatrix
+                        order="3"
+                        preserveAlpha="true"
+                        kernelMatrix={f.kernelMatrix}
+                      />
+                    )}
+                  </filter>
+                ))}
+              </defs>
+            </svg>
+          )}
+
+          {/* Live current-frame thumbnails using exact preview filters (falls back to CSS swatch) */}
           <div className="grid grid-cols-2 gap-2">
-            {EFFECT_CATALOG.map((item) => {
+            {EFFECT_CATALOG.map((item, idx) => {
               const selected = activeEffect?.id === item.id;
+              const entry = cardSpecs.specs[idx];
+              const thumbSrc = baseFrameUrl || selectedMediaMeta?.thumbnailDataUrl || null;
               return (
                 <button
                   key={item.id}
@@ -147,32 +284,51 @@ export const EffectsPanel: React.FC<Props> = ({
                       : 'border-[#E2E6EC] hover:border-[#BFD5FA]'
                   }`}
                 >
-                  <div className="relative h-12 w-full overflow-hidden">
-                    <div
-                      className="w-full h-full"
-                      style={{
-                        background:
-                          'linear-gradient(135deg, #2563EB 0%, #60A5FA 32%, #F59E0B 66%, #EF4444 100%)',
-                        filter: item.swatchFilter,
-                      }}
-                    >
-                      {/* Simple geometric horizon/sun so Blur, Sharpen & B&W read immediately */}
-                      <div
-                        className="absolute inset-x-0 bottom-0 h-4"
-                        style={{ background: 'linear-gradient(180deg, #166534 0%, #052E16 100%)' }}
-                      />
-                      <div
-                        className="absolute top-2 left-3 w-3.5 h-3.5 rounded-full bg-white/90"
-                      />
-                    </div>
-                    {item.swatchVignette && (
-                      <div
-                        className="absolute inset-0 pointer-events-none"
-                        style={{
-                          background:
-                            'radial-gradient(ellipse at center, rgba(0,0,0,0) 35%, rgba(0,0,0,0.72) 100%)',
-                        }}
-                      />
+                  <div className="relative h-14 w-full overflow-hidden bg-[#111827]">
+                    {thumbSrc ? (
+                      <>
+                        <img
+                          src={thumbSrc}
+                          alt=""
+                          draggable={false}
+                          className="w-full h-full object-cover pointer-events-none select-none"
+                          style={{ filter: entry.spec.cssFilter }}
+                        />
+                        {entry.vignetteGradient && (
+                          <div
+                            className="absolute inset-0 pointer-events-none"
+                            style={{ background: entry.vignetteGradient }}
+                          />
+                        )}
+                      </>
+                    ) : (
+                      <>
+                        <div
+                          className="w-full h-full"
+                          style={{
+                            background:
+                              'linear-gradient(135deg, #2563EB 0%, #60A5FA 32%, #F59E0B 66%, #EF4444 100%)',
+                            filter: item.swatchFilter,
+                          }}
+                        >
+                          <div
+                            className="absolute inset-x-0 bottom-0 h-4"
+                            style={{ background: 'linear-gradient(180deg, #166534 0%, #052E16 100%)' }}
+                          />
+                          <div
+                            className="absolute top-2 left-3 w-3.5 h-3.5 rounded-full bg-white/90"
+                          />
+                        </div>
+                        {item.swatchVignette && (
+                          <div
+                            className="absolute inset-0 pointer-events-none"
+                            style={{
+                              background:
+                                'radial-gradient(ellipse at center, rgba(0,0,0,0) 35%, rgba(0,0,0,0.72) 100%)',
+                            }}
+                          />
+                        )}
+                      </>
                     )}
                   </div>
                   <div className="px-2 py-1.5">

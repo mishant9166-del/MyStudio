@@ -359,9 +359,9 @@ function App() {
                     />
                   </div>
                   {(hasOpenedEditor || appMode === 'editor') && (
-                    <div className={appMode === 'editor' ? 'flex flex-col h-screen bg-[#F3F4F6] dark:bg-[#121214]' : 'hidden'}>
+                    <div className={appMode === 'editor' ? 'flex flex-col h-screen bg-[#FFFFFF] dark:bg-[#121214]' : 'hidden'}>
                       <header
-                        className="h-9 bg-white dark:bg-[#191A1D] border-b border-slate-200 dark:border-[#2A2C31] flex items-center justify-between px-0 shrink-0 z-50 relative"
+                        className="h-[44px] bg-white dark:bg-[#191A1D] border-b border-[#DCDCD8] dark:border-[#2A2C31] flex items-center justify-between px-0 shrink-0 z-50 relative"
                         style={{ WebkitAppRegion: 'drag' } as any}
                       >
                         <Header

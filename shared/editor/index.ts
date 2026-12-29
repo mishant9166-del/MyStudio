@@ -19,3 +19,6 @@ export * from './voiceover';
 export * from './waveformView';
 export * from './blurRegions';
 export * from './endScreen';
+export * from './thumbnails';
+export * from './timelineHeight';
+export * from './trackHeights';

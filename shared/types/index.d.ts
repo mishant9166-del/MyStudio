@@ -763,6 +763,26 @@ declare global {
         role: 'background' | 'logo'
       ) => Promise<{ ok: boolean; canceled?: boolean; filePath?: string; name?: string; error?: string }>;
       editorEndScreenCheckFiles?: (paths: string[]) => Promise<{ missing: string[] }>;
+      editorGetFrame?: (req: {
+        filePath: string;
+        sourceTimeUs: number;
+        heightPx?: number;
+        widthPx?: number;
+        requestId?: string;
+      }) => Promise<{
+        ok: boolean;
+        dataUrl?: string;
+        byteSize?: number;
+        durationMs?: number;
+        denied?: boolean;
+        paused?: boolean;
+        canceled?: boolean;
+        failed?: boolean;
+        placeholder?: boolean;
+        error?: string;
+      }>;
+      editorCancelThumbs?: (payload?: { requestIdPrefix?: string }) => Promise<{ ok: boolean; canceled: number }>;
+      editorSetThumbsPaused?: (paused: boolean) => Promise<{ ok: boolean; paused: boolean }>;
     };
   }
 }
