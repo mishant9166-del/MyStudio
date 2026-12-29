@@ -132,6 +132,7 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
   const [mutePreviewForRecording, setMutePreviewForRecording] = useState(false);
   const [saving, setSaving] = useState(false);
   const [showExportModal, setShowExportModal] = useState(false);
+  const [isExportRunning, setIsExportRunning] = useState(false);
   const { isRecording: studioRecording } = useRecording();
   const { isStreaming: studioStreaming } = useStreaming();
   const [railTool, setRailTool] = useState<'media' | 'titles' | 'transitions' | 'effects' | 'voice' | 'end' | 'ai'>('media');
@@ -865,7 +866,7 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
     studioRecording,
     studioStreaming,
     voiceoverRecording: isRecordingVoice,
-    exporting: showExportModal,
+    exporting: isExportRunning,
   });
 
   useEffect(() => {
@@ -936,90 +937,51 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
 
   return (
     <div className="editor-light-shell flex flex-col flex-1 min-h-0 bg-[var(--ed-bg-panel)] text-[var(--ed-text)] overflow-hidden">
-      {/* Project bar (60px): project name left, 7 tool tabs centred (icon-only below 1280px), actions right */}
-      <div className="h-[60px] px-3 xl:px-4 bg-[var(--ed-bg-panel)] border-b border-[var(--ed-border)] flex items-center justify-between gap-2 shrink-0">
-        <div className="flex flex-col justify-center min-w-0 max-w-[140px] lg:max-w-[180px] xl:max-w-[240px] shrink">
-          <span className="text-[13px] font-semibold text-[var(--ed-text)] truncate" title={project.name}>
+      {/* Project bar (36px): project name left, New/Open/Save/Export video right */}
+      <div className="h-[36px] px-3 xl:px-4 bg-[var(--ed-bg-panel)] border-b border-[var(--ed-border)] flex items-center justify-between gap-2 shrink-0">
+        <div className="flex flex-col justify-center min-w-0 max-w-[160px] lg:max-w-[200px] xl:max-w-[260px] shrink leading-tight">
+          <span className="text-[12px] font-semibold text-[var(--ed-text)] truncate" title={project.name}>
             {project.name}
           </span>
           {projectFilePath && (
-            <span className="text-[10px] font-mono text-[var(--ed-text-muted)] truncate" title={projectFilePath}>
+            <span className="text-[9.5px] font-mono text-[var(--ed-text-muted)] truncate leading-none mt-0.5" title={projectFilePath}>
               {projectFilePath}
             </span>
           )}
         </div>
 
-        {/* Centred Tool Tabs — icon + single-line label on xl+, icon-only with tooltip below 1280px */}
-        <nav
-          aria-label="Editor tools"
-          className="flex items-stretch h-full gap-0.5 lg:gap-1 xl:gap-2 min-w-0 shrink-0"
-        >
-          {(
-            [
-              { id: 'media', label: 'Media', icon: Film },
-              { id: 'titles', label: 'Titles', icon: Type },
-              { id: 'transitions', label: 'Transitions', icon: Shuffle },
-              { id: 'effects', label: 'Effects', icon: Sparkles },
-              { id: 'voice', label: 'Voice', icon: Mic },
-              { id: 'end', label: 'End screen', icon: Square },
-              { id: 'ai', label: 'AI', icon: Wand2 },
-            ] as const
-          ).map((item) => {
-            const active = railTool === item.id;
-            const Icon = item.icon;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                title={item.label}
-                aria-label={item.label}
-                aria-current={active ? 'page' : undefined}
-                onClick={() => setRailTool(item.id)}
-                className={`relative px-2 xl:px-3 h-full inline-flex items-center justify-center gap-1.5 text-[12px] font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 border-b-2 ${
-                  active
-                    ? 'border-[var(--ed-accent)] text-[var(--ed-accent-text)] font-semibold'
-                    : 'border-transparent text-[var(--ed-text-secondary)] hover:text-[var(--ed-text)] hover:bg-[var(--ed-bg-subtle)]'
-                }`}
-              >
-                <Icon className="w-4 h-4 shrink-0" />
-                <span className="hidden xl:inline whitespace-nowrap">{item.label}</span>
-              </button>
-            );
-          })}
-        </nav>
-
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 shrink-0">
           <button
             onClick={handleNew}
             title="New project"
-            className="ed-btn px-2 xl:px-3 shrink-0"
+            className="ed-btn !h-[26px] !px-2 !text-[11.5px] !gap-1 shrink-0"
           >
-            <FilePlus className="w-3.5 h-3.5" />
+            <FilePlus className="w-3 h-3" />
             <span className="hidden lg:inline">New</span>
           </button>
           <button
             onClick={handleOpen}
             title="Open project"
-            className="ed-btn px-2 xl:px-3 shrink-0"
+            className="ed-btn !h-[26px] !px-2 !text-[11.5px] !gap-1 shrink-0"
           >
-            <FolderOpen className="w-3.5 h-3.5" />
+            <FolderOpen className="w-3 h-3" />
             <span className="hidden lg:inline">Open</span>
           </button>
           <button
             onClick={handleSave}
             disabled={saving}
             title="Save project"
-            className="ed-btn px-2 xl:px-3 shrink-0"
+            className="ed-btn !h-[26px] !px-2 !text-[11.5px] !gap-1 shrink-0"
           >
-            <Save className="w-3.5 h-3.5" />
+            <Save className="w-3 h-3" />
             <span className="hidden lg:inline">{saving ? 'Saving...' : 'Save'}</span>
           </button>
           <button
             onClick={() => setShowExportModal(true)}
             disabled={project.clips.length === 0}
-            className="ed-btn ed-btn-primary shrink-0"
+            className="ed-btn ed-btn-primary !h-[26px] !px-2.5 !text-[11.5px] !gap-1 shrink-0"
           >
-            <Download className="w-3.5 h-3.5" />
+            <Download className="w-3 h-3" />
             <span>Export video</span>
           </button>
         </div>
@@ -1054,8 +1016,49 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
       )}
 
       <div className="flex flex-1 min-h-0 overflow-hidden border-b border-[var(--ed-border)]">
-        {/* Left Tool Panel (~420px at 1920x1080, narrows cleanly at 1366x768 and 125%/150% DPI) */}
-        <div className="w-[248px] lg:w-[290px] xl:w-[350px] 2xl:w-[420px] shrink-0 bg-[var(--ed-bg-panel)] border-r border-[var(--ed-border)] flex flex-col min-h-0 overflow-hidden">
+        {/* Left Tool Panel (~420px at 1920x1080, sized so all 7 tool tabs fit on one row with >=10px labels) */}
+        <div className="w-[310px] lg:w-[324px] xl:w-[350px] 2xl:w-[420px] shrink-0 bg-[var(--ed-bg-panel)] border-r border-[var(--ed-border)] flex flex-col min-h-0 overflow-hidden">
+          {/* Tool Bar at top of left panel — icon above name, each button sized to its label */}
+          <nav
+            aria-label="Editor tools"
+            className="h-[52px] px-1 shrink-0 border-b border-[var(--ed-border)] flex items-stretch justify-between"
+          >
+            {(
+              [
+                { id: 'media', label: 'Media', icon: Film },
+                { id: 'titles', label: 'Titles', icon: Type },
+                { id: 'transitions', label: 'Transitions', icon: Shuffle },
+                { id: 'effects', label: 'Effects', icon: Sparkles },
+                { id: 'voice', label: 'Voice', icon: Mic },
+                { id: 'end', label: 'End screen', icon: Square },
+                { id: 'ai', label: 'AI', icon: Wand2 },
+              ] as const
+            ).map((item) => {
+              const active = railTool === item.id;
+              const Icon = item.icon;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  title={item.label}
+                  aria-label={item.label}
+                  aria-current={active ? 'page' : undefined}
+                  onClick={() => setRailTool(item.id)}
+                  className={`flex-none px-1.5 2xl:px-2.5 h-full inline-flex flex-col items-center justify-center gap-1 text-[10px] 2xl:text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap border-b-2 ${
+                    active
+                      ? 'border-[var(--ed-accent)] text-[var(--ed-accent-text)] font-semibold'
+                      : 'border-transparent text-[var(--ed-text-secondary)] hover:text-[var(--ed-text)] hover:bg-[var(--ed-bg-subtle)]'
+                  }`}
+                >
+                  <Icon className="w-4 h-4 shrink-0" />
+                  <span className="leading-none whitespace-nowrap">{item.label}</span>
+                </button>
+              );
+            })}
+          </nav>
+
+          {/* Active tool panel below tool bar (scrolls cleanly without clipping) */}
+          <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
           {railTool === 'media' ? (
             <MediaLibraryPanel
               media={project.media}
@@ -1281,6 +1284,7 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
               </div>
             </div>
           )}
+          </div>
         </div>
 
         <EditorPreview
@@ -1418,7 +1422,11 @@ export const EditorWorkspace: React.FC<EditorWorkspaceProps> = ({
         <ExportModal
           project={project}
           totalDurationUs={totalDurationUs}
-          onClose={() => setShowExportModal(false)}
+          onExportingChange={setIsExportRunning}
+          onClose={() => {
+            setIsExportRunning(false);
+            setShowExportModal(false);
+          }}
         />
       )}
 
