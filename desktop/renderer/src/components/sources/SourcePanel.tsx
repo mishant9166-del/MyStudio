@@ -46,6 +46,9 @@ export const SourcePanel = ({ selectedSourceId, onSelectSource, onBack }: Props)
   const [showWebModal, setShowWebModal] = useState(false);
   const [webUrlInput, setWebUrlInput] = useState('');
   const [webError, setWebError] = useState('');
+  const [showColorModal, setShowColorModal] = useState(false);
+  const [colorInput, setColorInput] = useState('#1E293B');
+  const [sourceNotice, setSourceNotice] = useState<string | null>(null);
 
   useEffect(() => {
     window.electronAPI.getCameras().then(setCameras).catch(() => {});
@@ -76,7 +79,7 @@ export const SourcePanel = ({ selectedSourceId, onSelectSource, onBack }: Props)
       crop = { left: 0, right: 0, top: 59, bottom: 60 };
     }
     
-    dispatch({ type: 'ADD_SOURCE', payload: { sceneId: activeScene.id, source: { id: newId, type: 'camera', name: device.name, deviceId: device.id, visible: true, locked: false, zIndex: 0, opacity: 1, flipX, transform: { x: 0, y: 0, width: 1920, height: 1080, rotation: 0 }, crop } } });
+    dispatch({ type: 'ADD_SOURCE', payload: { sceneId: activeScene.id, source: { id: newId, type: 'camera', name: device.name, deviceId: device.id, deviceName: device.name, visible: true, locked: false, zIndex: 0, opacity: 1, flipX, transform: { x: 0, y: 0, width: 1920, height: 1080, rotation: 0 }, crop } as any } });
     onSelectSource(newId);
   };
 
@@ -386,20 +389,30 @@ export const SourcePanel = ({ selectedSourceId, onSelectSource, onBack }: Props)
     {
       id: 'ndi',
       label: t('NDI® Input'),
-      icon: <Network className="text-slate-700 dark:text-slate-300" />,
-      items: [{ id: 'ndi-empty', label: t('No NDI Sources Found') }]
+      icon: <Network className="text-slate-400" />,
+      badge: t('Coming soon'),
+      disabled: true,
     },
     {
       id: 'mobile',
       label: t('Mobile Device'),
-      icon: <Smartphone className="text-[#0066FF]" />,
-      showChevron: true
+      icon: <Smartphone className="text-slate-400" />,
+      badge: t('Coming soon'),
+      disabled: true,
     },
     {
       id: 'ip-cameras',
       label: t('IP Cameras'),
       icon: <Video className="text-[#0066FF]" />,
-      items: [{ id: 'ip-empty', label: t('No IP Cameras') }]
+      items: [{
+        id: 'ip-add-url',
+        label: t('Add IP Camera Stream URL...'),
+        onClick: () => {
+          setWebError('');
+          setWebUrlInput('http://');
+          setShowWebModal(true);
+        }
+      }]
     },
     {
       id: 'cameras',
@@ -473,14 +486,16 @@ export const SourcePanel = ({ selectedSourceId, onSelectSource, onBack }: Props)
     {
       id: 'rtmp',
       label: t('RTMP Servers'),
-      icon: <Radio className="text-orange-500" />,
-      items: [{ id: 'rtmp-start', label: t('Start RTMP Server') }]
+      icon: <Radio className="text-slate-400" />,
+      badge: t('Coming soon'),
+      disabled: true,
     },
     {
       id: 'game',
       label: t('Game'),
-      icon: <Gamepad2 className="text-amber-500" />,
-      items: [{ id: 'game-empty', label: t('No games running') }]
+      icon: <Gamepad2 className="text-slate-400" />,
+      badge: t('Coming soon'),
+      disabled: true,
     },
     { id: 'sep-streaming', label: '-', type: 'separator' },
     {
@@ -492,20 +507,40 @@ export const SourcePanel = ({ selectedSourceId, onSelectSource, onBack }: Props)
       id: 'color',
       label: t('Color Source'),
       icon: <Palette className="text-indigo-500" />,
-      items: [{ id: 'solid-color', label: t('Solid Color') }]
+      items: [{
+        id: 'solid-color',
+        label: t('Solid Color'),
+        onClick: () => setShowColorModal(true)
+      }]
     },
     { id: 'sep-other', label: '-', type: 'separator' },
     {
       id: 'manage',
       label: t('Manage Layers'),
       icon: <Layers className="text-slate-600 dark:text-slate-300" />,
-      items: [{ id: 'clear', label: t('Clear all layers') }]
+      items: [{
+        id: 'clear',
+        label: t('Clear all layers'),
+        onClick: () => {
+          activeScene.sources.forEach((s) => {
+            dispatch({ type: 'REMOVE_SOURCE', payload: { sceneId: activeScene.id, sourceId: s.id } });
+          });
+          onSelectSource(null);
+        }
+      }]
     },
     {
       id: 'props',
       label: t('Properties'),
       icon: <Settings className="text-slate-600 dark:text-slate-300" />,
-      showChevron: true
+      showChevron: true,
+      onClick: () => {
+        if (selectedSourceId) {
+          window.dispatchEvent(new CustomEvent('mystudio-open-sidebar-tab', { detail: 'effects' }));
+        } else {
+          setSourceNotice(t('Select a layer first to view its properties.'));
+        }
+      }
     }
   ];
   const menuItems: ContextMenuItem[] = allMenuItems;
@@ -548,6 +583,87 @@ export const SourcePanel = ({ selectedSourceId, onSelectSource, onBack }: Props)
           items={menuItems}
           onClose={() => setMenuPos(null)}
         />
+      )}
+
+      {sourceNotice && (
+        <div className="mb-3 px-3 py-2 rounded-lg bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30 text-[11px] text-amber-800 dark:text-amber-200 flex items-center justify-between gap-2">
+          <span>{sourceNotice}</span>
+          <button
+            type="button"
+            onClick={() => setSourceNotice(null)}
+            className="text-[10px] font-semibold underline shrink-0 cursor-pointer"
+          >
+            {t('Dismiss')}
+          </button>
+        </div>
+      )}
+
+      {showColorModal && createPortal(
+        <div
+          className="fixed inset-0 bg-black/50 backdrop-blur-[2px] z-[10000] flex items-center justify-center p-4"
+          onMouseDown={() => setShowColorModal(false)}
+        >
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              const newId = uuidv4();
+              dispatch({
+                type: 'ADD_SOURCE',
+                payload: {
+                  sceneId: activeScene.id,
+                  source: {
+                    id: newId,
+                    type: 'color',
+                    name: `Color (${colorInput})`,
+                    color: colorInput,
+                    visible: true,
+                    locked: false,
+                    zIndex: activeScene.sources.length,
+                    opacity: 1,
+                    transform: { x: 0, y: 0, width: 1920, height: 1080, rotation: 0 },
+                    crop: { left: 0, right: 0, top: 0, bottom: 0 },
+                  } as any,
+                },
+              });
+              onSelectSource(newId);
+              setShowColorModal(false);
+            }}
+            onMouseDown={(e) => e.stopPropagation()}
+            className="w-[300px] rounded-xl bg-white dark:bg-[#1B1D21] border border-slate-200 dark:border-[#2A2D34] shadow-2xl p-4 space-y-3"
+          >
+            <h3 className="text-[13px] font-semibold text-slate-900 dark:text-white">{t('Add Solid Color Layer')}</h3>
+            <div className="flex items-center gap-3">
+              <input
+                type="color"
+                value={colorInput}
+                onChange={(e) => setColorInput(e.target.value)}
+                className="w-10 h-10 rounded cursor-pointer border-0 bg-transparent"
+              />
+              <input
+                type="text"
+                value={colorInput}
+                onChange={(e) => setColorInput(e.target.value)}
+                className="flex-1 h-8 px-2.5 rounded-lg border border-slate-200 dark:border-[#2F333B] bg-white dark:bg-[#23262B] text-xs font-mono text-slate-800 dark:text-slate-100"
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setShowColorModal(false)}
+                className="px-3 py-1.5 rounded-lg text-xs text-slate-500 hover:bg-slate-100 dark:hover:bg-[#252830] cursor-pointer"
+              >
+                {t('Cancel')}
+              </button>
+              <button
+                type="submit"
+                className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#00B4FF] text-white hover:opacity-90 cursor-pointer"
+              >
+                {t('Add Layer')}
+              </button>
+            </div>
+          </form>
+        </div>,
+        document.body
       )}
 
       {showYoutubeModal && createPortal(

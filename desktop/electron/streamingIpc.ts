@@ -65,7 +65,8 @@ export function stopActiveFfmpegStream(): void {
 export function registerFfmpegStreamingIpc(
   getFfmpegPath: () => string,
   logger: FileLogger,
-  getMainWindow: () => BrowserWindow | null
+  getMainWindow: () => BrowserWindow | null,
+  getSavedStreamKey?: () => string
 ): void {
   app.on('before-quit', () => {
     stopActiveFfmpegStream();
@@ -200,7 +201,8 @@ export function registerFfmpegStreamingIpc(
   };
 
   ipcMain.handle('streaming:ffmpeg-start', async (_event, cfg: ActiveStreamConfig) => {
-    if (!cfg?.serverUrl || !cfg?.streamKey) {
+    const resolvedKey = (cfg?.streamKey || getSavedStreamKey?.() || '').trim();
+    if (!cfg?.serverUrl || !resolvedKey) {
       return { ok: false, error: 'Missing RTMP server URL or stream key.' };
     }
     stopActiveFfmpegStream();
@@ -208,7 +210,7 @@ export function registerFfmpegStreamingIpc(
     isStreamingFlag = true;
     reconnectAttempt = 0;
     droppedChunks = 0;
-    activeConfig = { ...cfg };
+    activeConfig = { ...cfg, streamKey: resolvedKey };
     launchProcess(activeConfig, false);
     return { ok: true };
   });

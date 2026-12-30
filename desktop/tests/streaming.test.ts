@@ -9,7 +9,7 @@ import {
   redactStreamKey,
 } from '../electron/streamingHelpers';
 
-const FFMPEG_BIN = path.resolve(process.cwd(), 'resources/ffmpeg/bin/ffmpeg.exe');
+const FFMPEG_BIN = path.resolve(process.cwd(), `resources/ffmpeg/bin/${process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'}`);
 
 test('redactStreamKey removes raw, URL-encoded, and RTMP path stream keys from text', () => {
   const secret = 'live_998877_SuperSecret+Key';
@@ -79,7 +79,7 @@ test('local RTMP receiver test: forced disconnect is detected and stream key nev
           '-i',
           'sine=frequency=440:duration=5',
           '-c:v',
-          'libopenh264',
+          (process.platform === 'darwin' ? 'h264_videotoolbox' : 'libopenh264'),
           '-pix_fmt',
           'yuv420p',
           '-g',

@@ -27,11 +27,57 @@ const Plans = () => {
     name: '',
     plan_type: 'User Plan',
     no_of_devices: 1,
+    seats: 1,
+    employee_limit: 10,
+    devices_per_seat: 1,
+    features: '',
     price: 0,
     duration_days: 30,
     description: '',
-    colorTheme: 'primary'
+    colorTheme: 'primary',
+    ai_tier: 'low',
+    allow_own_ai_key: true,
+    ai_limits: {
+      daily_requests: 10,
+      weekly_requests: 40,
+      monthly_requests: 120,
+      daily_tokens: 20000,
+      weekly_tokens: 80000,
+      monthly_tokens: 250000,
+      business_monthly_requests: 500,
+      business_monthly_tokens: 1000000,
+    }
   });
+
+  const [aiSettings, setAiSettings] = useState({
+    monthly_budget_usd: 50,
+    kill_switch: false,
+    current_month_spend_usd: 0,
+    default_model: 'gemini-3.5-flash-lite',
+    input_cost_per_1m_usd: 0.30,
+    output_cost_per_1m_usd: 2.50,
+    self_signup_ai_enabled: false,
+    self_signup_ai_limits: {
+      daily_requests: 3,
+      weekly_requests: 10,
+      monthly_requests: 20,
+      daily_tokens: 5000,
+      weekly_tokens: 15000,
+      monthly_tokens: 30000,
+    },
+  });
+  const [aiSaving, setAiSaving] = useState(false);
+
+  const fetchAiSettings = async () => {
+    try {
+      const baseUrl = import.meta.env.VITE_API_URL || 'http://localhost:3001';
+      const res = await fetch(`${baseUrl}/api/admin/ai-settings`, { credentials: 'include' });
+      if (res.ok) {
+        const d = await res.json();
+        setAiSettings(d);
+      }
+    } catch {}
+  };
 
   const fetchPlans = async () => {
     try {
@@ -49,6 +95,7 @@ const Plans = () => {
 
   useEffect(() => {
     fetchPlans();
+    fetchAiSettings();
   }, []);
 
   const handleOpenModal = (plan = null) => {
@@ -59,10 +106,26 @@ const Plans = () => {
         name: plan.name,
         plan_type: plan.plan_type || 'User Plan',
         no_of_devices: plan.no_of_devices || 1,
+        seats: plan.seats || 1,
+        employee_limit: plan.employee_limit || 10,
+        devices_per_seat: plan.devices_per_seat || 1,
+        features: Array.isArray(plan.features) ? plan.features.join(', ') : (plan.features || ''),
         price: plan.price,
         duration_days: plan.duration_days || 30,
         description: plan.description || '',
-        colorTheme: plan.colorTheme || 'primary'
+        colorTheme: plan.colorTheme || 'primary',
+        ai_tier: plan.ai_tier || 'low',
+        allow_own_ai_key: plan.allow_own_ai_key !== false,
+        ai_limits: {
+          daily_requests: plan.ai_limits?.daily_requests ?? 10,
+          weekly_requests: plan.ai_limits?.weekly_requests ?? 40,
+          monthly_requests: plan.ai_limits?.monthly_requests ?? 120,
+          daily_tokens: plan.ai_limits?.daily_tokens ?? 20000,
+          weekly_tokens: plan.ai_limits?.weekly_tokens ?? 80000,
+          monthly_tokens: plan.ai_limits?.monthly_tokens ?? 250000,
+          business_monthly_requests: plan.ai_limits?.business_monthly_requests ?? 500,
+          business_monthly_tokens: plan.ai_limits?.business_monthly_tokens ?? 1000000,
+        }
       });
     } else {
       setCurrentPlan(null);
@@ -70,10 +133,26 @@ const Plans = () => {
         name: '',
         plan_type: 'User Plan',
         no_of_devices: 1,
+        seats: 5,
+        employee_limit: 10,
+        devices_per_seat: 2,
+        features: 'Recording, Streaming, Virtual Camera',
         price: 0,
         duration_days: 30,
         description: '',
-        colorTheme: 'primary'
+        colorTheme: 'primary',
+        ai_tier: 'low',
+        allow_own_ai_key: true,
+        ai_limits: {
+          daily_requests: 10,
+          weekly_requests: 40,
+          monthly_requests: 120,
+          daily_tokens: 20000,
+          weekly_tokens: 80000,
+          monthly_tokens: 250000,
+          business_monthly_requests: 500,
+          business_monthly_tokens: 1000000,
+        }
       });
     }
     setIsModalOpen(true);
@@ -94,10 +173,17 @@ const Plans = () => {
       
       const method = currentPlan ? 'PUT' : 'POST';
 
+      const payload = {
+        ...formData,
+        features: typeof formData.features === 'string'
+          ? formData.features.split(',').map((s) => s.trim()).filter(Boolean)
+          : formData.features,
+      };
       const res = await fetch(url, {
         method,
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(formData)
+        credentials: 'include',
+        body: JSON.stringify(payload)
       });
 
       if (!res.ok) throw new Error('Failed to save plan');
@@ -170,6 +256,119 @@ const Plans = () => {
         <button className="btn btn-primary" onClick={() => handleOpenModal()} style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
           <Plus size={18} /> Create New Plan
         </button>
+      </div>
+
+      <div className="glass-card" style={{ padding: '18px 20px', marginBottom: '20px', display: 'flex', flexWrap: 'wrap', gap: '16px', alignItems: 'center', justifyContent: 'space-between' }}>
+        <div>
+          <strong style={{ color: 'var(--text-main)' }}>Global AI Budget & Kill Switch</strong>
+          <div style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginTop: '4px' }}>
+            Current month spend: <strong>${Number(aiSettings.current_month_spend_usd || 0).toFixed(4)}</strong> · Model: {aiSettings.default_model || 'gemini-3.5-flash-lite'}
+          </div>
+        </div>
+        <div style={{ display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap' }}>
+          <label style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>
+            Model{' '}
+            <input
+              type="text"
+              value={aiSettings.default_model || 'gemini-3.5-flash-lite'}
+              onChange={(e) => setAiSettings({ ...aiSettings, default_model: e.target.value })}
+              style={{ width: '165px', marginLeft: '6px', padding: '6px 8px', borderRadius: '4px', backgroundColor: 'var(--bg-page)', border: '1px solid var(--border-light)', color: 'var(--text-main)' }}
+            />
+          </label>
+          <label style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>
+            In $/1M{' '}
+            <input
+              type="number"
+              min="0"
+              step="0.01"
+              value={aiSettings.input_cost_per_1m_usd ?? 0.30}
+              onChange={(e) => setAiSettings({ ...aiSettings, input_cost_per_1m_usd: Number(e.target.value) })}
+              style={{ width: '70px', marginLeft: '4px', padding: '6px 8px', borderRadius: '4px', backgroundColor: 'var(--bg-page)', border: '1px solid var(--border-light)', color: 'var(--text-main)' }}
+            />
+          </label>
+          <label style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>
+            Out $/1M{' '}
+            <input
+              type="number"
+              min="0"
+              step="0.01"
+              value={aiSettings.output_cost_per_1m_usd ?? 2.50}
+              onChange={(e) => setAiSettings({ ...aiSettings, output_cost_per_1m_usd: Number(e.target.value) })}
+              style={{ width: '70px', marginLeft: '4px', padding: '6px 8px', borderRadius: '4px', backgroundColor: 'var(--bg-page)', border: '1px solid var(--border-light)', color: 'var(--text-main)' }}
+            />
+          </label>
+          <label style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>
+            Monthly Budget (USD){' '}
+            <input
+              type="number"
+              min="0"
+              step="1"
+              value={aiSettings.monthly_budget_usd ?? 50}
+              onChange={(e) => setAiSettings({ ...aiSettings, monthly_budget_usd: Number(e.target.value) })}
+              style={{ width: '90px', marginLeft: '6px', padding: '6px 8px', borderRadius: '4px', backgroundColor: 'var(--bg-page)', border: '1px solid var(--border-light)', color: 'var(--text-main)' }}
+            />
+          </label>
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '0.85rem', color: aiSettings.self_signup_ai_enabled ? '#22c55e' : 'var(--text-muted)', fontWeight: 600, cursor: 'pointer' }}>
+            <input
+              type="checkbox"
+              checked={Boolean(aiSettings.self_signup_ai_enabled)}
+              onChange={(e) => setAiSettings({ ...aiSettings, self_signup_ai_enabled: e.target.checked })}
+            />
+            Allow Self-Signup AI (No Business)
+          </label>
+          {aiSettings.self_signup_ai_enabled && (
+            <label style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+              Self-Signup Daily Reqs{' '}
+              <input
+                type="number"
+                min="0"
+                value={aiSettings.self_signup_ai_limits?.daily_requests ?? 3}
+                onChange={(e) => setAiSettings({ ...aiSettings, self_signup_ai_limits: { ...(aiSettings.self_signup_ai_limits || {}), daily_requests: Number(e.target.value) } })}
+                style={{ width: '58px', marginLeft: '4px', padding: '5px 6px', borderRadius: '4px', backgroundColor: 'var(--bg-page)', border: '1px solid var(--border-light)', color: 'var(--text-main)' }}
+              />
+            </label>
+          )}
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '0.85rem', color: aiSettings.kill_switch ? '#ef4444' : 'var(--text-main)', fontWeight: 600, cursor: 'pointer' }}>
+            <input
+              type="checkbox"
+              checked={Boolean(aiSettings.kill_switch)}
+              onChange={(e) => setAiSettings({ ...aiSettings, kill_switch: e.target.checked })}
+            />
+            AI Kill Switch (Disable Server AI)
+          </label>
+          <button
+            type="button"
+            className="btn btn-primary"
+            disabled={aiSaving}
+            onClick={async () => {
+              setAiSaving(true);
+              try {
+                const baseUrl = import.meta.env.VITE_API_URL || 'http://localhost:3001';
+                const res = await fetch(`${baseUrl}/api/admin/ai-settings`, {
+                  method: 'PUT',
+                  headers: { 'Content-Type': 'application/json' },
+                  credentials: 'include',
+                  body: JSON.stringify({
+                    monthly_budget_usd: aiSettings.monthly_budget_usd,
+                    kill_switch: aiSettings.kill_switch,
+                    default_model: aiSettings.default_model,
+                    input_cost_per_1m_usd: aiSettings.input_cost_per_1m_usd,
+                    output_cost_per_1m_usd: aiSettings.output_cost_per_1m_usd,
+                    self_signup_ai_enabled: Boolean(aiSettings.self_signup_ai_enabled),
+                    self_signup_ai_limits: aiSettings.self_signup_ai_limits,
+                  }),
+                });
+                if (res.ok) {
+                  setAiSettings(await res.json());
+                }
+              } finally {
+                setAiSaving(false);
+              }
+            }}
+          >
+            {aiSaving ? 'Saving...' : 'Save AI Budget'}
+          </button>
+        </div>
       </div>
 
       <div className="glass-card table-container">
@@ -304,10 +503,112 @@ const Plans = () => {
                 </div>
               </div>
 
+              <div style={{ display: 'flex', gap: '15px', marginBottom: '15px', flexWrap: 'wrap' }}>
+                <div style={{ flex: 1, minWidth: '110px' }}>
+                  <label style={{ display: 'block', marginBottom: '5px', color: 'var(--text-muted)' }}>Customer Seats</label>
+                  <input type="number" min="1" value={formData.seats} onChange={e => setFormData({...formData, seats: Number(e.target.value)})}
+                    style={{ width: '100%', padding: '10px', borderRadius: '4px', backgroundColor: 'var(--bg-page)', border: '1px solid var(--border-light)', color: 'var(--text-main)' }} />
+                </div>
+                <div style={{ flex: 1, minWidth: '110px' }}>
+                  <label style={{ display: 'block', marginBottom: '5px', color: 'var(--text-muted)' }}>Employee Limit</label>
+                  <input type="number" min="1" value={formData.employee_limit} onChange={e => setFormData({...formData, employee_limit: Number(e.target.value)})}
+                    style={{ width: '100%', padding: '10px', borderRadius: '4px', backgroundColor: 'var(--bg-page)', border: '1px solid var(--border-light)', color: 'var(--text-main)' }} />
+                </div>
+                <div style={{ flex: 1, minWidth: '110px' }}>
+                  <label style={{ display: 'block', marginBottom: '5px', color: 'var(--text-muted)' }}>Devices / Seat</label>
+                  <input type="number" min="1" value={formData.devices_per_seat} onChange={e => setFormData({...formData, devices_per_seat: Number(e.target.value)})}
+                    style={{ width: '100%', padding: '10px', borderRadius: '4px', backgroundColor: 'var(--bg-page)', border: '1px solid var(--border-light)', color: 'var(--text-main)' }} />
+                </div>
+              </div>
+
+              <div style={{ marginBottom: '15px' }}>
+                <label style={{ display: 'block', marginBottom: '5px', color: 'var(--text-muted)' }}>Features (comma-separated)</label>
+                <input type="text" value={formData.features} onChange={e => setFormData({...formData, features: e.target.value})} placeholder="Recording, Streaming, Virtual Camera"
+                  style={{ width: '100%', padding: '10px', borderRadius: '4px', backgroundColor: 'var(--bg-page)', border: '1px solid var(--border-light)', color: 'var(--text-main)' }} />
+              </div>
+
               <div style={{ marginBottom: '15px' }}>
                 <label style={{ display: 'block', marginBottom: '5px', color: 'var(--text-muted)' }}>Description (Optional)</label>
                 <textarea value={formData.description} onChange={e => setFormData({...formData, description: e.target.value})} rows="3" placeholder="Brief description of this plan"
                   style={{ width: '100%', padding: '10px', borderRadius: '4px', backgroundColor: 'var(--bg-page)', border: '1px solid var(--border-light)', color: 'var(--text-main)', resize: 'vertical' }} />
+              </div>
+
+              <div style={{ borderTop: '1px solid var(--border-light)', paddingTop: '14px', marginTop: '10px', marginBottom: '15px' }}>
+                <strong style={{ display: 'block', marginBottom: '10px', color: 'var(--text-main)' }}>AI Help & Limits</strong>
+                <div style={{ display: 'flex', gap: '12px', marginBottom: '12px', flexWrap: 'wrap', alignItems: 'center' }}>
+                  <div style={{ flex: 1, minWidth: '130px' }}>
+                    <label style={{ display: 'block', marginBottom: '4px', color: 'var(--text-muted)', fontSize: '0.85rem' }}>AI Tier</label>
+                    <select
+                      value={formData.ai_tier}
+                      onChange={e => setFormData({ ...formData, ai_tier: e.target.value })}
+                      style={{ width: '100%', padding: '8px', borderRadius: '4px', backgroundColor: 'var(--bg-page)', border: '1px solid var(--border-light)', color: 'var(--text-main)' }}
+                    >
+                      <option value="none">None</option>
+                      <option value="low">Low (Own key after limit)</option>
+                      <option value="high">High (Higher limits + all fixes)</option>
+                    </select>
+                  </div>
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', color: 'var(--text-main)', fontSize: '0.85rem', marginTop: '18px' }}>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(formData.allow_own_ai_key)}
+                      onChange={e => setFormData({ ...formData, allow_own_ai_key: e.target.checked })}
+                    />
+                    Allow own AI key (local safeStorage)
+                  </label>
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '10px', marginBottom: '10px' }}>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '0.78rem', color: 'var(--text-muted)' }}>Daily Reqs</label>
+                    <input type="number" min="0" value={formData.ai_limits?.daily_requests ?? 10}
+                      onChange={e => setFormData({ ...formData, ai_limits: { ...formData.ai_limits, daily_requests: Number(e.target.value) } })}
+                      style={{ width: '100%', padding: '7px', borderRadius: '4px', backgroundColor: 'var(--bg-page)', border: '1px solid var(--border-light)', color: 'var(--text-main)' }} />
+                  </div>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '0.78rem', color: 'var(--text-muted)' }}>Weekly Reqs</label>
+                    <input type="number" min="0" value={formData.ai_limits?.weekly_requests ?? 40}
+                      onChange={e => setFormData({ ...formData, ai_limits: { ...formData.ai_limits, weekly_requests: Number(e.target.value) } })}
+                      style={{ width: '100%', padding: '7px', borderRadius: '4px', backgroundColor: 'var(--bg-page)', border: '1px solid var(--border-light)', color: 'var(--text-main)' }} />
+                  </div>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '0.78rem', color: 'var(--text-muted)' }}>Monthly Reqs</label>
+                    <input type="number" min="0" value={formData.ai_limits?.monthly_requests ?? 120}
+                      onChange={e => setFormData({ ...formData, ai_limits: { ...formData.ai_limits, monthly_requests: Number(e.target.value) } })}
+                      style={{ width: '100%', padding: '7px', borderRadius: '4px', backgroundColor: 'var(--bg-page)', border: '1px solid var(--border-light)', color: 'var(--text-main)' }} />
+                  </div>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '0.78rem', color: 'var(--text-muted)' }}>Daily Tokens</label>
+                    <input type="number" min="0" value={formData.ai_limits?.daily_tokens ?? 20000}
+                      onChange={e => setFormData({ ...formData, ai_limits: { ...formData.ai_limits, daily_tokens: Number(e.target.value) } })}
+                      style={{ width: '100%', padding: '7px', borderRadius: '4px', backgroundColor: 'var(--bg-page)', border: '1px solid var(--border-light)', color: 'var(--text-main)' }} />
+                  </div>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '0.78rem', color: 'var(--text-muted)' }}>Weekly Tokens</label>
+                    <input type="number" min="0" value={formData.ai_limits?.weekly_tokens ?? 80000}
+                      onChange={e => setFormData({ ...formData, ai_limits: { ...formData.ai_limits, weekly_tokens: Number(e.target.value) } })}
+                      style={{ width: '100%', padding: '7px', borderRadius: '4px', backgroundColor: 'var(--bg-page)', border: '1px solid var(--border-light)', color: 'var(--text-main)' }} />
+                  </div>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '0.78rem', color: 'var(--text-muted)' }}>Monthly Tokens</label>
+                    <input type="number" min="0" value={formData.ai_limits?.monthly_tokens ?? 250000}
+                      onChange={e => setFormData({ ...formData, ai_limits: { ...formData.ai_limits, monthly_tokens: Number(e.target.value) } })}
+                      style={{ width: '100%', padding: '7px', borderRadius: '4px', backgroundColor: 'var(--bg-page)', border: '1px solid var(--border-light)', color: 'var(--text-main)' }} />
+                  </div>
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '0.78rem', color: 'var(--text-muted)' }}>Business Monthly Reqs</label>
+                    <input type="number" min="0" value={formData.ai_limits?.business_monthly_requests ?? 500}
+                      onChange={e => setFormData({ ...formData, ai_limits: { ...formData.ai_limits, business_monthly_requests: Number(e.target.value) } })}
+                      style={{ width: '100%', padding: '7px', borderRadius: '4px', backgroundColor: 'var(--bg-page)', border: '1px solid var(--border-light)', color: 'var(--text-main)' }} />
+                  </div>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '0.78rem', color: 'var(--text-muted)' }}>Business Monthly Tokens</label>
+                    <input type="number" min="0" value={formData.ai_limits?.business_monthly_tokens ?? 1000000}
+                      onChange={e => setFormData({ ...formData, ai_limits: { ...formData.ai_limits, business_monthly_tokens: Number(e.target.value) } })}
+                      style={{ width: '100%', padding: '7px', borderRadius: '4px', backgroundColor: 'var(--bg-page)', border: '1px solid var(--border-light)', color: 'var(--text-main)' }} />
+                  </div>
+                </div>
               </div>
 
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '30px' }}>

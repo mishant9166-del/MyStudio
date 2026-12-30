@@ -10,11 +10,14 @@ export default function Layout() {
   const toggleSidebar = () => setIsSidebarOpen(!isSidebarOpen);
 
   return (
-    <div className={`app-layout ${isSidebarOpen ? '' : 'sidebar-closed'}`}>
-      {/* <div 
-        className={`sidebar-overlay ${isSidebarOpen ? 'open' : ''}`} 
-        onClick={toggleSidebar}
-      /> */}
+    <div className={`app-layout ${isSidebarOpen ? 'sidebar-open' : 'sidebar-closed'}`}>
+      {isSidebarOpen && (
+        <div
+          className="mobile-sidebar-backdrop"
+          onClick={toggleSidebar}
+          aria-hidden="true"
+        />
+      )}
       <Sidebar isOpen={isSidebarOpen} toggleSidebar={toggleSidebar} />
       <div className="main-wrapper">
         <TopNavigation toggleSidebar={toggleSidebar} isSidebarOpen={isSidebarOpen} />

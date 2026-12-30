@@ -34,10 +34,10 @@ import { buildExtractAudioForWhisperArgs } from '../electron/whisperHelpers';
 
 function getBundledFfmpegPath(): string {
   const candidates = [
-    path.resolve(__dirname, '../../../../resources/ffmpeg/bin/ffmpeg.exe'),
-    path.resolve(__dirname, '../../../resources/ffmpeg/bin/ffmpeg.exe'),
-    path.resolve(process.cwd(), 'resources/ffmpeg/bin/ffmpeg.exe'),
-    path.resolve(process.cwd(), 'desktop/resources/ffmpeg/bin/ffmpeg.exe'),
+    path.resolve(__dirname, `../../../../resources/ffmpeg/bin/${process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'}`),
+    path.resolve(__dirname, `../../../resources/ffmpeg/bin/${process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'}`),
+    path.resolve(process.cwd(), `resources/ffmpeg/bin/${process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'}`),
+    path.resolve(process.cwd(), `desktop/resources/ffmpeg/bin/${process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'}`),
   ];
   for (const p of candidates) {
     if (fs.existsSync(p)) return p;
@@ -363,7 +363,7 @@ describe('Batch 13 Stage 13A: Damaged, missing, hostile, and Unicode/apostrophe 
         '-i',
         'sine=frequency=440:duration=2:sample_rate=48000',
         '-c:v',
-        'libopenh264',
+        (process.platform === 'darwin' ? 'h264_videotoolbox' : 'libopenh264'),
         '-pix_fmt',
         'yuv420p',
         '-c:a',
@@ -473,7 +473,7 @@ describe('Batch 13 Stage 13A: Damaged, missing, hostile, and Unicode/apostrophe 
         '-map',
         '[aout]',
         '-c:v',
-        'libopenh264',
+        (process.platform === 'darwin' ? 'h264_videotoolbox' : 'libopenh264'),
         '-pix_fmt',
         'yuv420p',
         '-c:a',
@@ -502,7 +502,7 @@ describe('Batch 13 Stage 13A: Damaged, missing, hostile, and Unicode/apostrophe 
           '-map',
           '[aout]',
           '-c:v',
-          'libopenh264',
+          (process.platform === 'darwin' ? 'h264_videotoolbox' : 'libopenh264'),
           '-pix_fmt',
           'yuv420p',
           '-c:a',

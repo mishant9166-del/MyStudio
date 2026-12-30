@@ -24,8 +24,8 @@ import {
 
 function findBundledFfmpeg(): string {
   const candidates = [
-    path.resolve(process.cwd(), 'desktop/resources/ffmpeg/bin/ffmpeg.exe'),
-    path.resolve(process.cwd(), 'resources/ffmpeg/bin/ffmpeg.exe'),
+    path.resolve(process.cwd(), `desktop/resources/ffmpeg/bin/${process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'}`),
+    path.resolve(process.cwd(), `resources/ffmpeg/bin/${process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'}`),
   ];
   for (const c of candidates) {
     if (fs.existsSync(c)) return c;
@@ -159,7 +159,7 @@ describe('Step D2: Real bundled LGPL FFmpeg area blur verification', () => {
         [
           '-y', '-hide_banner', '-loglevel', 'error',
           '-f', 'lavfi', '-i', "color=c=black:s=320x180:r=30:d=2,geq=lum='if(lt(mod(X,8),4),255,0)':cb=128:cr=128",
-          '-t', '2', '-c:v', 'libopenh264', srcPath,
+          '-t', '2', '-c:v', (process.platform === 'darwin' ? 'h264_videotoolbox' : 'libopenh264'), srcPath,
         ],
         { stdio: 'pipe' }
       );
@@ -198,7 +198,7 @@ describe('Step D2: Real bundled LGPL FFmpeg area blur verification', () => {
       fs.writeFileSync(scPath, plan.filterScript, 'utf8');
       execFileSync(
         ffmpeg,
-        ['-y', '-hide_banner', '-loglevel', 'error', ...plan.inputArgs, '-/filter_complex', scPath, '-map', '[vout]', '-map', '[aout]', '-c:v', 'libopenh264', '-c:a', 'aac', '-t', '2', outPath],
+        ['-y', '-hide_banner', '-loglevel', 'error', ...plan.inputArgs, '-/filter_complex', scPath, '-map', '[vout]', '-map', '[aout]', '-c:v', (process.platform === 'darwin' ? 'h264_videotoolbox' : 'libopenh264'), '-c:a', 'aac', '-t', '2', outPath],
         { stdio: 'pipe' }
       );
 

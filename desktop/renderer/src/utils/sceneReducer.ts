@@ -37,22 +37,6 @@ export const generateDefaultScene = (): Scene => ({
       transform: { x: 0, y: 0, width: 1920, height: 1080, rotation: 0 },
       crop: { left: 0, right: 0, top: 0, bottom: 0 },
     } as SceneSource,
-    {
-      id: uuidv4(),
-      type: 'text',
-      name: 'LIVE',
-      visible: true,
-      locked: false,
-      zIndex: 3,
-      opacity: 1,
-      text: 'LIVE',
-      fontSize: 72,
-      fontFamily: 'Arial',
-      color: '#ff0000',
-      fontWeight: 'bold',
-      transform: { x: 50, y: 950, width: 200, height: 100, rotation: 0 },
-      crop: { left: 0, right: 0, top: 0, bottom: 0 },
-    } as SceneSource,
   ],
 });
 

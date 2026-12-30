@@ -83,13 +83,14 @@ export const STUDIO_AI_TOOLS: AiToolDeclaration[] = [
   {
     type: 'function',
     name: 'manage_preset',
-    description: 'Create, switch to, rename, or delete a studio preset/scene.',
+    description: 'Create, switch to, rename, delete a studio preset/scene, or clear all layers in the active preset. Deleting or clearing layers requires confirmed=true after user confirmation.',
     parameters: {
       type: 'object',
       properties: {
-        action: { type: 'string', enum: ['select', 'create', 'rename', 'delete'] },
+        action: { type: 'string', enum: ['select', 'create', 'rename', 'delete', 'clear_layers'] },
         presetNameOrId: { type: 'string', description: 'Target preset name or ID' },
         newName: { type: 'string', description: 'New name when creating or renaming' },
+        confirmed: { type: 'boolean', description: 'Must be true only after the user explicitly confirms delete or clear_layers.' },
       },
       required: ['action'],
     },
@@ -142,13 +143,35 @@ export const STUDIO_AI_TOOLS: AiToolDeclaration[] = [
   {
     type: 'function',
     name: 'remove_layer',
-    description: 'Remove a layer/source from the active preset by name, type, or ID.',
+    description: 'Remove a layer/source from the active preset by name, type, or ID. Requires confirmed=true after user confirmation.',
     parameters: {
       type: 'object',
       properties: {
         target: { type: 'string', description: 'Layer name, type, or ID' },
+        confirmed: { type: 'boolean', description: 'Must be true only after the user explicitly confirms removing the layer.' },
       },
       required: ['target'],
+    },
+  },
+  {
+    type: 'function',
+    name: 'add_source',
+    description: 'Add a layer/source to a preset: camera, screen, solid color, text, YouTube/web URL, or open a file picker (pick_image, pick_pdf, pick_powerpoint) so the user picks the file.',
+    parameters: {
+      type: 'object',
+      properties: {
+        sourceType: {
+          type: 'string',
+          enum: ['camera', 'screen', 'color', 'text', 'youtube', 'web', 'pick_image', 'pick_pdf', 'pick_powerpoint'],
+        },
+        presetNameOrId: { type: 'string', description: 'Optional target preset name or ID. Never guesses another preset if not found.' },
+        name: { type: 'string' },
+        color: { type: 'string', description: 'Hex color for color source (e.g. #1E293B)' },
+        text: { type: 'string', description: 'Text content for text source' },
+        url: { type: 'string', description: 'URL for youtube or web source' },
+        deviceNameOrId: { type: 'string', description: 'Camera or display name/ID' },
+      },
+      required: ['sourceType'],
     },
   },
   {
@@ -217,7 +240,7 @@ export const STUDIO_AI_TOOLS: AiToolDeclaration[] = [
   {
     type: 'function',
     name: 'control_capture',
-    description: 'Start/stop/pause/resume recording, take a snapshot, start/stop streaming, or turn the virtual camera on/off or rename it.',
+    description: 'Start/stop/pause/resume recording, take a snapshot, start/stop streaming, toggle fullscreen, or turn virtual camera on/off or rename it. Starting/stopping stream or stopping recording requires confirmed=true after user confirmation.',
     parameters: {
       type: 'object',
       properties: {
@@ -234,9 +257,11 @@ export const STUDIO_AI_TOOLS: AiToolDeclaration[] = [
             'start_vcam',
             'stop_vcam',
             'rename_vcam',
+            'toggle_fullscreen',
           ],
         },
         name: { type: 'string', description: 'New virtual camera name for rename_vcam' },
+        confirmed: { type: 'boolean', description: 'Must be true only after the user explicitly confirms start_stream, stop_stream, or stop_recording.' },
       },
       required: ['action'],
     },
@@ -251,7 +276,7 @@ export const STUDIO_AI_TOOLS: AiToolDeclaration[] = [
         theme: { type: 'string', enum: ['light', 'dark'] },
         language: { type: 'string', enum: ['en', 'nl', 'fr', 'de', 'it', 'ja', 'pt', 'ru', 'es', 'zh-CN', 'zh-TW', 'ko'] },
         resolution: { type: 'string', enum: ['720p', '1080p', '4K'] },
-        fps: { type: 'number', enum: [24, 30, 60] },
+        fps: { type: 'number', description: 'Frame rate: 24, 30, or 60' },
         showLogo: { type: 'boolean' },
         overlayMode: { type: 'boolean' },
         keepSources: { type: 'boolean' },
@@ -298,8 +323,21 @@ export const STUDIO_AI_TOOLS: AiToolDeclaration[] = [
         relightingIntensity: { type: 'number', description: '0 to 100' },
         eyeContactGlow: { type: 'boolean' },
         skinSmooth: { type: 'boolean' },
-        portraitFocusBlur: { type: 'boolean' },
+        portraitFocusBlur: { type: 'boolean', description: 'Subtle portrait bokeh only. Do NOT use for Virtual Background — use control_virtual_background instead.' },
       },
+    },
+  },
+  {
+    type: 'function',
+    name: 'control_virtual_background',
+    description: 'Turn Virtual Background ON/OFF and set its mode: blur, replace, chroma (green screen), or off. Always use this tool for Virtual Background.',
+    parameters: {
+      type: 'object',
+      properties: {
+        mode: { type: 'string', enum: ['blur', 'replace', 'chroma', 'off'] },
+        blurAmount: { type: 'number', description: 'Blur strength 0 to 100 (optional)' },
+      },
+      required: ['mode'],
     },
   },
   {
@@ -464,37 +502,14 @@ export const STUDIO_AI_TOOLS: AiToolDeclaration[] = [
   },
   {
     type: 'function',
-    name: 'list_user_files',
-    description: 'List files in a user folder (downloads, desktop, documents, pictures, videos, or an absolute folder path), sorted by most recent, optionally filtered by file extensions or name query.',
-    parameters: {
-      type: 'object',
-      properties: {
-        folder: {
-          type: 'string',
-          description: 'Folder alias ("downloads", "desktop", "documents", "pictures", "videos") or absolute folder path. Defaults to "downloads".',
-        },
-        extensions: {
-          type: 'array',
-          items: { type: 'string' },
-          description: 'Optional list of file extensions without dots, e.g. ["pdf"] or ["png", "jpg"] or ["mp4", "mov"].',
-        },
-        query: {
-          type: 'string',
-          description: 'Optional filename substring filter.',
-        },
-      },
-    },
-  },
-  {
-    type: 'function',
     name: 'add_file_to_preset',
-    description: 'Add a local file (PDF, PowerPoint, image, video, or audio) by filePath as a layer/source into a target preset/scene (e.g. "Preset 5", "5", or the active preset).',
+    description: 'Add a local file (PDF, PowerPoint, image, video, or audio) by filePath as a layer/source into a target preset/scene. Never falls back to another preset if the requested preset does not exist.',
     parameters: {
       type: 'object',
       properties: {
         filePath: {
           type: 'string',
-          description: 'Full local file path (e.g. returned from list_user_files).',
+          description: 'Full local file path selected by the user.',
         },
         presetNameOrId: {
           type: 'string',

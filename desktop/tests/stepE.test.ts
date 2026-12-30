@@ -25,8 +25,8 @@ import {
 
 function findBundledFfmpeg(): string {
   const candidates = [
-    path.resolve(process.cwd(), 'desktop/resources/ffmpeg/bin/ffmpeg.exe'),
-    path.resolve(process.cwd(), 'resources/ffmpeg/bin/ffmpeg.exe'),
+    path.resolve(process.cwd(), `desktop/resources/ffmpeg/bin/${process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'}`),
+    path.resolve(process.cwd(), `resources/ffmpeg/bin/${process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'}`),
   ];
   for (const c of candidates) {
     if (fs.existsSync(c)) return c;
@@ -169,7 +169,7 @@ describe('Step E: Real bundled LGPL FFmpeg end screen MP4/GIF video & music fade
       const logoPath = path.join(tmpDir, 'logo.png');
 
       // 2s solid blue video
-      execFileSync(ffmpeg, ['-y', '-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=#1D5FE0:s=180x320:r=30:d=2', '-c:v', 'libopenh264', vidPath], { stdio: 'pipe' });
+      execFileSync(ffmpeg, ['-y', '-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=#1D5FE0:s=180x320:r=30:d=2', '-c:v', (process.platform === 'darwin' ? 'h264_videotoolbox' : 'libopenh264'), vidPath], { stdio: 'pipe' });
       // 10s steady 440Hz tone music (longer than 2s video!)
       execFileSync(ffmpeg, ['-y', '-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000:duration=10', '-ac', '2', musPath], { stdio: 'pipe' });
       // Transparent PNG with a bright red square in the center
@@ -214,7 +214,7 @@ describe('Step E: Real bundled LGPL FFmpeg end screen MP4/GIF video & music fade
       fs.writeFileSync(scPath, plan.filterScript, 'utf8');
       execFileSync(
         ffmpeg,
-        ['-y', '-hide_banner', '-loglevel', 'error', ...plan.inputArgs, '-/filter_complex', scPath, '-map', '[vout]', '-map', '[aout]', '-c:v', 'libopenh264', '-c:a', 'aac', '-t', '6', outMp4],
+        ['-y', '-hide_banner', '-loglevel', 'error', ...plan.inputArgs, '-/filter_complex', scPath, '-map', '[vout]', '-map', '[aout]', '-c:v', (process.platform === 'darwin' ? 'h264_videotoolbox' : 'libopenh264'), '-c:a', 'aac', '-t', '6', outMp4],
         { stdio: 'pipe' }
       );
       assert.ok(fs.statSync(outMp4).size > 2000);

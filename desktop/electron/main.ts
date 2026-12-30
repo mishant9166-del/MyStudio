@@ -1,11 +1,18 @@
 import { app, BrowserWindow, ipcMain, screen, dialog, desktopCapturer, safeStorage, session } from 'electron';
 import path from 'path';
+import crypto from 'crypto';
 import { exec, execFile, spawn, type ChildProcess } from 'child_process';
 import fs from 'fs';
 import http from 'http';
 import net from 'net';
 import os from 'os';
 import { pathToFileURL } from 'url';
+import {
+  verifyOfflineLicenseToken,
+  recordOnlineVerification,
+  getPersistedLicenseLock,
+  setPersistedLicenseLock,
+} from './offlineLicense';
 import { registerAiIpcHandlers } from './ai/aiService';
 import { createFileLogger, type LogLevel } from './logger';
 import { registerEditorIpcHandlers } from './editorIpc';
@@ -16,6 +23,11 @@ import { registerSessionIpcHandlers } from './sessionIpc';
 import { registerAudioCacheIpcHandlers } from './audioCacheIpc';
 import { registerWhisperIpcHandlers } from './whisperIpc';
 import { registerSilenceIpcHandlers } from './silenceIpc';
+import {
+  loadSceneStateFromDisk,
+  saveSceneStateToDisk,
+  saveMigrationBackupToDisk,
+} from './sceneStorage';
 import {
   globalMediaAllowlist,
 } from './mediaProtocolHelpers';
@@ -1622,6 +1634,18 @@ ipcMain.handle('document:select', async () => {
   return null;
 });
 
+ipcMain.handle('scenes:load-state', async () => {
+  return loadSceneStateFromDisk(app.getPath('userData'));
+});
+
+ipcMain.handle('scenes:save-state', async (_event, state: unknown) => {
+  return saveSceneStateToDisk(app.getPath('userData'), state);
+});
+
+ipcMain.handle('scenes:save-migration-backup', async (_event, rawLegacyJson: string) => {
+  return saveMigrationBackupToDisk(app.getPath('userData'), rawLegacyJson);
+});
+
 ipcMain.handle('document:read', async (event, filePath: string) => {
   try {
     const buffer = fs.readFileSync(filePath);
@@ -2269,9 +2293,8 @@ ipcMain.handle('recording:start', async (event, pathStr: string, settingsStr: st
     console.error("Failed to create recording directory:", e);
   }
 
-  if (nativeEngine && nativeEngine.startRecording) {
-    return nativeEngine.startRecording(pathStr, typeof settingsStr === 'object' ? JSON.stringify(settingsStr) : settingsStr);
-  }
+  // Disabled: nativeEngine.startRecording bypasses compositor Virtual Background & Auto-Framing.
+  // All recordings must go through recording:stream-start (compositor canvas).
   try {
     fallbackRecordStream = fs.createWriteStream(pathStr);
     return true;
@@ -2312,12 +2335,11 @@ ipcMain.handle('recording:resume', async () => {
 });
 
 function getFfmpegPath(): string {
-  if (process.platform === 'win32') {
-    const resBundled = isDev
-      ? path.join(__dirname, '../../resources/ffmpeg/bin/ffmpeg.exe')
-      : path.join(process.resourcesPath, 'ffmpeg', 'bin', 'ffmpeg.exe');
-    if (fs.existsSync(resBundled)) return resBundled;
-  }
+  const binName = process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg';
+  const resBundled = isDev
+    ? path.join(__dirname, '../../resources/ffmpeg/bin', binName)
+    : path.join(process.resourcesPath, 'ffmpeg', 'bin', binName);
+  if (fs.existsSync(resBundled)) return resBundled;
 
   if (process.platform !== 'win32') {
     for (const candidate of ['/opt/homebrew/bin/ffmpeg', '/usr/local/bin/ffmpeg', '/usr/bin/ffmpeg']) {
@@ -2493,48 +2515,11 @@ ipcMain.handle('streaming:load-settings', async () => {
   return null;
 });
 
-ipcMain.handle('streaming:start', async (event, currentKeyInput: string) => {
-  if (!nativeEngine || !nativeEngine.startStreaming) return false;
-  
-  try {
-    // Determine the actual stream key
-    let streamKey = currentKeyInput;
-    if (!streamKey || streamKey === '********') {
-      // Load encrypted key from disk
-      if (fs.existsSync(STREAMING_SETTINGS_PATH)) {
-        const settings = JSON.parse(fs.readFileSync(STREAMING_SETTINGS_PATH, 'utf8'));
-        if (settings.encryptedStreamKey) {
-          const buffer = Buffer.from(settings.encryptedStreamKey, 'base64');
-          if (safeStorage.isEncryptionAvailable()) {
-            streamKey = safeStorage.decryptString(buffer);
-          } else {
-            streamKey = buffer.toString('utf8');
-          }
-        }
-      }
-    }
-
-    if (!streamKey || streamKey === '********') {
-      console.error('No valid stream key found');
-      return false;
-    }
-
-    // Load settings to get URL
-    const settings = fs.existsSync(STREAMING_SETTINGS_PATH) 
-      ? JSON.parse(fs.readFileSync(STREAMING_SETTINGS_PATH, 'utf8'))
-      : { serverUrl: 'rtmp://a.rtmp.youtube.com/live2' };
-      
-    const rtmpUrl = `${settings.serverUrl.replace(/\/$/, '')}/${streamKey}`;
-
-    // Get FFmpeg path
-    const ffmpegPath = getFfmpegPath();
-    
-    // Pass to C++ engine
-    return nativeEngine.startStreaming(ffmpegPath, rtmpUrl, JSON.stringify(settings));
-  } catch (e) {
-    console.error('Streaming start failed:', e);
-    return false;
-  }
+ipcMain.handle('streaming:start', async () => {
+  // Disabled: nativeEngine.startStreaming bypasses compositor Virtual Background & Auto-Framing.
+  // All streaming must go through streaming:ffmpeg-start + streaming:ffmpeg-chunk (compositor canvas).
+  console.error('Legacy streaming:start is disabled; use streaming:ffmpeg-start instead.');
+  return false;
 });
 
 ipcMain.handle('streaming:stop', async () => {
@@ -3125,7 +3110,23 @@ registerSessionIpcHandlers(getFfmpegPath, appLogger, () => mainWindowRef);
 registerAudioCacheIpcHandlers(getFfmpegPath, appLogger, () => mainWindowRef);
 registerWhisperIpcHandlers(getFfmpegPath, appLogger, () => mainWindowRef);
 registerSilenceIpcHandlers(getFfmpegPath, appLogger, () => mainWindowRef);
-registerFfmpegStreamingIpc(getFfmpegPath, appLogger, () => mainWindowRef);
+const getSavedStreamKey = (): string => {
+  try {
+    if (!fs.existsSync(STREAMING_SETTINGS_PATH)) return '';
+    const settings = JSON.parse(fs.readFileSync(STREAMING_SETTINGS_PATH, 'utf8'));
+    if (settings.streamKey) return String(settings.streamKey);
+    if (settings.encryptedStreamKey) {
+      const buf = Buffer.from(settings.encryptedStreamKey, 'base64');
+      if (safeStorage.isEncryptionAvailable()) {
+        return safeStorage.decryptString(buf);
+      }
+      return buf.toString('utf8');
+    }
+  } catch {}
+  return '';
+};
+
+registerFfmpegStreamingIpc(getFfmpegPath, appLogger, () => mainWindowRef, getSavedStreamKey);
 
 // --------------------------------------------------------
 // PER-SOURCE WEBFRAMEMAIN & OPTIONAL DESKTOP LOOPBACK AUDIO
@@ -3381,5 +3382,30 @@ ipcMain.handle('recording:recover-partial', async (_event, id: string) => {
 
 ipcMain.handle('recording:discard-partial', async (_event, id: string) => {
   discardRecoverableRecording(RECORDING_RECOVERY_DIR, id);
+  return { ok: true };
+});
+
+ipcMain.handle(
+  'license:verify-offline-token',
+  async (_event, token: string, expectedUserId: string, expectedDeviceId: string) => {
+    return verifyOfflineLicenseToken(token, {
+      expectedUserId,
+      expectedDeviceId,
+      stateDir: app.getPath('userData'),
+    });
+  }
+);
+
+ipcMain.handle('license:record-online-verification', async (_event, serverTimeMs?: number) => {
+  recordOnlineVerification(app.getPath('userData'), serverTimeMs);
+  return { ok: true };
+});
+
+ipcMain.handle('license:get-persisted-lock', async () => {
+  return getPersistedLicenseLock(app.getPath('userData'));
+});
+
+ipcMain.handle('license:set-persisted-lock', async (_event, lock: { user_id: string; reason: string } | null) => {
+  setPersistedLicenseLock(app.getPath('userData'), lock);
   return { ok: true };
 });

@@ -76,7 +76,7 @@ export const StreamingProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       const saved = await window.electronAPI.loadStreamingSettings?.();
       const serverUrl = saved?.serverUrl || 'rtmp://a.rtmp.youtube.com/live2';
       const streamKey = saved?.streamKey || '';
-      if (!streamKey) {
+      if (!streamKey && !saved?.hasKey) {
         emitWarning('error', 'No stream key saved. Open Streaming Settings and enter your stream key.');
         return;
       }

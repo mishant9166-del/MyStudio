@@ -23,10 +23,10 @@ import {
 
 function getBundledFfmpegPath(): string {
   const candidates = [
-    path.resolve(__dirname, '../../../../resources/ffmpeg/bin/ffmpeg.exe'),
-    path.resolve(__dirname, '../../../resources/ffmpeg/bin/ffmpeg.exe'),
-    path.resolve(process.cwd(), 'resources/ffmpeg/bin/ffmpeg.exe'),
-    path.resolve(process.cwd(), 'desktop/resources/ffmpeg/bin/ffmpeg.exe'),
+    path.resolve(__dirname, `../../../../resources/ffmpeg/bin/${process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'}`),
+    path.resolve(__dirname, `../../../resources/ffmpeg/bin/${process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'}`),
+    path.resolve(process.cwd(), `resources/ffmpeg/bin/${process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'}`),
+    path.resolve(process.cwd(), `desktop/resources/ffmpeg/bin/${process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'}`),
   ];
   for (const p of candidates) {
     if (fs.existsSync(p)) return p;
@@ -210,7 +210,7 @@ describe('Batch 8 Fix 3: Exact afftdn delay compensation preserving clip length'
         '-map',
         '[aout]',
         '-c:v',
-        'libopenh264',
+        (process.platform === 'darwin' ? 'h264_videotoolbox' : 'libopenh264'),
         '-c:a',
         'pcm_s16le',
         trimOutPath,

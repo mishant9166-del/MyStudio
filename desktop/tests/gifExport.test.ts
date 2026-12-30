@@ -25,12 +25,12 @@ import {
 
 function findBundledFfmpeg(): string {
   const candidates = [
-    path.resolve(__dirname, '../../../../resources/ffmpeg/bin/ffmpeg.exe'),
-    path.resolve(__dirname, '../../../resources/ffmpeg/bin/ffmpeg.exe'),
-    path.resolve(process.cwd(), 'resources/ffmpeg/bin/ffmpeg.exe'),
-    path.resolve(process.cwd(), 'desktop/resources/ffmpeg/bin/ffmpeg.exe'),
-    path.resolve(process.cwd(), 'desktop/resources/ffmpeg/ffmpeg.exe'),
-    path.resolve(process.cwd(), 'resources/ffmpeg/ffmpeg.exe'),
+    path.resolve(__dirname, `../../../../resources/ffmpeg/bin/${process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'}`),
+    path.resolve(__dirname, `../../../resources/ffmpeg/bin/${process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'}`),
+    path.resolve(process.cwd(), `resources/ffmpeg/bin/${process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'}`),
+    path.resolve(process.cwd(), `desktop/resources/ffmpeg/bin/${process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'}`),
+    path.resolve(process.cwd(), `desktop/resources/ffmpeg/${process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'}`),
+    path.resolve(process.cwd(), `resources/ffmpeg/${process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'}`),
   ];
   for (const c of candidates) {
     if (fs.existsSync(c)) return c;
@@ -176,7 +176,7 @@ function makeSyntheticClip(ffmpeg: string, outPath: string, durationSec: number)
       '-i',
       `testsrc=duration=${durationSec}:size=640x360:rate=30`,
       '-c:v',
-      'libopenh264',
+      (process.platform === 'darwin' ? 'h264_videotoolbox' : 'libopenh264'),
       '-pix_fmt',
       'yuv420p',
       outPath,
@@ -542,7 +542,7 @@ describe('Batch 1 (Roadmap §1): Real FFmpeg GIF duration, 30s memory & cancel',
           '-i',
           'sine=frequency=440:duration=6',
           '-c:v',
-          'libopenh264',
+          (process.platform === 'darwin' ? 'h264_videotoolbox' : 'libopenh264'),
           '-pix_fmt',
           'yuv420p',
           '-c:a',

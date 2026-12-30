@@ -16,7 +16,7 @@ const navItems = [
   { path: '/dashboard/licenses', name: 'Licenses', icon: Key },
   
   // { path: '/dashboard/devices', name: 'Devices', icon: Monitor },
-  // { path: '/dashboard/payments', name: 'Payments', icon: CreditCard },
+  { path: '/dashboard/payments', name: 'Billing & Invoices', icon: CreditCard },
   // { path: '/dashboard/analytics', name: 'Analytics', icon: BarChart },
   // { path: '/dashboard/revenue', name: 'Revenue', icon: TrendingUp },
   { path: '/dashboard/plans', name: 'Subscription Plans', icon: Package },
@@ -25,7 +25,7 @@ const navItems = [
   // { path: '/dashboard/reports', name: 'Reports', icon: FileText },
   { path: '/dashboard/notifications', name: 'Notifications', icon: Bell },
   { path: '/dashboard/contact', name: 'Contact Us', icon: Mail },
-  // { path: '/support', name: 'Support Tickets', icon: Ticket },
+  { path: '/dashboard/support-tickets', name: 'Support Tickets', icon: Ticket },
   // { path: '/audit-logs', name: 'Audit Logs', icon: ClipboardList },
   // { path: '/security', name: 'Security Center', icon: Shield },
   // { path: '/integrations', name: 'Integrations', icon: Puzzle },
@@ -65,6 +65,7 @@ export default function Sidebar({ isOpen, toggleSidebar }) {
           <NavLink 
             key={item.path} 
             to={item.path} 
+            end={item.path === '/dashboard'}
             title={!isOpen ? item.name : undefined}
             className={({ isActive }) => `sidebar-link ${isActive ? 'active' : ''}`}
           >

@@ -463,9 +463,10 @@ export function drawCameraWithAiEnhancements(
   userZoom: number,
   flipX = false,
   flipY = false,
-  chromaStrokes?: ChromaBrushStroke[]
+  chromaStrokes?: ChromaBrushStroke[],
+  aiOverride?: ReturnType<typeof getAiVisualSettings>
 ): void {
-  const ai = getAiVisualSettings();
+  const ai = aiOverride ?? getAiVisualSettings();
   const hasAnyAiVisual =
     ai.autoFraming ||
     ai.relighting ||
@@ -719,7 +720,7 @@ export function drawCameraWithAiEnhancements(
         drawVirtualBgPlaceholder(ctx, x, y, w, h, flipX, flipY, vbgStatus.error);
       }
     }
-  } else if (ai.virtualBgEnabled && ai.virtualBgMode === 'replace' && ai.virtualBgCustomImage) {
+  } else if (ai.virtualBgEnabled && ai.virtualBgMode === 'replace') {
     ctx.save();
     if (flipX || flipY) {
       const rcx = x + w / 2;
@@ -757,6 +758,9 @@ export function drawCameraWithAiEnhancements(
     } else {
       drawVirtualBgPlaceholder(ctx, x, y, w, h, flipX, flipY, getVirtualBgStatus().error);
     }
+  } else if (ai.virtualBgEnabled) {
+    // Never fall back to raw camera while Virtual Background is ON
+    drawVirtualBgPlaceholder(ctx, x, y, w, h, flipX, flipY, getVirtualBgStatus().error);
   } else {
     ctx.drawImage(frame, effSx, effSy, effSw, effSh, x + offsetX, y + offsetY, drawW, drawH);
   }

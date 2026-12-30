@@ -29,10 +29,10 @@ import {
 
 function getBundledFfmpegPath(): string {
   const candidates = [
-    path.resolve(__dirname, '../../../../resources/ffmpeg/bin/ffmpeg.exe'),
-    path.resolve(__dirname, '../../../resources/ffmpeg/bin/ffmpeg.exe'),
-    path.resolve(process.cwd(), 'resources/ffmpeg/bin/ffmpeg.exe'),
-    path.resolve(process.cwd(), 'desktop/resources/ffmpeg/bin/ffmpeg.exe'),
+    path.resolve(__dirname, `../../../../resources/ffmpeg/bin/${process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'}`),
+    path.resolve(__dirname, `../../../resources/ffmpeg/bin/${process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'}`),
+    path.resolve(process.cwd(), `resources/ffmpeg/bin/${process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'}`),
+    path.resolve(process.cwd(), `desktop/resources/ffmpeg/bin/${process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'}`),
   ];
   for (const p of candidates) {
     if (fs.existsSync(p)) return p;
@@ -160,7 +160,7 @@ describe('Batch 9 Stage 9C: Real bundled LGPL FFmpeg Hindi & mixed burn-in', () 
         '-i',
         'anullsrc=r=48000:cl=stereo:d=2',
         '-c:v',
-        'libopenh264',
+        (process.platform === 'darwin' ? 'h264_videotoolbox' : 'libopenh264'),
         '-pix_fmt',
         'yuv420p',
         '-c:a',
@@ -215,7 +215,7 @@ describe('Batch 9 Stage 9C: Real bundled LGPL FFmpeg Hindi & mixed burn-in', () 
         fps: { num: 30, den: 1 },
         videoBitrateKbps: 1000,
         audioBitrateKbps: 128,
-        preferredEncoder: 'libopenh264',
+        preferredEncoder: (process.platform === 'darwin' ? 'h264_videotoolbox' : 'libopenh264'),
         burnCaptions: true,
         subtitleAssPath: assPath,
       });
@@ -233,7 +233,7 @@ describe('Batch 9 Stage 9C: Real bundled LGPL FFmpeg Hindi & mixed burn-in', () 
         '-map',
         '[aout]',
         '-c:v',
-        'libopenh264',
+        (process.platform === 'darwin' ? 'h264_videotoolbox' : 'libopenh264'),
         '-pix_fmt',
         'yuv420p',
         '-c:a',
@@ -249,7 +249,7 @@ describe('Batch 9 Stage 9C: Real bundled LGPL FFmpeg Hindi & mixed burn-in', () 
         fps: { num: 30, den: 1 },
         videoBitrateKbps: 1000,
         audioBitrateKbps: 128,
-        preferredEncoder: 'libopenh264',
+        preferredEncoder: (process.platform === 'darwin' ? 'h264_videotoolbox' : 'libopenh264'),
       });
       fs.writeFileSync(filterPath, controlPlan.filterScript, 'utf8');
       execFileSync(ffmpegPath, [
@@ -264,7 +264,7 @@ describe('Batch 9 Stage 9C: Real bundled LGPL FFmpeg Hindi & mixed burn-in', () 
         '-map',
         '[aout]',
         '-c:v',
-        'libopenh264',
+        (process.platform === 'darwin' ? 'h264_videotoolbox' : 'libopenh264'),
         '-pix_fmt',
         'yuv420p',
         '-c:a',

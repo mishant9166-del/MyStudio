@@ -118,7 +118,13 @@ const SidebarIconStrip: React.FC<{
 
       <div className="flex flex-col w-full items-center pt-4">
         {/* Info */}
-        <button className="w-9 h-9 rounded-lg flex items-center justify-center text-slate-400 hover:text-slate-600 hover:bg-slate-200/50 transition-colors">
+        <button
+          type="button"
+          onClick={() => window.dispatchEvent(new CustomEvent('mystudio-open-info'))}
+          title={t('About & Shortcuts')}
+          aria-label={t('About & Shortcuts')}
+          className="w-9 h-9 rounded-lg flex items-center justify-center text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-200/50 dark:hover:bg-[#252830] transition-colors cursor-pointer"
+        >
           <Info className="w-4 h-4" strokeWidth={1.75} />
         </button>
       </div>
@@ -154,7 +160,14 @@ export const MainLayout: React.FC<{
   const [isResizingRight, setIsResizingRight] = useState(false);
   const rightResizeRef = useRef<{ startX: number; startWidth: number } | null>(null);
   const [isScenesVisible, setIsScenesVisible] = useState(false);
+  const [showInfoModal, setShowInfoModal] = useState(false);
   const hideScenesTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    const onOpenInfo = () => setShowInfoModal(true);
+    window.addEventListener('mystudio-open-info', onOpenInfo);
+    return () => window.removeEventListener('mystudio-open-info', onOpenInfo);
+  }, []);
 
   useEffect(() => {
     if (!isResizingRight) return;
@@ -263,46 +276,19 @@ export const MainLayout: React.FC<{
         {/* Center Canvas Area (Preview + Controls + Scenes) */}
         <div className="flex-1 flex flex-col min-w-0 bg-slate-100 dark:bg-[#141518] relative overflow-hidden transition-colors">
 
-          {/* Main Preview */}
-          <main id="main-preview-area" className="flex-1 bg-[#F8FAFC] dark:bg-[#141518] flex flex-col min-h-0 min-w-0 relative overflow-hidden transition-colors">
+          {/* Main Preview with equal 16-20px gaps */}
+          <main id="main-preview-area" className="flex-1 bg-[#F8FAFC] dark:bg-[#141518] flex flex-col min-h-0 min-w-0 relative overflow-hidden p-4 md:p-5 transition-colors">
             {preview}
           </main>
 
-          {/* Bottom Action Controls (temporarily hidden for later edits) */}
-          {/* <div className="shrink-0 z-10">
+          {/* Fixed Bottom Action Controls */}
+          <div className="shrink-0 z-20">
             {controls}
-          </div> */}
+          </div>
 
-          {/* Reserved Blank Space for Bottom Scenes Carousel (auto-hide like Windows taskbar) */}
-          <div className="shrink-0 h-[104px] w-full relative overflow-hidden bg-[#F8FAFC] dark:bg-[#141518] transition-colors">
-            {/* Subtle bottom hover hint pill */}
-            <div
-              className={`absolute bottom-2 left-1/2 -translate-x-1/2 flex items-center gap-1.5 px-3 py-1 rounded-full bg-slate-200/80 dark:bg-[#23262B]/90 border border-slate-300/60 dark:border-[#2F333B] text-[10.5px] font-medium text-slate-500 dark:text-slate-400 pointer-events-none transition-all duration-200 ${
-                isScenesVisible ? 'opacity-0 translate-y-2' : 'opacity-75 translate-y-0'
-              }`}
-            >
-              <span className="w-5 h-0.5 rounded-full bg-slate-400 dark:bg-slate-500" />
-            </div>
-
-            {/* Bottom Hover Trigger Zone */}
-            <div
-              className="absolute bottom-0 left-0 right-0 h-4 z-30"
-              onMouseEnter={showScenes}
-              onMouseLeave={scheduleHideScenes}
-            />
-
-            {/* Sliding Scenes Carousel */}
-            <div
-              className={`absolute inset-0 z-30 w-full overflow-hidden transform transition-all duration-300 ease-out ${
-                isScenesVisible
-                  ? 'translate-y-0 opacity-100 pointer-events-auto shadow-[0_-4px_20px_rgba(0,0,0,0.12)]'
-                  : 'translate-y-full opacity-0 pointer-events-none'
-              }`}
-              onMouseEnter={showScenes}
-              onMouseLeave={scheduleHideScenes}
-            >
-              {scenes}
-            </div>
+          {/* Fixed Bottom Preset Thumbnails Strip */}
+          <div className="shrink-0 h-[100px] w-full relative overflow-hidden bg-[#eef3f7] dark:bg-[#1B1D21] transition-colors">
+            {scenes}
           </div>
 
         </div>
@@ -348,6 +334,40 @@ export const MainLayout: React.FC<{
         )}
 
       </div>
+
+      {showInfoModal && (
+        <div
+          className="fixed inset-0 z-[9999] bg-black/50 flex items-center justify-center p-4"
+          onClick={() => setShowInfoModal(false)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl bg-white dark:bg-[#1E2028] border border-slate-200 dark:border-[#2E323D] shadow-2xl p-5 text-slate-800 dark:text-slate-100"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between mb-3">
+              <h3 className="text-sm font-semibold">MyStudio — Studio Info & Shortcuts</h3>
+              <button
+                type="button"
+                onClick={() => setShowInfoModal(false)}
+                title="Close"
+                aria-label="Close"
+                className="px-2 py-1 rounded-lg text-xs text-slate-500 hover:bg-slate-100 dark:hover:bg-[#2A2D37] cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+            <div className="text-xs text-slate-600 dark:text-slate-300 space-y-2">
+              <p>Live studio &amp; built-in video editor with local project persistence and backup.</p>
+              <div className="rounded-xl bg-slate-50 dark:bg-[#16181F] border border-slate-200 dark:border-[#2A2D34] p-3 space-y-1.5 font-mono text-[11px]">
+                <div className="flex justify-between"><span>Switch Presets</span><span>Bottom strip / AI</span></div>
+                <div className="flex justify-between"><span>Screen Picker</span><span>Bottom Screen button</span></div>
+                <div className="flex justify-between"><span>Virtual Background</span><span>Left rail → Background</span></div>
+                <div className="flex justify-between"><span>MyStudio AI</span><span>Top bar AI button</span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

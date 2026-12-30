@@ -20,10 +20,10 @@ import {
 import { createFrameExtractor } from '../electron/editorThumbs';
 
 const FFMPEG_BIN = [
-  path.resolve(process.cwd(), 'resources/ffmpeg/bin/ffmpeg.exe'),
-  path.resolve(__dirname, '../../../../resources/ffmpeg/bin/ffmpeg.exe'),
-  path.resolve(__dirname, '../resources/ffmpeg/bin/ffmpeg.exe'),
-].find((p) => fs.existsSync(p)) ?? path.resolve(process.cwd(), 'resources/ffmpeg/bin/ffmpeg.exe');
+  path.resolve(process.cwd(), `resources/ffmpeg/bin/${process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'}`),
+  path.resolve(__dirname, `../../../../resources/ffmpeg/bin/${process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'}`),
+  path.resolve(__dirname, `../resources/ffmpeg/bin/${process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'}`),
+].find((p) => fs.existsSync(p)) ?? path.resolve(process.cwd(), `resources/ffmpeg/bin/${process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'}`);
 const HAS_FFMPEG = fs.existsSync(FFMPEG_BIN);
 
 function makeClip(overrides: Partial<TimelineClip> = {}): TimelineClip {

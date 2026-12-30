@@ -1,5 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useScenes } from '../../context/SceneContext';
+import { resolveCameraDevice, isPermissionError, getFileBaseName, type SourceStatusInfo } from '../../utils/sourceRecovery';
+import { TvStaticCanvas } from '../common/TvStaticCanvas';
+import { acquireCameraThumbnailVideo } from '../../utils/thumbnailStreamPool';
 import { useTime } from '../../context/TimeContext';
 import { useLanguage } from '../../context/LanguageContext';
 import { drawLowerThird } from '../effects/LowerThirdRenderer';
@@ -8,6 +11,7 @@ import { drawCameraWithAiEnhancements, drawLiveCaptionsOnCanvas } from '../../ai
 import {
   AI_VISUAL_EVENT,
   getAiVisualSettings,
+  getAiVisualSettingsForScene,
   updateAiVisualSettings,
   type AiVisualSettings,
 } from '../../ai/aiVisualState';
@@ -73,51 +77,9 @@ const getPreviewStaticFrames = (): HTMLCanvasElement[] | null => {
   return cachedPreviewStaticFrames;
 };
 
-const drawAnimatedStaticBackground = (ctx: CanvasRenderingContext2D, now: number) => {
-  const frames = getPreviewStaticFrames();
-  if (!frames || frames.length === 0) {
-    ctx.fillStyle = '#222528';
-    ctx.fillRect(0, 0, 1920, 1080);
-    return;
-  }
-
-  // Flip noise frames smoothly (~22 fps) for TV snow blink + scroll gently top-to-bottom
-  const frameIdx = Math.floor(now / 45) % frames.length;
-  const staticFrame = frames[frameIdx];
-  const scrollY = (now * 0.16) % 1080;
-
-  ctx.save();
-  ctx.beginPath();
-  ctx.rect(0, 0, 1920, 1080);
-  ctx.clip();
-
-  ctx.imageSmoothingEnabled = false;
-  ctx.drawImage(staticFrame, 0, scrollY - 1080, 1920, 1080);
-  ctx.drawImage(staticFrame, 0, scrollY, 1920, 1080);
-
-  // Rolling top-to-bottom analog TV hum/scan interference bands
-  const bandY1 = ((now * 0.18) % 1480) - 260;
-  const bandH1 = 260;
-  const bandGrad1 = ctx.createLinearGradient(0, bandY1, 0, bandY1 + bandH1);
-  bandGrad1.addColorStop(0, 'rgba(0, 0, 0, 0)');
-  bandGrad1.addColorStop(0.32, 'rgba(0, 0, 0, 0.20)');
-  bandGrad1.addColorStop(0.55, 'rgba(255, 255, 255, 0.04)');
-  bandGrad1.addColorStop(0.78, 'rgba(0, 0, 0, 0.22)');
-  bandGrad1.addColorStop(1, 'rgba(0, 0, 0, 0)');
-  ctx.fillStyle = bandGrad1;
-  ctx.fillRect(0, bandY1, 1920, bandH1);
-
-  const bandY2 = ((now * 0.36 + 520) % 1340) - 140;
-  const bandH2 = 110;
-  const bandGrad2 = ctx.createLinearGradient(0, bandY2, 0, bandY2 + bandH2);
-  bandGrad2.addColorStop(0, 'rgba(255, 255, 255, 0)');
-  bandGrad2.addColorStop(0.45, 'rgba(255, 255, 255, 0.055)');
-  bandGrad2.addColorStop(0.75, 'rgba(0, 0, 0, 0.16)');
-  bandGrad2.addColorStop(1, 'rgba(0, 0, 0, 0)');
-  ctx.fillStyle = bandGrad2;
-  ctx.fillRect(0, bandY2, 1920, bandH2);
-
-  ctx.restore();
+const drawAnimatedStaticBackground = (ctx: CanvasRenderingContext2D, _now: number) => {
+  ctx.fillStyle = '#0E1117';
+  ctx.fillRect(0, 0, 1920, 1080);
 };
 
 const drawEmptyPreviewOverlay = (ctx: CanvasRenderingContext2D, showWatermark: boolean) => {
@@ -219,9 +181,15 @@ const formatVideoTime = (sec: number) => {
 // The canvas will now dynamically resize to its physical container dimensions
 
 export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
-  const { activeScene, dispatch } = useScenes();
+  const { state: sceneState, activeScene, dispatch } = useScenes();
   const { t } = useLanguage();
-  const { state: timeState, setClockPos, setStopwatchPos, setTimerPos } = useTime();
+  const { state: timeState, getTimeStateForScene, setClockPos, setStopwatchPos, setTimerPos } = useTime();
+  const sceneStateRef = useRef(sceneState);
+  sceneStateRef.current = sceneState;
+  const getTimeStateForSceneRef = useRef(getTimeStateForScene);
+  getTimeStateForSceneRef.current = getTimeStateForScene;
+  const lastThumbRenderMsRef = useRef(0);
+  const lastThumbTickRef = useRef(0);
   const timeStateRef = useRef(timeState);
   useEffect(() => {
     timeStateRef.current = timeState;
@@ -242,6 +210,7 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
   
   // Track currently active IPC streams to avoid duplicate starts/stops
   const activeStreams = useRef<Set<string>>(new Set());
+  const sharedCamReleaseRef = useRef<Record<string, () => void>>({});
 
   // Interaction State
   // Interaction State
@@ -257,6 +226,35 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
   const [editingWebUrl, setEditingWebUrl] = useState('');
   const [interactingWebId, setInteractingWebId] = useState<string | null>(null);
   const [, setVideoTick] = useState(0);
+  const [sourceStatuses, setSourceStatuses] = useState<Record<string, SourceStatusInfo>>({});
+  const sourceStatusesRef = useRef<Record<string, SourceStatusInfo>>({});
+  const [sourceRetryTick, setSourceRetryTick] = useState(0);
+
+  const setSourceStatus = useCallback((sourceId: string, info: SourceStatusInfo | null) => {
+    const prev = sourceStatusesRef.current[sourceId];
+    if (!info) {
+      if (!prev) return;
+      const next = { ...sourceStatusesRef.current };
+      delete next[sourceId];
+      sourceStatusesRef.current = next;
+      setSourceStatuses(next);
+      window.dispatchEvent(new CustomEvent('mystudio-source-status-changed', { detail: next }));
+      return;
+    }
+    if (
+      prev &&
+      prev.status === info.status &&
+      prev.message === info.message &&
+      prev.actionType === info.actionType &&
+      prev.fileName === info.fileName
+    ) {
+      return;
+    }
+    const next = { ...sourceStatusesRef.current, [sourceId]: info };
+    sourceStatusesRef.current = next;
+    setSourceStatuses(next);
+    window.dispatchEvent(new CustomEvent('mystudio-source-status-changed', { detail: next }));
+  }, []);
 
   useEffect(() => {
     if (!window.electronAPI?.onYouTubeFrame) return;
@@ -542,79 +540,207 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
           frameCache.current[sourceId] = queue.shift()!;
         }
       }
+      setSourceStatus(sourceId, null);
     } finally {
       decodeInFlightRef.current[sourceId] = false;
     }
   };
 
-  // 1. Manage Capture Streams based on active scene
+  // 1. Keep Capture Streams, Videos, Screens & PDFs alive across ALL presets
   useEffect(() => {
-    if (!activeScene) return;
+    if (!sceneState.scenes.length) return;
 
     const neededStreams = new Set<string>();
-    
-    // Start needed streams and load images
-    activeScene.sources.forEach(source => {
+
+    // Mute inactive preset videos so only the active preset plays sound
+    sceneState.scenes.forEach(scene => {
+      const isSceneActive = scene.id === activeScene?.id;
+      scene.sources.forEach(source => {
+        if (isVideoSource(source)) {
+          const cached = frameCache.current[source.id];
+          if (cached && cached instanceof HTMLVideoElement) {
+            cached.muted = !isSceneActive;
+          }
+        }
+      });
+    });
+
+    // Start needed streams and load images/PDFs for ALL scenes
+    sceneState.scenes.forEach(scene => {
+      const isSceneActive = scene.id === activeScene?.id;
+      scene.sources.forEach(source => {
+        const sceneId = scene.id;
       if (source.type === 'camera') {
         neededStreams.add(source.id);
         if (!activeStreams.current.has(source.id)) {
           activeStreams.current.add(source.id);
-          const startWebRtcCamera = () => {
-            const startStream = (c: MediaStreamConstraints) => {
-              return navigator.mediaDevices.getUserMedia(c).then(async stream => {
-                if (!activeStreams.current.has(source.id)) {
-                  stream.getTracks().forEach(t => t.stop());
-                  return;
+          const startCameraFlow = async () => {
+            let targetDeviceId = source.deviceId;
+            try {
+              const available = await window.electronAPI.getCameras();
+              if (available && available.length > 0) {
+                const resolved = resolveCameraDevice(
+                  source.deviceId,
+                  (source as any).deviceName || source.name,
+                  available
+                );
+                if (resolved.deviceId && resolved.deviceId !== source.deviceId) {
+                  targetDeviceId = resolved.deviceId;
+                  dispatch({
+                    type: 'UPDATE_SOURCE',
+                    payload: {
+                      sceneId,
+                      sourceId: source.id,
+                      updates: {
+                        deviceId: resolved.deviceId,
+                        ...(resolved.deviceName ? { deviceName: resolved.deviceName } : {}),
+                      } as any,
+                    },
+                  });
                 }
-                const shouldPause = isWindowHiddenRef.current && !generalSettingsRef.current.keepSources;
-                if (shouldPause) {
-                  stream.getVideoTracks().forEach(track => { track.enabled = false; });
+              }
+            } catch {
+              // ignore enumeration error and try saved deviceId
+            }
+
+            const startWebRtcCamera = () => {
+              // Use shared camera pool so switching presets never stops/restarts a camera used by another preset
+              const release = acquireCameraThumbnailVideo(targetDeviceId, (video) => {
+                if (!activeStreams.current.has(source.id)) return;
+                if (video) {
+                  frameCache.current[source.id] = video;
+                  setSourceStatus(source.id, null);
+                } else {
+                  navigator.mediaDevices.getUserMedia({
+                    audio: false,
+                    video: targetDeviceId ? { deviceId: { exact: targetDeviceId } } : true,
+                  }).catch((err) => {
+                    activeStreams.current.delete(source.id);
+                    if (isPermissionError(err)) {
+                      setSourceStatus(source.id, {
+                        status: 'permission_denied',
+                        message: `Camera permission needed (${source.name})`,
+                        actionType: 'open_camera_privacy',
+                      });
+                    } else {
+                      setSourceStatus(source.id, {
+                        status: 'unavailable',
+                        message: `Camera unavailable: ${source.name}`,
+                        actionType: 'retry',
+                      });
+                    }
+                  });
                 }
-                const video = document.createElement('video');
-                video.srcObject = stream;
-                video.muted = true;
-                video.playsInline = true;
-                if (!shouldPause) await video.play();
-                frameCache.current[source.id] = video;
               });
+              sharedCamReleaseRef.current[source.id] = release;
             };
-            const constraints: MediaStreamConstraints = {
-              audio: false,
-              video: source.deviceId ? { deviceId: { exact: source.deviceId } } : true
-            };
-            startStream(constraints).catch(() => {
-              startStream({ audio: false, video: true }).catch((err) => {
-                console.error(err);
-                activeStreams.current.delete(source.id);
-              });
+
+            window.electronAPI.startCamera(targetDeviceId, source.id).then(started => {
+              if (started) {
+                window.electronAPI.onVideoFrame(source.id, (buffer, width, height) => {
+                  decodeNativeFrame(source.id, buffer, width, height);
+                });
+                // Watchdog: if native engine delivers no frame within 2.5s, fall back to WebRTC
+                window.setTimeout(() => {
+                  if (activeStreams.current.has(source.id) && !frameCache.current[source.id]) {
+                    window.electronAPI.removeVideoFrameListener(source.id);
+                    window.electronAPI.stopCamera(source.id).catch(() => {});
+                    startWebRtcCamera();
+                  }
+                }, 2500);
+              } else {
+                startWebRtcCamera();
+              }
+            }).catch(() => {
+              startWebRtcCamera();
             });
           };
-
-          window.electronAPI.startCamera(source.deviceId, source.id).then(started => {
-            if (started) {
-              window.electronAPI.onVideoFrame(source.id, (buffer, width, height) => {
-                decodeNativeFrame(source.id, buffer, width, height);
-              });
-              // Watchdog: if native engine delivers no frame within 2.5s, fall back to WebRTC
-              window.setTimeout(() => {
-                if (activeStreams.current.has(source.id) && !frameCache.current[source.id]) {
-                  window.electronAPI.removeVideoFrameListener(source.id);
-                  window.electronAPI.stopCamera(source.id).catch(() => {});
-                  startWebRtcCamera();
-                }
-              }, 2500);
-            } else {
-              startWebRtcCamera();
-            }
-          }).catch(() => {
-            startWebRtcCamera();
-          });
+          startCameraFlow();
         }
       } else if (source.type === 'screen') {
         neededStreams.add(source.id);
         if (!activeStreams.current.has(source.id)) {
           activeStreams.current.add(source.id);
           const isWindowOrArea = source.captureMode === 'window' || source.captureMode === 'area';
+          const startWebRtcScreen = async () => {
+            try {
+              let stream: MediaStream | null = null;
+              let lastErr: unknown = null;
+              const targetLookupId = source.captureMode === 'window' && source.windowSourceId
+                ? source.windowSourceId
+                : source.displayId;
+              const screenSourceId = window.electronAPI.getScreenSourceId
+                ? await window.electronAPI.getScreenSourceId(targetLookupId).catch((e) => { lastErr = e; return null; })
+                : targetLookupId;
+              if (screenSourceId) {
+                try {
+                  const mandatory: any = {
+                    chromeMediaSource: 'desktop',
+                    chromeMediaSourceId: screenSourceId,
+                    maxWidth: 3840,
+                    maxHeight: 2160
+                  };
+                  if (source.captureMode !== 'window') {
+                    mandatory.minWidth = 1280;
+                    mandatory.minHeight = 720;
+                  }
+                  const constraints: any = {
+                    audio: false,
+                    video: { mandatory }
+                  };
+                  stream = await navigator.mediaDevices.getUserMedia(constraints);
+                } catch (e) {
+                  lastErr = e;
+                  console.warn('getUserMedia desktop capture failed, falling back to getDisplayMedia', e);
+                }
+              }
+              if (!stream && navigator.mediaDevices.getDisplayMedia) {
+                try {
+                  stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+                } catch (e) {
+                  lastErr = e;
+                }
+              }
+              if (stream) {
+                const video = document.createElement('video');
+                video.srcObject = stream;
+                video.muted = true;
+                video.playsInline = true;
+                await video.play();
+                frameCache.current[source.id] = video;
+                setSourceStatus(source.id, null);
+              } else {
+                activeStreams.current.delete(source.id);
+                const permDenied = isPermissionError(lastErr) || (window.electronAPI?.platform === 'darwin' && !screenSourceId);
+                setSourceStatus(source.id, permDenied
+                  ? {
+                      status: 'permission_denied',
+                      message: 'Screen Recording permission needed',
+                      actionType: 'open_screen_privacy',
+                    }
+                  : {
+                      status: 'unavailable',
+                      message: `Screen source unavailable (${source.name})`,
+                      actionType: 'retry',
+                    });
+              }
+            } catch (err) {
+              console.error('Screen capture WebRTC fallback error:', err);
+              activeStreams.current.delete(source.id);
+              setSourceStatus(source.id, isPermissionError(err)
+                ? {
+                    status: 'permission_denied',
+                    message: 'Screen Recording permission needed',
+                    actionType: 'open_screen_privacy',
+                  }
+                : {
+                    status: 'unavailable',
+                    message: `Screen source unavailable (${source.name})`,
+                    actionType: 'retry',
+                  });
+            }
+          };
+
           const startNative = isWindowOrArea
             ? Promise.resolve(false)
             : window.electronAPI.startScreen(source.displayId, source.id);
@@ -623,123 +749,168 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
               window.electronAPI.onVideoFrame(source.id, (buffer, width, height) => {
                 decodeNativeFrame(source.id, buffer, width, height);
               });
+              window.setTimeout(() => {
+                if (activeStreams.current.has(source.id) && !frameCache.current[source.id]) {
+                  window.electronAPI.removeVideoFrameListener(source.id);
+                  window.electronAPI.stopScreen(source.id).catch(() => {});
+                  startWebRtcScreen();
+                }
+              }, 2500);
             } else {
-              // WebRTC screen fallback (macOS or Windows when native C++ engine is absent)
-              try {
-                let stream: MediaStream | null = null;
-                const targetLookupId = source.captureMode === 'window' && source.windowSourceId
-                  ? source.windowSourceId
-                  : source.displayId;
-                const screenSourceId = window.electronAPI.getScreenSourceId
-                  ? await window.electronAPI.getScreenSourceId(targetLookupId)
-                  : targetLookupId;
-                if (screenSourceId) {
-                  try {
-                    const mandatory: any = {
-                      chromeMediaSource: 'desktop',
-                      chromeMediaSourceId: screenSourceId,
-                      maxWidth: 3840,
-                      maxHeight: 2160
-                    };
-                    if (source.captureMode !== 'window') {
-                      mandatory.minWidth = 1280;
-                      mandatory.minHeight = 720;
-                    }
-                    const constraints: any = {
-                      audio: false,
-                      video: { mandatory }
-                    };
-                    stream = await navigator.mediaDevices.getUserMedia(constraints);
-                  } catch (e) {
-                    console.warn('getUserMedia desktop capture failed, falling back to getDisplayMedia', e);
-                  }
-                }
-                if (!stream && navigator.mediaDevices.getDisplayMedia) {
-                  stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
-                }
-                if (stream) {
-                  const video = document.createElement('video');
-                  video.srcObject = stream;
-                  video.muted = true;
-                  video.playsInline = true;
-                  await video.play();
-                  frameCache.current[source.id] = video;
-                }
-              } catch (err) {
-                console.error('Screen capture WebRTC fallback error:', err);
-              }
+              startWebRtcScreen();
             }
-          }).catch(console.error);
+          }).catch(() => {
+            startWebRtcScreen();
+          });
         }
       } else if (source.type === 'powerpoint') {
         neededStreams.add(source.id);
         if (!activeStreams.current.has(source.id)) {
           activeStreams.current.add(source.id);
-          window.electronAPI.startPowerPoint(source.id, source.file!).then((windowId: string | null) => {
-            if (windowId) {
-              const attachStream = (stream: MediaStream) => {
-                const video = document.createElement('video');
-                video.srcObject = stream;
-                video.muted = true;
-                video.play();
-                frameCache.current[source.id] = video;
-              };
+          if (!source.file) {
+            activeStreams.current.delete(source.id);
+            setSourceStatus(source.id, {
+              status: 'missing',
+              message: `Missing file: ${source.name || 'Presentation'}`,
+              fileName: source.name || 'Presentation',
+              actionType: 'locate',
+            });
+          } else {
+            window.electronAPI.startPowerPoint(source.id, source.file).then((windowId: string | null) => {
+              if (windowId) {
+                const attachStream = (stream: MediaStream) => {
+                  const video = document.createElement('video');
+                  video.srcObject = stream;
+                  video.muted = true;
+                  video.play();
+                  frameCache.current[source.id] = video;
+                  setSourceStatus(source.id, null);
+                };
 
-              navigator.mediaDevices.getDisplayMedia({
-                audio: false,
-                video: {
-                  cursor: 'never',
-                  width: { ideal: 1920 },
-                  height: { ideal: 1080 }
-                } as any
-              }).then(attachStream).catch(() => {
-                navigator.mediaDevices.getUserMedia({
+                navigator.mediaDevices.getDisplayMedia({
                   audio: false,
                   video: {
-                    mandatory: {
-                      chromeMediaSource: 'desktop',
-                      chromeMediaSourceId: windowId,
-                      minWidth: 1280, maxWidth: 1920,
-                    minHeight: 720, maxHeight: 1080
-                  }
-                } as any
-              }).then(attachStream).catch((err) => {
-                console.error(err);
+                    cursor: 'never',
+                    width: { ideal: 1920 },
+                    height: { ideal: 1080 }
+                  } as any
+                }).then(attachStream).catch(() => {
+                  navigator.mediaDevices.getUserMedia({
+                    audio: false,
+                    video: {
+                      mandatory: {
+                        chromeMediaSource: 'desktop',
+                        chromeMediaSourceId: windowId,
+                        minWidth: 1280, maxWidth: 1920,
+                        minHeight: 720, maxHeight: 1080
+                      }
+                    } as any
+                  }).then(attachStream).catch((err) => {
+                    console.error(err);
+                    activeStreams.current.delete(source.id);
+                    setSourceStatus(source.id, {
+                      status: 'unavailable',
+                      message: `PowerPoint window unavailable (${getFileBaseName(source.file, source.name)})`,
+                      fileName: getFileBaseName(source.file, source.name),
+                      actionType: 'retry',
+                    });
+                  });
+                });
+              } else {
                 activeStreams.current.delete(source.id);
+                const fileName = getFileBaseName(source.file, source.name || 'Presentation');
+                setSourceStatus(source.id, {
+                  status: 'missing',
+                  message: `Missing file: ${fileName}`,
+                  fileName,
+                  actionType: 'locate',
+                });
+              }
+            }).catch((err) => {
+              console.error(err);
+              activeStreams.current.delete(source.id);
+              const fileName = getFileBaseName(source.file, source.name || 'Presentation');
+              setSourceStatus(source.id, {
+                status: 'missing',
+                message: `Missing file: ${fileName}`,
+                fileName,
+                actionType: 'locate',
               });
             });
-            } else {
-              activeStreams.current.delete(source.id);
-            }
-          }).catch((err) => {
-            console.error(err);
-            activeStreams.current.delete(source.id);
-          });
+          }
         }
       } else if (source.type === 'image') {
         neededStreams.add(source.id);
         if (!frameCache.current[source.id]) {
           const isVideo = /\.(mp4|webm|mov|m4v|mkv|avi)$/i.test(source.filePath || '');
-          if (isVideo) activeStreams.current.add(source.id);
-          window.electronAPI.readImageFile(source.filePath!).then(dataUrl => {
-            if (!dataUrl) return;
-            if (isVideo) {
-              const video = document.createElement('video');
-              video.src = dataUrl;
-              video.loop = true;
-              video.muted = false;
-              video.playsInline = true;
-              audioEngine.addMediaElementInput(source.id, video, 0, false, source.name || 'Video Source');
-              video.onloadeddata = () => {
-                video.play().catch(console.error);
-                frameCache.current[source.id] = video;
-              };
-            } else {
-              const img = new Image();
-              img.onload = () => { frameCache.current[source.id] = img; };
-              img.src = dataUrl;
-            }
-          });
+          const fileName = getFileBaseName(source.filePath, source.name || (isVideo ? 'Video' : 'Image'));
+          if (!source.filePath) {
+            setSourceStatus(source.id, {
+              status: 'missing',
+              message: `Missing file: ${fileName}`,
+              fileName,
+              actionType: 'locate',
+            });
+          } else {
+            if (isVideo) activeStreams.current.add(source.id);
+            window.electronAPI.readImageFile(source.filePath).then(dataUrl => {
+              if (!dataUrl) {
+                activeStreams.current.delete(source.id);
+                setSourceStatus(source.id, {
+                  status: 'missing',
+                  message: `Missing file: ${fileName}`,
+                  fileName,
+                  actionType: 'locate',
+                });
+                return;
+              }
+              if (isVideo) {
+                const video = document.createElement('video');
+                video.src = dataUrl;
+                video.loop = true;
+                video.muted = !isSceneActive;
+                video.playsInline = true;
+                audioEngine.addMediaElementInput(source.id, video, 0, false, source.name || 'Video Source');
+                video.onloadeddata = () => {
+                  video.play().catch(console.error);
+                  frameCache.current[source.id] = video;
+                  setSourceStatus(source.id, null);
+                };
+                video.onerror = () => {
+                  activeStreams.current.delete(source.id);
+                  setSourceStatus(source.id, {
+                    status: 'missing',
+                    message: `Missing file: ${fileName}`,
+                    fileName,
+                    actionType: 'locate',
+                  });
+                };
+              } else {
+                const img = new Image();
+                img.onload = () => {
+                  frameCache.current[source.id] = img;
+                  setSourceStatus(source.id, null);
+                };
+                img.onerror = () => {
+                  setSourceStatus(source.id, {
+                    status: 'missing',
+                    message: `Missing file: ${fileName}`,
+                    fileName,
+                    actionType: 'locate',
+                  });
+                };
+                img.src = dataUrl;
+              }
+            }).catch(() => {
+              activeStreams.current.delete(source.id);
+              setSourceStatus(source.id, {
+                status: 'missing',
+                message: `Missing file: ${fileName}`,
+                fileName,
+                actionType: 'locate',
+              });
+            });
+          }
         }
       } else if (source.type === 'youtube') {
         neededStreams.add(source.id);
@@ -785,7 +956,7 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
                 if (result) {
                   frameCache.current[cacheKey] = result.canvas;
                   if (source.totalPages !== result.totalPages) {
-                    dispatch({ type: 'UPDATE_SOURCE', payload: { sceneId: activeScene.id, sourceId: source.id, updates: { totalPages: result.totalPages } } });
+                    dispatch({ type: 'UPDATE_SOURCE', payload: { sceneId, sourceId: source.id, updates: { totalPages: result.totalPages } } });
                   }
                 } else {
                   delete frameCache.current[cacheKey];
@@ -796,21 +967,41 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
             };
 
             if (hasPdfCached(source.id)) {
+              setSourceStatus(source.id, null);
               loadPage(""); // Empty string is ignored by getPdfPageAsCanvas if already cached
             } else {
               window.electronAPI.readDocumentFile(source.file).then(base64Data => {
-                if (base64Data) loadPage(base64Data);
-                else delete frameCache.current[cacheKey];
+                if (base64Data) {
+                  setSourceStatus(source.id, null);
+                  loadPage(base64Data);
+                } else {
+                  delete frameCache.current[cacheKey];
+                  const fileName = getFileBaseName(source.file, source.name || 'PDF');
+                  setSourceStatus(source.id, {
+                    status: 'missing',
+                    message: `Missing file: ${fileName}`,
+                    fileName,
+                    actionType: 'locate',
+                  });
+                }
               }).catch(() => {
                 delete frameCache.current[cacheKey];
+                const fileName = getFileBaseName(source.file, source.name || 'PDF');
+                setSourceStatus(source.id, {
+                  status: 'missing',
+                  message: `Missing file: ${fileName}`,
+                  fileName,
+                  actionType: 'locate',
+                });
               });
             }
           }
         });
       }
+      });
     });
 
-    // Cleanup unused streams
+    // Cleanup unused streams (only when removed from ALL presets)
     activeStreams.current.forEach(sourceId => {
       if (!neededStreams.has(sourceId)) {
         window.electronAPI.removeVideoFrameListener(sourceId);
@@ -823,7 +1014,10 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
         if (cached && typeof ImageBitmap !== 'undefined' && cached instanceof ImageBitmap) {
           cached.close();
         }
-        if (cached && (cached as HTMLVideoElement).srcObject) {
+        if (sharedCamReleaseRef.current[sourceId]) {
+          sharedCamReleaseRef.current[sourceId]();
+          delete sharedCamReleaseRef.current[sourceId];
+        } else if (cached && (cached as HTMLVideoElement).srcObject) {
           try {
             const stream = (cached as HTMLVideoElement).srcObject as MediaStream;
             stream.getTracks().forEach(track => track.stop());
@@ -840,7 +1034,7 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
       }
     });
 
-  }, [activeScene?.id, activeScene?.sources]); // Re-evaluate when sources change
+  }, [sceneState.scenes, activeScene?.id, sourceRetryTick]); // Keep all presets alive across switches
 
   // Sync Layout to Native Engine for Recording
   useEffect(() => {
@@ -1098,43 +1292,18 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
     let animationId: number;
     let backgroundTimerId: ReturnType<typeof setInterval> | null = null;
     
-    const renderFrame = () => {
-      if (!canvasRef.current || !activeScene) return;
+    const renderSceneToContext = (
+      targetScene: typeof activeScene,
+      ctx: CanvasRenderingContext2D,
+      physicalWidth: number,
+      physicalHeight: number,
+      dt: number,
+      now: number,
+      isThumbnail: boolean
+    ) => {
+      if (!targetScene || physicalWidth <= 0 || physicalHeight <= 0) return;
 
-      // Promote next staged back-buffer frame per source when Double/Triple Buffering is active
-      if (generalSettingsRef.current.hwBufferMode !== 'Single Buffer') {
-        Object.keys(frameQueueRef.current).forEach((sid) => {
-          const queue = frameQueueRef.current[sid];
-          if (queue && queue.length > 0) {
-            const nextBmp = queue.shift()!;
-            const prev = frameCache.current[sid];
-            if (prev && typeof ImageBitmap !== 'undefined' && prev instanceof ImageBitmap) {
-              prev.close();
-            }
-            frameCache.current[sid] = nextBmp;
-          }
-        });
-      }
-
-      const now = performance.now();
-      const dt = (now - lastTimeRef.current) / 1000;
-      lastTimeRef.current = now;
-
-      const canvas = canvasRef.current;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) return;
-
-      const rect = canvas.getBoundingClientRect();
-      const physicalWidth = rect.width;
-      const physicalHeight = rect.height;
-
-      if (canvas.width !== physicalWidth) canvas.width = physicalWidth;
-      if (canvas.height !== physicalHeight) canvas.height = physicalHeight;
-
-      if (physicalWidth <= 0 || physicalHeight <= 0) return;
-
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-
+      ctx.clearRect(0, 0, physicalWidth, physicalHeight);
       ctx.save();
 
       // --- Coordinate Space Setup (1920x1080) ---
@@ -1147,18 +1316,12 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
       ctx.translate(offsetX, offsetY);
       ctx.scale(scale, scale);
 
-      // Draw the virtual 1920x1080 bounding box background with animated TV static snow
+      // Clean dark background (never draws empty-state grain/text/+ onto canvas)
       drawAnimatedStaticBackground(ctx, now);
 
-      const hasPrimaryVisibleSource = activeScene.sources.some(
+      const hasPrimaryVisibleSource = targetScene.sources.some(
         s => s.visible && s.type !== 'lower-third'
       );
-      const hasVisibleLowerThird = activeScene.sources.some(
-        s => s.visible && s.type === 'lower-third'
-      );
-      if (!hasPrimaryVisibleSource) {
-        drawEmptyPreviewOverlay(ctx, !hasVisibleLowerThird && generalSettingsRef.current.showLogo);
-      }
 
       // --- Phase 1: Draw clipped sources ---
       ctx.save();
@@ -1166,7 +1329,7 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
       ctx.rect(0, 0, 1920, 1080);
       ctx.clip();
 
-      const sortedSources = [...activeScene.sources].sort((a, b) => a.type === 'lower-third' && b.type !== 'lower-third' ? 1 : (a.type !== 'lower-third' && b.type === 'lower-third' ? -1 : a.zIndex - b.zIndex));
+      const sortedSources = [...targetScene.sources].sort((a, b) => a.type === 'lower-third' && b.type !== 'lower-third' ? 1 : (a.type !== 'lower-third' && b.type === 'lower-third' ? -1 : a.zIndex - b.zIndex));
       const clampedDt = Math.min(Math.max(dt, 0.001), 0.05);
       const LT_ANIM_DURATION = 0.9; // seconds for smooth ON/OFF animation
 
@@ -1400,7 +1563,8 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
               
               if (sw > 0 && sh > 0) {
                 if (source.type === 'camera') {
-                  drawCameraWithAiEnhancements(ctx, source.id, frame, sx, sy, sw, sh, x, y, w, h, zoom, Boolean(source.flipX), Boolean(source.flipY), (source as any).chromaMaskStrokes);
+                  const sceneAi = getAiVisualSettingsForScene(targetScene.id);
+                  drawCameraWithAiEnhancements(ctx, source.id, frame, sx, sy, sw, sh, x, y, w, h, zoom, Boolean(source.flipX), Boolean(source.flipY), (source as any).chromaMaskStrokes, sceneAi);
                 } else if (zoom !== 1) {
                   const drawW = w * zoom;
                   const drawH = h * zoom;
@@ -1419,7 +1583,8 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
               }
             }
           } else {
-            ctx.fillStyle = '#222';
+            const statusInfo = sourceStatusesRef.current[source.id];
+            ctx.fillStyle = '#14171F';
             ctx.fillRect(x, y, w, h);
             ctx.save();
             if (source.flipX || source.flipY) {
@@ -1428,12 +1593,19 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
               if (source.flipY) ctx.scale(1, -1);
               ctx.translate(-cx, -cy);
             }
-            ctx.fillStyle = '#777';
-            ctx.font = '24px Arial';
-            ctx.fillText('Loading...', x + 20, y + 40);
+            ctx.fillStyle = statusInfo ? '#94A3B8' : '#64748B';
+            ctx.font = '500 22px -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif';
+            ctx.fillText(statusInfo ? statusInfo.message : 'Connecting...', x + 24, y + 42);
             ctx.restore();
           }
         } 
+        else if ((source as any).type === 'color') {
+          ctx.save();
+          ctx.globalAlpha = source.opacity ?? 1;
+          ctx.fillStyle = (source as any).color || '#1E293B';
+          ctx.fillRect(x, y, w, h);
+          ctx.restore();
+        }
         else if (source.type === 'text') {
           const txtSrc = source as any;
           if (!txtSrc.text) {
@@ -1814,22 +1986,23 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
       });
 
       // Draw Time Overlays (Clock, Stopwatch, Timer)
-      if (timeStateRef.current) {
-        drawTimeOverlays(ctx, timeStateRef.current, 1920, 1080);
+      const sceneTime = getTimeStateForSceneRef.current(targetScene.id);
+      if (sceneTime) {
+        drawTimeOverlays(ctx, sceneTime, 1920, 1080, !isThumbnail);
       }
 
       // Draw Live AI Captions (when enabled & burn-in active)
       drawLiveCaptionsOnCanvas(ctx, 1920, 1080);
 
-      if (hasPrimaryVisibleSource && generalSettingsRef.current.showLogo) {
+      if (!isThumbnail && hasPrimaryVisibleSource && generalSettingsRef.current.showLogo) {
         drawCornerLogoWatermark(ctx);
       }
 
       ctx.restore(); // End clipping
 
-      // Phase 2: Draw UI Overlays (Handles)
-      if (selectedSourceId) {
-        const selectedSource = activeScene.sources.find(s => s.id === selectedSourceId);
+      // Phase 2: Draw UI Overlays (Handles) only on the main preview
+      if (!isThumbnail && selectedSourceId) {
+        const selectedSource = targetScene.sources.find(s => s.id === selectedSourceId);
         if (selectedSource && selectedSource.visible && !selectedSource.locked && 
             selectedSource.type !== 'lower-third' && 
             selectedSource.type !== 'draw' && 
@@ -1883,6 +2056,61 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
       }
 
       ctx.restore(); // Restore root transform
+    };
+
+    const renderFrame = () => {
+      if (!canvasRef.current || !activeScene) return;
+
+      // Promote next staged back-buffer frame per source when Double/Triple Buffering is active
+      if (generalSettingsRef.current.hwBufferMode !== 'Single Buffer') {
+        Object.keys(frameQueueRef.current).forEach((sid) => {
+          const queue = frameQueueRef.current[sid];
+          if (queue && queue.length > 0) {
+            const nextBmp = queue.shift()!;
+            const prev = frameCache.current[sid];
+            if (prev && typeof ImageBitmap !== 'undefined' && prev instanceof ImageBitmap) {
+              prev.close();
+            }
+            frameCache.current[sid] = nextBmp;
+          }
+        });
+      }
+
+      const now = performance.now();
+      const dt = (now - lastTimeRef.current) / 1000;
+      lastTimeRef.current = now;
+
+      const canvas = canvasRef.current;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+
+      const rect = canvas.getBoundingClientRect();
+      const physicalWidth = rect.width;
+      const physicalHeight = rect.height;
+
+      if (canvas.width !== physicalWidth) canvas.width = physicalWidth;
+      if (canvas.height !== physicalHeight) canvas.height = physicalHeight;
+
+      if (physicalWidth > 0 && physicalHeight > 0) {
+        renderSceneToContext(activeScene, ctx, physicalWidth, physicalHeight, dt, now, false);
+      }
+
+      // Render ALL preset boxes using the EXACT SAME renderSceneToContext at ~10 fps (or ~4 fps if busy)
+      const thumbInterval = lastThumbRenderMsRef.current > 12 ? 250 : 100;
+      if (now - lastThumbTickRef.current >= thumbInterval) {
+        lastThumbTickRef.current = now;
+        const tStart = performance.now();
+        for (const scene of sceneStateRef.current.scenes) {
+          const thumbCanvas = document.querySelector<HTMLCanvasElement>(`canvas[data-preset-canvas="${scene.id}"]`);
+          if (!thumbCanvas) continue;
+          const thumbCtx = thumbCanvas.getContext('2d');
+          if (!thumbCtx) continue;
+          if (thumbCanvas.width !== 320) thumbCanvas.width = 320;
+          if (thumbCanvas.height !== 180) thumbCanvas.height = 180;
+          renderSceneToContext(scene, thumbCtx, 320, 180, dt, now, true);
+        }
+        lastThumbRenderMsRef.current = performance.now() - tStart;
+      }
     };
 
     const rafLoop = () => {
@@ -2710,26 +2938,171 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
     });
   };
 
+  const previewWrapRef = useRef<HTMLDivElement>(null);
+  const [previewBoxSize, setPreviewBoxSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
+
+  useEffect(() => {
+    const el = previewWrapRef.current;
+    if (!el) return;
+    const updateSize = () => {
+      const r = el.getBoundingClientRect();
+      if (r.width <= 0 || r.height <= 0) return;
+      const fitW = Math.floor(Math.min(r.width, r.height * (16 / 9)));
+      const fitH = Math.floor(fitW * (9 / 16));
+      setPreviewBoxSize((prev) => (prev.w === fitW && prev.h === fitH ? prev : { w: fitW, h: fitH }));
+    };
+    updateSize();
+    const ro = new ResizeObserver(updateSize);
+    ro.observe(el);
+    window.addEventListener('resize', updateSize);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener('resize', updateSize);
+    };
+  }, []);
+
   return (
     <div 
-      className="flex-1 min-w-0 min-h-0 bg-transparent relative overflow-hidden flex items-center justify-center"
+      ref={previewWrapRef}
+      className="flex-1 min-w-0 min-h-0 w-full h-full bg-transparent relative overflow-hidden flex items-center justify-center"
       style={{ cursor: cursorStyle }}
       onWheel={handleWheel}
       onMouseMove={handleMouseMove}
       onMouseUp={handleMouseUp}
       onMouseLeave={handleMouseLeave}
     >
-      <canvas
-        id="main-preview-canvas"
-        ref={canvasRef}
-        className="w-full h-full object-contain"
-        onContextMenu={(e) => {
-          e.preventDefault();
-          window.dispatchEvent(new CustomEvent('open-source-menu', { detail: { x: e.clientX, y: e.clientY } }));
-        }}
-        onMouseDown={handleMouseDown}
-        onDoubleClick={handleDoubleClick}
-      />
+      <div
+        className="relative rounded-xl overflow-hidden bg-[#0E1117] ring-1 ring-slate-200/80 dark:ring-[#2A2D34] shadow-sm shrink-0"
+        style={
+          previewBoxSize.w > 0 && previewBoxSize.h > 0
+            ? { width: `${previewBoxSize.w}px`, height: `${previewBoxSize.h}px` }
+            : { width: '100%', aspectRatio: '16 / 9', maxHeight: '100%' }
+        }
+      >
+        <canvas
+          id="main-preview-canvas"
+          ref={canvasRef}
+          className="w-full h-full block"
+          onContextMenu={(e) => {
+            e.preventDefault();
+            window.dispatchEvent(new CustomEvent('open-source-menu', { detail: { x: e.clientX, y: e.clientY } }));
+          }}
+          onMouseDown={handleMouseDown}
+          onDoubleClick={handleDoubleClick}
+        />
+      </div>
+
+      {/* Empty Preset On-Screen TV Static Overlay (never drawn onto recording/streaming/snapshot canvas) */}
+      {activeScene && !activeScene.sources.some((s) => s.visible) && (
+        <div
+          data-testid="empty-preview-overlay"
+          className="absolute inset-0 z-10 overflow-hidden rounded-xl pointer-events-none select-none"
+        >
+          <TvStaticCanvas
+            width={480}
+            height={270}
+            data-testid="empty-preview-static"
+            className="w-full h-full block"
+          />
+        </div>
+      )}
+
+      {/* Source Error / Permission / Missing File Overlay */}
+      {activeScene && (() => {
+        const failedSources = activeScene.sources.filter(
+          (s) => s.visible && sourceStatuses[s.id] && sourceStatuses[s.id].status !== 'loading'
+        );
+        if (failedSources.length === 0) return null;
+        return (
+          <div
+            data-testid="source-status-overlay"
+            className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 pointer-events-none p-4"
+          >
+            {failedSources.map((src) => {
+              const info = sourceStatuses[src.id];
+              return (
+                <div
+                  key={src.id}
+                  className="pointer-events-auto max-w-sm w-full rounded-xl bg-[#181B22]/95 border border-slate-700/80 shadow-xl px-4 py-3 text-slate-100 flex flex-col gap-2"
+                >
+                  <div className="text-xs font-semibold text-slate-200 truncate">{src.name}</div>
+                  <div className="text-xs text-slate-400">{info.message}</div>
+                  <div className="flex items-center gap-2 pt-1">
+                    {info.actionType === 'open_screen_privacy' && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          window.electronAPI?.openExternal?.(
+                            'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture'
+                          )
+                        }
+                        className="px-2.5 py-1 rounded-lg bg-[#00C4CC] text-[#0B1220] text-xs font-semibold hover:opacity-90 cursor-pointer"
+                      >
+                        {t('Open Privacy Settings')}
+                      </button>
+                    )}
+                    {info.actionType === 'open_camera_privacy' && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          window.electronAPI?.openExternal?.(
+                            'x-apple.systempreferences:com.apple.preference.security?Privacy_Camera'
+                          )
+                        }
+                        className="px-2.5 py-1 rounded-lg bg-[#00C4CC] text-[#0B1220] text-xs font-semibold hover:opacity-90 cursor-pointer"
+                      >
+                        {t('Open Privacy Settings')}
+                      </button>
+                    )}
+                    {info.actionType === 'locate' && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          let picked: string | null = null;
+                          if (src.type === 'pdf') {
+                            picked = await window.electronAPI.selectDocumentFile();
+                          } else if (src.type === 'powerpoint') {
+                            picked = await window.electronAPI.selectPowerPointFile();
+                          } else if (src.type === 'image') {
+                            picked = await window.electronAPI.selectImageFile();
+                          }
+                          if (picked) {
+                            const updates: any =
+                              src.type === 'image' ? { filePath: picked } : { file: picked };
+                            dispatch({
+                              type: 'UPDATE_SOURCE',
+                              payload: { sceneId: activeScene.id, sourceId: src.id, updates },
+                            });
+                            activeStreams.current.delete(src.id);
+                            delete frameCache.current[src.id];
+                            setSourceStatus(src.id, null);
+                            setSourceRetryTick((n) => n + 1);
+                          }
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-[#00C4CC] text-[#0B1220] text-xs font-semibold hover:opacity-90 cursor-pointer"
+                      >
+                        {t('Locate')}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        activeStreams.current.delete(src.id);
+                        delete frameCache.current[src.id];
+                        setSourceStatus(src.id, null);
+                        setSourceRetryTick((n) => n + 1);
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-slate-700/80 text-slate-200 text-xs font-medium hover:bg-slate-600 cursor-pointer"
+                    >
+                      {t('Retry')}
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        );
+      })()}
 
       {/* Chroma Key Correction Brush Cursor Outline */}
       {chromaCursor && aiVisual.virtualBgEnabled && aiVisual.virtualBgMode === 'chroma' && aiVisual.chromaBrushActive && (

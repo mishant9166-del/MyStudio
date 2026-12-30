@@ -2,24 +2,159 @@ import { useState, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { useRecording } from '../../context/RecordingContext';
 import { useStreaming } from '../../context/StreamingContext';
-import { useVirtualCamera } from '../../context/VirtualCameraContext';
-import { MoreVertical, ListVideo, Video, Radio, Camera, MicOff, Maximize, Grid2X2, MonitorOff, Settings } from 'lucide-react';
+import { useAudio } from '../../context/AudioContext';
+import { useScenes } from '../../context/SceneContext';
+import { Video, Radio, Camera, Mic, MicOff, Monitor, PlusSquare, Volume2, VolumeX, Maximize, Settings } from 'lucide-react';
 import { StreamConfigModal } from '../streaming/StreamConfigModal';
 import { useLanguage } from '../../context/LanguageContext';
+import type { SidebarTab } from '../layout/MainLayout';
+
+import { v4 as uuidv4 } from 'uuid';
+import type { DisplayDevice } from '../../../../../shared/types';
 
 const SHUTTER_AUDIO = new Audio('/mixkit-camera-shutter-hard-click-1430.wav');
 
-export const Controls = ({ onOpenSettings }: { onOpenSettings: () => void }) => {
+export const Controls = ({
+  onOpenSettings,
+  onOpenSidebarTab,
+}: {
+  onOpenSettings: () => void;
+  onOpenSidebarTab?: (tab: SidebarTab) => void;
+}) => {
   const { t } = useLanguage();
   const { isRecording, isPaused, isSaving, recordingTime, startRecording, stopRecording, pauseRecording, resumeRecording } = useRecording();
-  const { isStreaming, startStreaming, stopStreaming } = useStreaming();
-  const { isVCamActive, startVirtualCamera, stopVirtualCamera } = useVirtualCamera();
+  const { isStreaming } = useStreaming();
+  const { state: audioState, dispatch: audioDispatch } = useAudio();
+  const { activeScene, dispatch: sceneDispatch } = useScenes();
 
-  const [showDisplayMenu, setShowDisplayMenu] = useState(false);
   const [showStreamingModal, setShowStreamingModal] = useState(false);
+  const [showScreenPicker, setShowScreenPicker] = useState(false);
+  const [screenDisplays, setScreenDisplays] = useState<DisplayDevice[]>([]);
+  const [screenWindows, setScreenWindows] = useState<Array<{ id: string; name: string }>>([]);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [countdown, setCountdown] = useState<number | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+
+  const hasVisibleCamera = Boolean(activeScene?.sources?.some((s) => s.type === 'camera' && s.visible));
+  const micSources = audioState.sources.filter((s) => s.type === 'mic');
+  const allMicsMuted = micSources.length > 0 && micSources.every((s) => s.muted);
+
+  const handleToggleCamera = () => {
+    const cam = activeScene?.sources?.find((s) => s.type === 'camera');
+    if (cam && activeScene) {
+      sceneDispatch({
+        type: 'UPDATE_SOURCE',
+        payload: { sceneId: activeScene.id, sourceId: cam.id, updates: { visible: !cam.visible } },
+      });
+    } else {
+      onOpenSidebarTab?.('sources');
+    }
+  };
+
+  const handleToggleMic = () => {
+    if (micSources.length > 0) {
+      const nextMuted = !allMicsMuted;
+      micSources.forEach((m) => {
+        audioDispatch({ type: 'SET_MUTE', payload: { sourceId: m.id, muted: nextMuted } });
+      });
+    } else {
+      onOpenSidebarTab?.('audio');
+    }
+  };
+
+  const handleScreenShare = () => {
+    setShowScreenPicker((prev) => {
+      const next = !prev;
+      if (next) {
+        window.electronAPI?.getDisplays?.().then(setScreenDisplays).catch(() => {});
+        window.electronAPI?.listWindows?.().then(setScreenWindows).catch(() => {});
+      }
+      return next;
+    });
+  };
+
+  const handlePickDisplay = (device: DisplayDevice) => {
+    if (!activeScene) return;
+    sceneDispatch({
+      type: 'ADD_SOURCE',
+      payload: {
+        sceneId: activeScene.id,
+        source: {
+          id: uuidv4(),
+          type: 'screen',
+          name: device.name,
+          displayId: device.id,
+          captureMode: 'display',
+          visible: true,
+          locked: false,
+          zIndex: activeScene.sources.length,
+          opacity: 1,
+          transform: { x: 0, y: 0, width: 1920, height: 1080, rotation: 0 },
+          crop: { left: 0, right: 0, top: 0, bottom: 0 },
+        },
+      },
+    });
+    setShowScreenPicker(false);
+  };
+
+  const handlePickWindow = (win: { id: string; name: string }) => {
+    if (!activeScene) return;
+    sceneDispatch({
+      type: 'ADD_SOURCE',
+      payload: {
+        sceneId: activeScene.id,
+        source: {
+          id: uuidv4(),
+          type: 'screen',
+          name: win.name,
+          displayId: win.id,
+          captureMode: 'window',
+          windowSourceId: win.id,
+          visible: true,
+          locked: false,
+          zIndex: activeScene.sources.length,
+          opacity: 1,
+          transform: { x: 0, y: 0, width: 1920, height: 1080, rotation: 0 },
+          crop: { left: 0, right: 0, top: 0, bottom: 0 },
+        },
+      },
+    });
+    setShowScreenPicker(false);
+  };
+
+  const handlePickScreenArea = async () => {
+    setShowScreenPicker(false);
+    const res = await window.electronAPI?.selectScreenArea?.();
+    if (!res || !activeScene) return;
+    sceneDispatch({
+      type: 'ADD_SOURCE',
+      payload: {
+        sceneId: activeScene.id,
+        source: {
+          id: uuidv4(),
+          type: 'screen',
+          name: `Custom Area (${res.widthPx}×${res.heightPx})`,
+          displayId: res.displayId,
+          captureMode: 'area',
+          areaNorm: res.areaNorm,
+          visible: true,
+          locked: false,
+          zIndex: activeScene.sources.length,
+          opacity: 1,
+          transform: { x: 0, y: 0, width: 1920, height: 1080, rotation: 0 },
+          crop: { left: 0, right: 0, top: 0, bottom: 0 },
+        },
+      },
+    });
+  };
+
+  const handleAddSource = () => {
+    onOpenSidebarTab?.('sources');
+  };
+
+  const handleMuteAll = () => {
+    audioDispatch({ type: 'SET_GLOBAL_SOUND', payload: !audioState.globalSound });
+  };
 
   const handleTakeSnapshot = () => {
     const delayStr = localStorage.getItem('mystudio_shutter_delay') || '0';
@@ -47,15 +182,12 @@ export const Controls = ({ onOpenSettings }: { onOpenSettings: () => void }) => 
     const playSound = localStorage.getItem('mystudio_shutter_sound') !== 'false';
     if (playSound) {
       SHUTTER_AUDIO.currentTime = 0;
-      SHUTTER_AUDIO.play().catch(e => console.error("Audio play failed:", e));
+      SHUTTER_AUDIO.play().catch((e) => console.error('Audio play failed:', e));
     }
 
-    // Dispatch event to PreviewArea.tsx so it renders the animation correctly within the letterboxed canvas bounds
     window.dispatchEvent(new CustomEvent('play-shutter-animation'));
 
     const prefix = localStorage.getItem('mystudio_snapshot_prefix') || 'My Snapshot';
-
-    // Save actual image file
     const canvas = document.getElementById('main-preview-canvas') as HTMLCanvasElement;
     if (canvas) {
       const dataUrl = canvas.toDataURL('image/png');
@@ -84,7 +216,7 @@ export const Controls = ({ onOpenSettings }: { onOpenSettings: () => void }) => 
             window.dispatchEvent(new CustomEvent('snapshot-taken'));
           }
         } catch (e: any) {
-          console.error("Failed to save snapshot via IPC:", e);
+          console.error('Failed to save snapshot via IPC:', e);
         }
       }
     }
@@ -93,16 +225,31 @@ export const Controls = ({ onOpenSettings }: { onOpenSettings: () => void }) => 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
       if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
-        setShowDisplayMenu(false);
+        setShowScreenPicker(false);
       }
     };
+    const handleRemoteSnapshot = () => {
+      handleTakeSnapshot();
+    };
+    window.addEventListener('mystudio-take-snapshot', handleRemoteSnapshot);
     document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
+    return () => {
+      window.removeEventListener('mystudio-take-snapshot', handleRemoteSnapshot);
+      document.removeEventListener('mousedown', handleClickOutside);
+    };
   }, []);
+
+  const iconBtnClass = (active = false, danger = false) =>
+    `h-8 px-2.5 rounded-lg flex items-center gap-1.5 text-xs font-medium transition-colors cursor-pointer shrink-0 ${
+      danger
+        ? 'bg-red-500/10 text-red-600 dark:text-red-400 hover:bg-red-500/20'
+        : active
+          ? 'bg-indigo-50 text-indigo-600 dark:bg-cyan-500/15 dark:text-[#00C4CC]'
+          : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#252830]'
+    }`;
 
   return (
     <>
-      {/* Countdown Overlay */}
       {countdown !== null && document.getElementById('main-preview-area') && createPortal(
         <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-[9999]">
           <div className="w-[120px] h-[120px] rounded-full border-[5px] border-[#e2e8f0] flex items-center justify-center animate-pulse">
@@ -114,157 +261,223 @@ export const Controls = ({ onOpenSettings }: { onOpenSettings: () => void }) => 
         document.getElementById('main-preview-area')!
       )}
 
-      <div className="w-full h-12 flex justify-between items-center px-4 relative bg-white">
-        {/* Toast Message */}
+      <div className="w-full h-12 flex justify-between items-center px-3 md:px-4 relative bg-white dark:bg-[#1B1D21] border-t border-slate-200 dark:border-[#2A2D34] transition-colors">
         {toastMessage && (
-          <div className="absolute -top-12 left-1/2 transform -translate-x-1/2 bg-slate-800 text-white px-4 py-2 rounded-full text-xs shadow-lg animate-in fade-in slide-in-from-bottom-4 z-[9999]">
+          <div className="absolute -top-12 left-1/2 transform -translate-x-1/2 bg-slate-800 text-white px-4 py-2 rounded-full text-xs shadow-lg z-[9999]">
             {toastMessage}
           </div>
         )}
 
-        {/* Left icons */}
-        <div className="flex space-x-2 items-center text-slate-400">
+        {/* Left: Camera, Mic, Screen Share, Add Source */}
+        <div className="flex items-center gap-1 shrink-0 relative" ref={menuRef}>
+          <button
+            type="button"
+            data-control="camera"
+            onClick={handleToggleCamera}
+            className={iconBtnClass(hasVisibleCamera)}
+            title={hasVisibleCamera ? t('Hide Camera Layer') : t('Camera')}
+          >
+            <Video className="w-4 h-4" strokeWidth={2} />
+            <span className="hidden 2xl:inline">{t('Camera')}</span>
+          </button>
 
-          {/* Display Preview Menu */}
-          <div className="relative" ref={menuRef}>
-            <button
-              className="p-1 hover:bg-slate-100 hover:text-slate-600 rounded transition-colors"
-              title={t('Display Options')}
-              onClick={() => setShowDisplayMenu(!showDisplayMenu)}
+          <button
+            type="button"
+            data-control="mic"
+            onClick={handleToggleMic}
+            className={iconBtnClass(micSources.length > 0 && !allMicsMuted, allMicsMuted)}
+            title={allMicsMuted ? t('Unmute Mic') : t('Mic')}
+          >
+            {allMicsMuted ? <MicOff className="w-4 h-4" strokeWidth={2} /> : <Mic className="w-4 h-4" strokeWidth={2} />}
+            <span className="hidden 2xl:inline">{t('Mic')}</span>
+          </button>
+
+          <button
+            type="button"
+            data-control="screen"
+            onClick={handleScreenShare}
+            className={iconBtnClass(showScreenPicker)}
+            title={t('Screen Share')}
+          >
+            <Monitor className="w-4 h-4" strokeWidth={2} />
+            <span className="hidden 2xl:inline">{t('Screen')}</span>
+          </button>
+
+          <button
+            type="button"
+            data-control="add-source"
+            onClick={handleAddSource}
+            className={iconBtnClass()}
+            title={t('Add Source')}
+          >
+            <PlusSquare className="w-4 h-4" strokeWidth={2} />
+            <span className="hidden 2xl:inline">{t('Add Source')}</span>
+          </button>
+
+          {showScreenPicker && (
+            <div
+              data-testid="screen-picker-popover"
+              className="absolute bottom-11 left-0 w-72 max-h-80 overflow-y-auto rounded-xl bg-white dark:bg-[#1E2028] border border-slate-200 dark:border-[#2E323D] shadow-xl p-2 z-[9999]"
             >
-              <MoreVertical className="w-5 h-5" strokeWidth={2.5} />
-            </button>
-
-            {showDisplayMenu && (
-              <div className="absolute bottom-full left-0 mb-3 w-48 bg-[#2d333b] rounded shadow-lg text-sm text-slate-200 z-50">
-                {/* Arrow */}
-                <div className="absolute -bottom-2 left-3 w-4 h-4 bg-[#2d333b] transform rotate-45 shadow-sm"></div>
-
-                <div className="px-4 py-2.5 text-xs font-semibold tracking-wider text-white border-b border-white/10 relative z-10">
-                  {t('DISPLAY PREVIEW')}
-                </div>
-
-                <div className="flex flex-col py-2 relative z-10">
-                  <button className="flex items-center space-x-3 px-4 py-2 hover:bg-white/10 transition-colors w-full text-left">
-                    <div className="flex space-x-0.5 ml-0.5">
-                      <div className="w-1.5 h-1.5 bg-[#00B4FF] rounded-sm"></div>
-                      <div className="w-1.5 h-1.5 bg-[#00B4FF] rounded-sm"></div>
-                    </div>
-                    <span className="text-white">{t('1 Row')}</span>
-                  </button>
-                  <button className="flex items-center space-x-3 px-4 py-2 hover:bg-white/10 transition-colors w-full text-left text-slate-300">
-                    <Grid2X2 className="w-4 h-4 text-slate-400" />
-                    <span>{t('2 Rows')}</span>
-                  </button>
-                  <button className="flex items-center space-x-3 px-4 py-2 hover:bg-white/10 transition-colors w-full text-left text-slate-300">
-                    <MonitorOff className="w-4 h-4 text-slate-400" />
-                    <span>{t('Hide preview')}</span>
-                  </button>
-                </div>
+              <div className="px-2 py-1 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                {t('Select Screen or Window')}
               </div>
-            )}
-          </div>
-          <button className="p-1 hover:bg-slate-100 hover:text-slate-600 rounded transition-colors" title={t('Scene List')}>
-            <ListVideo className="w-5 h-5" strokeWidth={2} />
-          </button>
-          <button onClick={onOpenSettings} className="p-1 hover:bg-slate-100 hover:text-slate-600 rounded transition-colors" title={t('Settings')}>
-            <Settings className="w-5 h-5" strokeWidth={2.5} />
-          </button>
+              {screenDisplays.map((d) => (
+                <button
+                  key={d.id}
+                  type="button"
+                  onClick={() => handlePickDisplay(d)}
+                  className="w-full text-left px-2.5 py-1.5 rounded-lg text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#2A2D37] flex items-center gap-2 cursor-pointer"
+                >
+                  <Monitor className="w-3.5 h-3.5 text-cyan-500 shrink-0" />
+                  <span className="truncate">{d.name}</span>
+                </button>
+              ))}
+              <button
+                type="button"
+                onClick={handlePickScreenArea}
+                className="w-full text-left px-2.5 py-1.5 rounded-lg text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#2A2D37] flex items-center gap-2 cursor-pointer"
+              >
+                <PlusSquare className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
+                <span>{t('Custom Screen Area...')}</span>
+              </button>
+              {screenWindows.length > 0 && (
+                <>
+                  <div className="px-2 pt-2 pb-1 text-[11px] font-semibold uppercase tracking-wider text-slate-400 border-t border-slate-100 dark:border-[#2E323D] mt-1">
+                    {t('Windows')}
+                  </div>
+                  {screenWindows.slice(0, 8).map((w) => (
+                    <button
+                      key={w.id}
+                      type="button"
+                      onClick={() => handlePickWindow(w)}
+                      className="w-full text-left px-2.5 py-1.5 rounded-lg text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#2A2D37] truncate block cursor-pointer"
+                    >
+                      {w.name}
+                    </button>
+                  ))}
+                </>
+              )}
+            </div>
+          )}
         </div>
 
-        {/* Center Action Cluster */}
-        <div className="flex items-center justify-center space-x-4 flex-1">
-
-          {/* Record Video Area */}
-          <div className="relative flex items-center justify-center w-9 h-9">
+        {/* Center: Record with Timer, Go Live, Snapshot */}
+        <div className="flex items-center justify-center gap-3 shrink-0 px-2">
+          <div className="relative flex items-center gap-2">
             {isRecording && (
-              <div className="absolute right-full mr-3 flex items-center space-x-3">
-                <span className="text-[13px] font-medium text-slate-500 font-mono tracking-wider">
+              <div className="flex items-center gap-2 mr-1">
+                <span className="text-xs font-semibold text-red-500 font-mono tabular-nums">
                   {String(Math.floor(recordingTime / 60)).padStart(2, '0')}:{String(recordingTime % 60).padStart(2, '0')}
                 </span>
-                <button 
+                <button
+                  type="button"
                   onClick={isPaused ? resumeRecording : pauseRecording}
-                  className={`w-7 h-7 rounded-full border-2 ${isPaused ? 'border-[#00a9eb] bg-blue-50' : 'border-slate-400 hover:bg-slate-100'} flex items-center justify-center transition-colors`} 
+                  className="w-7 h-7 rounded-full border border-slate-300 dark:border-slate-600 flex items-center justify-center hover:bg-slate-100 dark:hover:bg-[#252830] cursor-pointer"
                   title={isPaused ? t('Resume Recording') : t('Pause Recording')}
                 >
                   {isPaused ? (
-                    <div className="w-0 h-0 border-t-[4px] border-t-transparent border-l-[6px] border-l-[#00a9eb] border-b-[4px] border-b-transparent ml-0.5"></div>
+                    <div className="w-0 h-0 border-t-[4px] border-t-transparent border-l-[6px] border-l-[#00a9eb] border-b-[4px] border-b-transparent ml-0.5" />
                   ) : (
-                    <div className="flex space-x-[2px]">
-                      <div className="w-[2px] h-[10px] bg-slate-400 rounded-full"></div>
-                      <div className="w-[2px] h-[10px] bg-slate-400 rounded-full"></div>
+                    <div className="flex gap-0.5">
+                      <div className="w-0.5 h-2.5 bg-slate-500 dark:bg-slate-300 rounded-full" />
+                      <div className="w-0.5 h-2.5 bg-slate-500 dark:bg-slate-300 rounded-full" />
                     </div>
                   )}
                 </button>
               </div>
             )}
-            
+
             {isRecording ? (
               <button
+                type="button"
                 onClick={stopRecording}
-                className="relative flex items-center justify-center transition-transform hover:scale-105"
+                className="h-8 px-3 rounded-lg bg-red-500 hover:bg-red-600 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
                 title={t('Stop recording')}
               >
-                <Video className="w-[25px] h-[25px] text-[#ff6b6b] fill-current" strokeWidth={0} />
-                <div className="absolute top-[2px] left-[2px] w-[5px] h-[5px] bg-[#8ba0ad] border border-white"></div>
+                <span className="w-2.5 h-2.5 rounded-sm bg-white" />
+                <span>{t('Stop')}</span>
               </button>
             ) : isSaving ? (
               <button
+                type="button"
                 disabled
-                className="w-9 h-9 rounded-full flex items-center justify-center text-[#ff6b6b] animate-spin cursor-not-allowed"
-                title={t('Saving Recording...')}
+                className="h-8 px-3 rounded-lg bg-red-500/20 text-red-500 text-xs font-semibold cursor-not-allowed"
               >
-                <div className="w-[22px] h-[22px] border-[3px] border-[#ff6b6b] border-t-transparent rounded-full"></div>
+                {t('Saving...')}
               </button>
             ) : (
               <button
+                type="button"
+                data-control="record"
                 onClick={startRecording}
-                className="w-9 h-9 rounded-full flex items-center justify-center transition-all text-slate-300 hover:bg-slate-100 hover:text-slate-500"
+                className="h-8 px-3 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-[#252830] dark:hover:bg-[#2F333B] text-slate-800 dark:text-slate-100 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
                 title={t('Start Recording')}
               >
-                <Video className="w-[25px] h-[25px] fill-current" strokeWidth={2} />
+                <span className="w-2.5 h-2.5 rounded-full bg-red-500" />
+                <span>{t('Record')}</span>
               </button>
             )}
           </div>
 
-          {/* Massive Broadcast Button */}
           <button
+            type="button"
+            data-control="go-live"
             onClick={() => setShowStreamingModal(true)}
-            className={`w-11 h-11 rounded-full flex items-center justify-center text-white transition-transform ${isStreaming ? 'bg-red-500 hover:bg-red-600 animate-pulse' : 'bg-[#1bc1ff] hover:bg-[#00a9eb] hover:scale-105'}`}
-            title={t('Configure Stream')}
+            className={`h-9 px-3.5 rounded-full flex items-center gap-1.5 text-white text-xs font-semibold transition-transform cursor-pointer ${
+              isStreaming ? 'bg-red-500 hover:bg-red-600 animate-pulse' : 'bg-[#1bc1ff] hover:bg-[#00a9eb] hover:scale-[1.02]'
+            }`}
+            title={t('Go Live')}
           >
-            <Radio className="w-7 h-7" strokeWidth={2.5} />
+            <Radio className="w-4 h-4" strokeWidth={2.25} />
+            <span>{isStreaming ? t('Live') : t('Go Live')}</span>
           </button>
 
-          {/* Take Snapshot / Camera */}
           <button
+            type="button"
+            data-control="snapshot"
             onClick={handleTakeSnapshot}
-            className="w-9 h-9 rounded-full flex items-center justify-center transition-all text-slate-300 hover:bg-slate-100 hover:text-slate-500 active:scale-95"
+            className="h-8 px-2.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-[#252830] dark:hover:bg-[#2F333B] text-slate-700 dark:text-slate-200 text-xs font-medium flex items-center gap-1.5 cursor-pointer"
             title={t('Snapshot')}
           >
-            <Camera className="w-[25px] h-[25px]" strokeWidth={3.5} />
+            <Camera className="w-4 h-4" strokeWidth={2} />
+            <span className="hidden xl:inline">{t('Snapshot')}</span>
           </button>
-
         </div>
 
-        {/* Right icons */}
-        <div className="flex space-x-2 text-slate-400">
-          <button className="p-1 hover:bg-slate-100 hover:text-slate-600 rounded transition-colors" title={t('Mute Audio')}>
-            <MicOff className="w-5 h-5" strokeWidth={1.5} />
+        {/* Right: Mute All, Settings, Fullscreen */}
+        <div className="flex items-center gap-1 shrink-0">
+          <button
+            type="button"
+            data-control="mute-all"
+            onClick={handleMuteAll}
+            className={iconBtnClass(false, !audioState.globalSound)}
+            title={audioState.globalSound ? t('Mute All Audio') : t('Unmute All Audio')}
+          >
+            {audioState.globalSound ? <Volume2 className="w-4 h-4" strokeWidth={2} /> : <VolumeX className="w-4 h-4" strokeWidth={2} />}
+            <span className="hidden 2xl:inline">{audioState.globalSound ? t('Mute all') : t('Muted')}</span>
           </button>
-          <button 
-            onClick={() => {
-              if (window.electronAPI?.toggleFullscreen) {
-                window.electronAPI.toggleFullscreen();
-              }
-            }}
-            className="p-1 hover:bg-slate-100 hover:text-slate-600 rounded transition-colors cursor-pointer" 
+
+          <button
+            type="button"
+            data-control="settings"
+            onClick={onOpenSettings}
+            className={iconBtnClass()}
+            title={t('Settings')}
+          >
+            <Settings className="w-4 h-4" strokeWidth={2} />
+          </button>
+
+          <button
+            type="button"
+            data-control="fullscreen"
+            onClick={() => window.electronAPI?.toggleFullscreen?.()}
+            className={iconBtnClass()}
             title={t('Toggle Fullscreen')}
           >
-            <Maximize className="w-5 h-5" strokeWidth={2} />
+            <Maximize className="w-4 h-4" strokeWidth={2} />
           </button>
         </div>
-
       </div>
 
       {showStreamingModal && (

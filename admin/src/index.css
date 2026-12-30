@@ -75,6 +75,7 @@ body {
   border: 1px solid var(--border-light);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-sm);
+  overflow-x: auto;
 }
 
 .glass-card {

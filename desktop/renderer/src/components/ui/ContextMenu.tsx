@@ -7,6 +7,8 @@ export interface ContextMenuItem {
   label: string;
   icon?: React.ReactNode;
   shortcut?: string;
+  badge?: string;
+  disabled?: boolean;
   onClick?: () => void;
   items?: ContextMenuItem[]; // For submenus
   type?: 'item' | 'separator' | 'header' | 'category';
@@ -126,7 +128,9 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({ x, y, items, onClose, 
             }}
           >
             <button
+              disabled={item.disabled}
               onClick={(e) => {
+                if (item.disabled) return;
                 if (hasSubmenu) {
                   e.stopPropagation();
                 } else {
@@ -134,7 +138,11 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({ x, y, items, onClose, 
                   onClose();
                 }
               }}
-              className="w-full flex items-center px-2.5 py-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-[#252830] hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer"
+              className={`w-full flex items-center px-2.5 py-1.5 rounded-lg transition-colors ${
+                item.disabled
+                  ? 'opacity-45 text-slate-400 dark:text-slate-500 cursor-not-allowed'
+                  : 'hover:bg-slate-100 dark:hover:bg-[#252830] hover:text-slate-900 dark:hover:text-white cursor-pointer'
+              }`}
             >
               {item.icon && (
                 <div className="w-5 flex justify-center mr-2.5 shrink-0 [&>svg]:w-4 [&>svg]:h-4">
@@ -142,7 +150,13 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({ x, y, items, onClose, 
                 </div>
               )}
               <span className="flex-1 text-left font-medium truncate">{item.label}</span>
-              
+
+              {item.badge && (
+                <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-slate-100 dark:bg-[#252830] text-slate-400 dark:text-slate-500 ml-2 shrink-0">
+                  {item.badge}
+                </span>
+              )}
+
               {item.shortcut && (
                 <span className="text-slate-400 text-[10px] ml-3">{item.shortcut}</span>
               )}

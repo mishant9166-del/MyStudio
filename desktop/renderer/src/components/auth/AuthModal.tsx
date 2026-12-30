@@ -2,11 +2,13 @@ import React, { useEffect, useRef, useState } from 'react';
 import { X, RefreshCw, Eye, EyeOff, Check } from 'lucide-react';
 import { startBrowserOAuth, type OAuthProvider } from '../../services/oauthService';
 import { useLanguage } from '../../context/LanguageContext';
+import { API_BASE_URL } from '../../config/api';
 
 interface Props {
   onClose: () => void;
   initialMode?: 'login' | 'signup';
-  onSuccess?: (user: { name: string; email?: string; phone?: string; user_id?: string }) => void;
+  notice?: string;
+  onSuccess?: (user: { name: string; email?: string; phone?: string; user_id?: string; token?: string }) => void;
 }
 
 const AperturePlayLogo = () => (
@@ -38,7 +40,7 @@ const BRAND_HIGHLIGHTS = [
   'Pro Studio License',
 ];
 
-export const AuthModal: React.FC<Props> = ({ onClose, initialMode = 'signup', onSuccess }) => {
+export const AuthModal: React.FC<Props> = ({ onClose, initialMode = 'signup', notice, onSuccess }) => {
   const { t } = useLanguage();
   const [mode, setMode] = useState<'login' | 'signup'>(initialMode);
   const [loading, setLoading] = useState(false);
@@ -53,6 +55,12 @@ export const AuthModal: React.FC<Props> = ({ onClose, initialMode = 'signup', on
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [emailError, setEmailError] = useState('');
+  const [pendingPwReset, setPendingPwReset] = useState<{
+    user: { name: string; email?: string; phone?: string; user_id?: string; token?: string };
+    currentPassword: string;
+  } | null>(null);
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmNewPassword, setConfirmNewPassword] = useState('');
 
   useEffect(() => {
     return () => {
@@ -114,7 +122,7 @@ export const AuthModal: React.FC<Props> = ({ onClose, initialMode = 'signup', on
 
       if (mode === 'signup') {
         const name = firstName || lastName ? `${firstName} ${lastName}`.trim() : 'New User';
-        const res = await fetch('http://localhost:3001/v1/auth/register', {
+        const res = await fetch(`${API_BASE_URL}/v1/auth/register`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ email, password, name })
@@ -123,10 +131,10 @@ export const AuthModal: React.FC<Props> = ({ onClose, initialMode = 'signup', on
         if (!res.ok || data.error) {
           setGeneralError(data.error || 'Registration failed');
         } else {
-          onSuccess?.({ name, email: data.email || email.trim().toLowerCase(), phone: data.phone, user_id: data.user_id });
+          onSuccess?.({ name, email: data.email || email.trim().toLowerCase(), phone: data.phone, user_id: data.user_id, token: data.token });
         }
       } else {
-        const res = await fetch('http://localhost:3001/v1/auth/login', {
+        const res = await fetch(`${API_BASE_URL}/v1/auth/login`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ email_or_phone: email, password })
@@ -134,8 +142,19 @@ export const AuthModal: React.FC<Props> = ({ onClose, initialMode = 'signup', on
         const data = await res.json();
         if (!res.ok || data.error) {
           setGeneralError(data.error || 'Login failed');
+        } else if (data.must_change_password) {
+          setPendingPwReset({
+            user: {
+              name: data.name,
+              email: data.email || undefined,
+              phone: data.phone,
+              user_id: data.user_id,
+              token: data.token,
+            },
+            currentPassword: password,
+          });
         } else {
-          onSuccess?.({ name: data.name, email: data.email || email, phone: data.phone, user_id: data.user_id });
+          onSuccess?.({ name: data.name, email: data.email || email, phone: data.phone, user_id: data.user_id, token: data.token });
         }
       }
     } catch {
@@ -266,6 +285,11 @@ export const AuthModal: React.FC<Props> = ({ onClose, initialMode = 'signup', on
           </button>
 
           {/* Underline Mode Tabs */}
+          {notice && (
+            <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11.5px] text-amber-800">
+              {notice}
+            </div>
+          )}
           <div className="flex border-b border-slate-200 mb-5 pr-4">
             <button
               type="button"
@@ -294,6 +318,83 @@ export const AuthModal: React.FC<Props> = ({ onClose, initialMode = 'signup', on
           </div>
 
           <div key={mode} className="animate-panel-in">
+          {pendingPwReset ? (
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (newPassword.length < 8) {
+                  setGeneralError('New password must be at least 8 characters');
+                  return;
+                }
+                if (newPassword !== confirmNewPassword) {
+                  setGeneralError('Passwords do not match');
+                  return;
+                }
+                setLoading(true);
+                setGeneralError('');
+                try {
+                  const res = await fetch(`${API_BASE_URL}/v1/auth/password`, {
+                    method: 'POST',
+                    headers: {
+                      'Content-Type': 'application/json',
+                      Authorization: `Bearer ${pendingPwReset.user.token}`,
+                    },
+                    body: JSON.stringify({
+                      current_password: pendingPwReset.currentPassword,
+                      new_password: newPassword,
+                    }),
+                  });
+                  const data = await res.json();
+                  if (!res.ok || data.error) {
+                    setGeneralError(data.error || 'Failed to update password');
+                    return;
+                  }
+                  onSuccess?.({
+                    ...pendingPwReset.user,
+                    token: data.token || pendingPwReset.user.token,
+                  });
+                } catch {
+                  setGeneralError('Network error while updating password');
+                } finally {
+                  setLoading(false);
+                }
+              }}
+              className="space-y-3"
+            >
+              <div className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-[11.5px] text-blue-800">
+                Please set a new password before continuing.
+              </div>
+              <div>
+                <label className="block text-[11.5px] font-medium text-slate-600 mb-1">New Password</label>
+                <input
+                  type="password"
+                  required
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  className="w-full bg-white border border-slate-200 rounded-lg px-3 py-2 text-[12.5px] text-slate-800 outline-none focus:border-[#2563EB]"
+                />
+              </div>
+              <div>
+                <label className="block text-[11.5px] font-medium text-slate-600 mb-1">Confirm New Password</label>
+                <input
+                  type="password"
+                  required
+                  value={confirmNewPassword}
+                  onChange={(e) => setConfirmNewPassword(e.target.value)}
+                  className="w-full bg-white border border-slate-200 rounded-lg px-3 py-2 text-[12.5px] text-slate-800 outline-none focus:border-[#2563EB]"
+                />
+              </div>
+              {generalError && <div className="text-red-500 text-[11px]">{generalError}</div>}
+              <button
+                type="submit"
+                disabled={loading}
+                className="w-full h-9 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-[12.5px] font-semibold cursor-pointer"
+              >
+                {loading ? 'Updating...' : 'Save New Password'}
+              </button>
+            </form>
+          ) : (
+          <>
           {mode === 'login' && (
             <div className="mb-4">
               <div className="grid grid-cols-3 gap-2.5">
@@ -388,10 +489,10 @@ export const AuthModal: React.FC<Props> = ({ onClose, initialMode = 'signup', on
 
             <div>
               <label className="block text-[11.5px] font-medium text-slate-600 mb-1">
-                {t('E-mail')} <span className="text-rose-500" aria-hidden="true">*</span>
+                {mode === 'login' ? t('User ID or Email') : t('E-mail')} <span className="text-rose-500" aria-hidden="true">*</span>
               </label>
               <input
-                type="email"
+                type={mode === 'login' ? 'text' : 'email'}
                 aria-required="true"
                 value={email}
                 onChange={(e) => {
@@ -399,7 +500,7 @@ export const AuthModal: React.FC<Props> = ({ onClose, initialMode = 'signup', on
                   if (emailError) setEmailError('');
                   if (generalError) setGeneralError('');
                 }}
-                placeholder="name@example.com"
+                placeholder={mode === 'login' ? 'CUST-... or name@example.com' : 'name@example.com'}
                 className={`w-full bg-white border rounded-lg px-3 py-2 text-[12.5px] text-slate-800 outline-none placeholder-slate-400 transition-all ${
                   emailError
                     ? 'border-red-500 focus:border-red-500 focus:ring-2 focus:ring-red-500/10'
@@ -474,6 +575,8 @@ export const AuthModal: React.FC<Props> = ({ onClose, initialMode = 'signup', on
               </button>
               .
             </p>
+          )}
+          </>
           )}
           </div>
         </div>

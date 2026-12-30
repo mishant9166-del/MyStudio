@@ -18,6 +18,7 @@ import {
 } from './chatHistoryStore';
 import { useScenes } from '../context/SceneContext';
 import { useAudio } from '../context/AudioContext';
+import { callServerAiAssist, getDesktopAuthToken, getDesktopServerBaseUrl } from './serverAiClient';
 import { useFilters } from '../context/FilterContext';
 import { useTime } from '../context/TimeContext';
 import { useRecording } from '../context/RecordingContext';
@@ -27,6 +28,11 @@ import { useLanguage } from '../context/LanguageContext';
 import type { LanguageCode } from '../i18n/translations';
 import { loadGeneralSettings, saveGeneralSettings } from '../utils/generalSettings';
 import { STUDIO_AI_TOOLS, type StudioToolContextSnapshot } from './studioTools';
+import {
+  isDisallowedAiTool,
+  requiresUserConfirmation,
+  resolveTargetPreset,
+} from './studioActionGuards';
 import { parseLocalCommand } from './localFallbackParser';
 import { TeleprompterOverlay, type TeleprompterState } from './TeleprompterOverlay';
 import { AiCreatorSuiteModal, type CreatorSuiteTab } from './AiCreatorSuiteModal';
@@ -584,7 +590,8 @@ export const AiCopilotProvider: React.FC<Props> = ({
         liveCaptionLanguage: aiVisual.liveCaptionLanguage,
         smartPreset: aiVisual.smartPreset,
       },
-    };
+      sourceErrors: sourceErrorsRef.current,
+    } as any;
   }, [
     sceneState,
     activeScene,
@@ -688,6 +695,28 @@ export const AiCopilotProvider: React.FC<Props> = ({
       args: Record<string, any>,
       undoActions: Array<() => void>
     ): Promise<{ summary: string; payload: any }> => {
+      if (isDisallowedAiTool(name)) {
+        return {
+          summary: `Blocked disallowed action: ${name}`,
+          payload: {
+            ok: false,
+            error: 'Free file browsing, shell commands, camera/screen viewing, and account/payment changes are disabled. Use add_source with pick_image, pick_pdf, or pick_powerpoint so the user picks the file.',
+          },
+        };
+      }
+
+      const confirmCheck = requiresUserConfirmation(name, args || {});
+      if (confirmCheck.required) {
+        return {
+          summary: `Confirmation required: ${confirmCheck.reason}`,
+          payload: {
+            ok: false,
+            requiresConfirmation: true,
+            message: confirmCheck.reason,
+          },
+        };
+      }
+
       switch (name) {
         case 'get_studio_state': {
           return { summary: 'Inspected studio state', payload: buildStateSnapshot() };
@@ -696,37 +725,52 @@ export const AiCopilotProvider: React.FC<Props> = ({
         case 'manage_preset': {
           const action = args.action as string;
           const target = args.presetNameOrId as string | undefined;
-          const matched = target
-            ? sceneState.scenes.find(
-                s => s.id === target || s.name.toLowerCase().includes(target.toLowerCase())
-              )
-            : activeScene;
+          const resolved = resolveTargetPreset(sceneState.scenes, activeScene, target);
+          const matched = resolved.preset;
 
-          if (action === 'select' && matched) {
-            const prevId = sceneState.activeSceneId;
-            sceneDispatch({ type: 'SELECT_SCENE', payload: { id: matched.id } });
-            if (prevId) undoActions.push(() => sceneDispatch({ type: 'SELECT_SCENE', payload: { id: prevId } }));
-            return { summary: `Switched to ${matched.name}`, payload: { ok: true, id: matched.id, name: matched.name } };
-          }
           if (action === 'create') {
             const newName = args.newName || `Preset ${sceneState.scenes.length + 1}`;
             sceneDispatch({ type: 'ADD_SCENE', payload: { name: newName } });
             return { summary: `Created preset ${newName}`, payload: { ok: true, name: newName } };
           }
-          if (action === 'rename' && matched && args.newName) {
+          if (!matched) {
+            return {
+              summary: resolved.error || 'Preset not found',
+              payload: { ok: false, error: resolved.error, askUser: true },
+            };
+          }
+          if (action === 'select') {
+            const prevId = sceneState.activeSceneId;
+            sceneDispatch({ type: 'SELECT_SCENE', payload: { id: matched.id } });
+            if (prevId) undoActions.push(() => sceneDispatch({ type: 'SELECT_SCENE', payload: { id: prevId } }));
+            return { summary: `Switched to ${matched.name}`, payload: { ok: true, id: matched.id, name: matched.name } };
+          }
+          if (action === 'rename' && args.newName) {
             const prevName = matched.name;
             sceneDispatch({ type: 'RENAME_SCENE', payload: { id: matched.id, name: args.newName } });
             undoActions.push(() => sceneDispatch({ type: 'RENAME_SCENE', payload: { id: matched.id, name: prevName } }));
             return { summary: `Renamed ${prevName} to ${args.newName}`, payload: { ok: true } };
           }
-          if (action === 'delete' && matched) {
+          if (action === 'delete') {
             if (sceneState.scenes.length <= 1) {
               return { summary: 'Cannot delete last preset', payload: { ok: false, error: 'Cannot delete the last preset' } };
             }
             sceneDispatch({ type: 'DELETE_SCENE', payload: { id: matched.id } });
             return { summary: `Deleted ${matched.name}`, payload: { ok: true } };
           }
-          return { summary: 'Preset action ignored', payload: { ok: false, error: 'Matching preset not found' } };
+          if (action === 'clear_layers') {
+            const prevSources = [...matched.sources];
+            prevSources.forEach((s) =>
+              sceneDispatch({ type: 'REMOVE_SOURCE', payload: { sceneId: matched.id, sourceId: s.id } })
+            );
+            undoActions.push(() => {
+              prevSources.forEach((s) =>
+                sceneDispatch({ type: 'ADD_SOURCE', payload: { sceneId: matched.id, source: s } })
+              );
+            });
+            return { summary: `Cleared all layers in ${matched.name}`, payload: { ok: true, cleared: prevSources.length } };
+          }
+          return { summary: 'Preset action failed', payload: { ok: false, error: 'Invalid preset action or missing newName' } };
         }
 
         case 'update_layer': {
@@ -998,8 +1042,12 @@ export const AiCopilotProvider: React.FC<Props> = ({
           if (act === 'pause_recording') { await pauseRecording(); return { summary: 'Paused recording', payload: { ok: true } }; }
           if (act === 'resume_recording') { await resumeRecording(); return { summary: 'Resumed recording', payload: { ok: true } }; }
           if (act === 'take_snapshot') {
-            window.dispatchEvent(new CustomEvent('play-shutter-animation'));
-            return { summary: 'Triggered snapshot', payload: { ok: true } };
+            window.dispatchEvent(new CustomEvent('mystudio-take-snapshot'));
+            return { summary: 'Saved snapshot', payload: { ok: true } };
+          }
+          if (act === 'toggle_fullscreen') {
+            await window.electronAPI?.toggleFullscreen?.();
+            return { summary: 'Toggled fullscreen', payload: { ok: true } };
           }
           if (act === 'start_stream') { await startStreaming(); return { summary: 'Started streaming', payload: { ok: true } }; }
           if (act === 'stop_stream') { await stopStreaming(); return { summary: 'Stopped streaming', payload: { ok: true } }; }
@@ -1015,6 +1063,93 @@ export const AiCopilotProvider: React.FC<Props> = ({
             }
           }
           return { summary: 'Capture command failed', payload: { ok: false } };
+        }
+
+        case 'add_source': {
+          const resolved = resolveTargetPreset(sceneState.scenes, activeScene, args.presetNameOrId);
+          if (!resolved.preset) {
+            return { summary: resolved.error || 'Preset not found', payload: { ok: false, error: resolved.error, askUser: true } };
+          }
+          const targetScene = resolved.preset;
+          const stype = String(args.sourceType || '');
+          const newId = uuidv4();
+          const zIndex = (targetScene.sources?.length || 0) + 1;
+          const baseTransform = { x: 0, y: 0, width: 1920, height: 1080, rotation: 0 };
+          const baseCrop = { left: 0, right: 0, top: 0, bottom: 0 };
+
+          if (stype === 'pick_image' || stype === 'pick_pdf' || stype === 'pick_powerpoint') {
+            let picked: string | null = null;
+            if (stype === 'pick_image') picked = await window.electronAPI?.selectImageFile?.();
+            if (stype === 'pick_pdf') picked = await window.electronAPI?.selectDocumentFile?.();
+            if (stype === 'pick_powerpoint') picked = await window.electronAPI?.selectPowerPointFile?.();
+            if (!picked) {
+              return { summary: 'File selection cancelled', payload: { ok: false, cancelled: true, error: 'User cancelled file selection' } };
+            }
+            const fileName = picked.split(/[/\\]/).pop() || 'Source';
+            const source: any =
+              stype === 'pick_image'
+                ? { id: newId, type: 'image', name: fileName, filePath: picked, visible: true, locked: false, zIndex, opacity: 1, transform: baseTransform, crop: baseCrop }
+                : stype === 'pick_pdf'
+                  ? { id: newId, type: 'pdf', name: fileName, file: picked, currentPage: 1, totalPages: 1, scrollOffset: 0, zoom: 1.5, visible: true, locked: false, zIndex, opacity: 1, transform: baseTransform, crop: baseCrop }
+                  : { id: newId, type: 'powerpoint', name: fileName, file: picked, visible: true, locked: false, zIndex, opacity: 1, transform: baseTransform, crop: { left: 10, right: 10, top: 48, bottom: 10 } };
+            sceneDispatch({ type: 'ADD_SOURCE', payload: { sceneId: targetScene.id, source } });
+            return { summary: `Added ${fileName} to ${targetScene.name}`, payload: { ok: true, id: newId, fileName, presetName: targetScene.name } };
+          }
+          if (stype === 'camera') {
+            const dev = cameras.find((c) => !args.deviceNameOrId || c.id === args.deviceNameOrId || c.name.toLowerCase().includes(String(args.deviceNameOrId).toLowerCase())) || cameras[0];
+            if (!dev) return { summary: 'No camera found', payload: { ok: false, error: 'No camera devices available' } };
+            sceneDispatch({
+              type: 'ADD_SOURCE',
+              payload: {
+                sceneId: targetScene.id,
+                source: { id: newId, type: 'camera', name: args.name || dev.name, deviceId: dev.id, deviceName: dev.name, visible: true, locked: false, zIndex, opacity: 1, transform: baseTransform, crop: baseCrop } as any,
+              },
+            });
+            return { summary: `Added camera ${dev.name} to ${targetScene.name}`, payload: { ok: true, id: newId, deviceName: dev.name } };
+          }
+          if (stype === 'screen') {
+            sceneDispatch({
+              type: 'ADD_SOURCE',
+              payload: {
+                sceneId: targetScene.id,
+                source: { id: newId, type: 'screen', name: args.name || 'Screen Capture', displayId: args.deviceNameOrId || '0', captureMode: 'display', visible: true, locked: false, zIndex, opacity: 1, transform: baseTransform, crop: baseCrop },
+              },
+            });
+            return { summary: `Added screen capture to ${targetScene.name}`, payload: { ok: true, id: newId } };
+          }
+          if (stype === 'color') {
+            const color = args.color || '#1E293B';
+            sceneDispatch({
+              type: 'ADD_SOURCE',
+              payload: {
+                sceneId: targetScene.id,
+                source: { id: newId, type: 'color', name: args.name || `Color (${color})`, color, visible: true, locked: false, zIndex, opacity: 1, transform: baseTransform, crop: baseCrop } as any,
+              },
+            });
+            return { summary: `Added color layer (${color}) to ${targetScene.name}`, payload: { ok: true, id: newId, color } };
+          }
+          if (stype === 'text') {
+            const text = args.text || args.name || 'Text';
+            sceneDispatch({
+              type: 'ADD_SOURCE',
+              payload: {
+                sceneId: targetScene.id,
+                source: { id: newId, type: 'text', name: text, text, fontSize: 48, fontFamily: 'Arial', color: args.color || '#ffffff', fontWeight: 'bold', visible: true, locked: false, zIndex, opacity: 1, transform: { x: 160, y: 160, width: 640, height: 140, rotation: 0 }, crop: baseCrop } as any,
+              },
+            });
+            return { summary: `Added text "${text}" to ${targetScene.name}`, payload: { ok: true, id: newId } };
+          }
+          if ((stype === 'youtube' || stype === 'web') && args.url) {
+            sceneDispatch({
+              type: 'ADD_SOURCE',
+              payload: {
+                sceneId: targetScene.id,
+                source: { id: newId, type: stype, name: args.name || args.url, url: args.url, visible: true, locked: false, zIndex, opacity: 1, transform: baseTransform, crop: baseCrop } as any,
+              },
+            });
+            return { summary: `Added ${stype} source to ${targetScene.name}`, payload: { ok: true, id: newId, url: args.url } };
+          }
+          return { summary: `Failed to add source (${stype})`, payload: { ok: false, error: 'Unsupported or incomplete source parameters' } };
         }
 
         case 'change_app_settings': {
@@ -1081,6 +1216,37 @@ export const AiCopilotProvider: React.FC<Props> = ({
           setTeleprompter(patch);
           undoActions.push(() => setTeleprompterState(prevTp));
           return { summary: patch.open === false ? 'Closed Teleprompter' : 'Updated Teleprompter', payload: { ok: true } };
+        }
+
+        case 'control_virtual_background': {
+          const prev = getAiVisualSettings();
+          const mode = String(args.mode || 'blur').toLowerCase() as 'blur' | 'replace' | 'chroma' | 'off';
+          const patch: Partial<AiVisualSettings> =
+            mode === 'off'
+              ? { virtualBgEnabled: false }
+              : {
+                  virtualBgEnabled: true,
+                  virtualBgMode: mode === 'replace' || mode === 'chroma' ? mode : 'blur',
+                  ...(mode === 'replace' && prev.virtualBgReplacePreset === 'custom' && !prev.virtualBgCustomImage
+                    ? { virtualBgReplacePreset: 'office' as any }
+                    : {}),
+                };
+          if (typeof args.blurAmount === 'number') {
+            patch.virtualBgBlurAmount = Math.max(0, Math.min(100, args.blurAmount));
+          }
+          const next = updateAiVisualSettings(patch);
+          undoActions.push(() => updateAiVisualSettings(prev));
+          return {
+            summary: next.virtualBgEnabled
+              ? `Virtual Background ON (${next.virtualBgMode})`
+              : 'Virtual Background OFF',
+            payload: {
+              ok: true,
+              virtualBgEnabled: next.virtualBgEnabled,
+              virtualBgMode: next.virtualBgMode,
+              virtualBgBlurAmount: next.virtualBgBlurAmount,
+            },
+          };
         }
 
         case 'control_ai_camera': {
@@ -1429,28 +1595,14 @@ export const AiCopilotProvider: React.FC<Props> = ({
           if (!filePath) {
             return { summary: 'Missing file path', payload: { ok: false, error: 'filePath is required' } };
           }
-          const rawTarget = String(args.presetNameOrId || '').trim();
-          let targetScene = activeScene || sceneState.scenes[0];
-          if (rawTarget) {
-            const lowerTarget = rawTarget.toLowerCase();
-            const byMatch = sceneState.scenes.find(
-              (s) => s.id === rawTarget || s.name.toLowerCase() === lowerTarget
-            );
-            if (byMatch) {
-              targetScene = byMatch;
-            } else {
-              const numMatch = lowerTarget.match(/^(?:preset|scene)?\s*(\d+)$/);
-              if (numMatch) {
-                const idx = parseInt(numMatch[1], 10) - 1;
-                if (idx >= 0 && idx < sceneState.scenes.length) {
-                  targetScene = sceneState.scenes[idx];
-                }
-              }
-            }
+          const resolved = resolveTargetPreset(sceneState.scenes, activeScene, args.presetNameOrId);
+          if (!resolved.preset) {
+            return {
+              summary: resolved.error || 'Preset not found',
+              payload: { ok: false, error: resolved.error, askUser: true },
+            };
           }
-          if (!targetScene) {
-            return { summary: 'Preset not found', payload: { ok: false, error: 'Target preset not found' } };
-          }
+          const targetScene = resolved.preset;
 
           const fileName = filePath.split(/[/\\]/).pop() || 'Source File';
           const ext = (fileName.split('.').pop() || '').toLowerCase();
@@ -1744,45 +1896,52 @@ export const AiCopilotProvider: React.FC<Props> = ({
         const targetConv = chatStoreRef.current.conversations.find(c => c.id === targetConvId);
         let convPrevId = targetConv?.previousInteractionId;
 
-        let res = await window.electronAPI?.aiRunInteraction?.({
-          requestId: reqId,
-          text: contextPrompt,
-          audioBase64: opts.audioBase64,
-          audioMimeType: opts.audioMimeType,
-          attachments: opts.attachments?.map(a => ({
-            kind: a.kind,
-            mimeType: a.mimeType,
-            data: a.data,
-            name: a.name,
-            filePath: a.filePath,
-          })),
-          systemInstruction: SYSTEM_INSTRUCTION,
-          tools: includeTools ? STUDIO_AI_TOOLS : [],
-          previousInteractionId: convPrevId,
-          stream: true,
-        });
+        let usedServerAssist = false;
+        let res: any = null;
+
+        if (hasApiKey) {
+          res = await window.electronAPI?.aiRunInteraction?.({
+            requestId: reqId,
+            text: contextPrompt,
+            audioBase64: opts.audioBase64,
+            audioMimeType: opts.audioMimeType,
+            attachments: opts.attachments?.map(a => ({
+              kind: a.kind,
+              mimeType: a.mimeType,
+              data: a.data,
+              name: a.name,
+              filePath: a.filePath,
+            })),
+            systemInstruction: SYSTEM_INSTRUCTION,
+            tools: includeTools ? STUDIO_AI_TOOLS : [],
+            previousInteractionId: convPrevId,
+            stream: true,
+          });
+        }
+
+        if (!res || res.errorCode === 'NO_API_KEY') {
+          usedServerAssist = true;
+          res = await callServerAiAssist({
+            text: contextPrompt,
+            systemInstruction: SYSTEM_INSTRUCTION,
+            tools: includeTools ? STUDIO_AI_TOOLS : [],
+          });
+        }
 
         if (turnToken !== activeTurnTokenRef.current || res?.cancelled) {
           return;
         }
 
-        if (!res || res.errorCode === 'NO_API_KEY') {
-          const noKeyMsg =
-            'MyStudio AI service is temporarily unavailable. Basic local studio commands still work.';
-          updateConvMessages(targetConvId, prev => [
-            ...prev,
-            { id: uuidv4(), role: 'assistant', text: noKeyMsg, timestamp: Date.now() },
-          ]);
-          return;
-        }
-
         if (!res?.success) {
+          const ownKeyHint = res?.quota?.allow_own_key
+            ? ' You can add your own Gemini API key in Help & Diagnostics (stored locally in safeStorage).'
+            : '';
           updateConvMessages(targetConvId, prev => [
             ...prev.filter(m => m.id !== streamMsgId),
             {
               id: uuidv4(),
               role: 'assistant',
-              text: res?.error || 'Could not reach Gemini AI.',
+              text: (res?.error || 'Could not reach AI service.') + ownKeyHint,
               timestamp: Date.now(),
             },
           ]);
@@ -1817,6 +1976,10 @@ export const AiCopilotProvider: React.FC<Props> = ({
                 isError: true,
               });
             }
+          }
+
+          if (usedServerAssist) {
+            break;
           }
 
           const followUpId = uuidv4();
@@ -2281,6 +2444,18 @@ export const AiCopilotProvider: React.FC<Props> = ({
   const liveCallUserBufRef = useRef('');
   const liveCallAiBufRef = useRef('');
   const liveCallUnsubRef = useRef<(() => void) | null>(null);
+  const sourceErrorsRef = useRef<Record<string, any>>({});
+
+  useEffect(() => {
+    const onStatusChanged = (e: Event) => {
+      const detail = (e as CustomEvent<Record<string, any>>).detail;
+      if (detail && typeof detail === 'object') {
+        sourceErrorsRef.current = detail;
+      }
+    };
+    window.addEventListener('mystudio-source-status-changed', onStatusChanged);
+    return () => window.removeEventListener('mystudio-source-status-changed', onStatusChanged);
+  }, []);
 
   const flushLivePlaybackQueue = useCallback(() => {
     liveCallSourcesRef.current.forEach((src) => {
@@ -2432,6 +2607,32 @@ export const AiCopilotProvider: React.FC<Props> = ({
             liveCallUserBufRef.current = '';
             liveCallAiBufRef.current = '';
           }
+        } else if ((ev as any).type === 'tool-call' && Array.isArray((ev as any).functionCalls)) {
+          const calls = (ev as any).functionCalls as Array<{ id?: string; name: string; args?: Record<string, any>; arguments?: Record<string, any> }>;
+          (async () => {
+            const undoBatch: Array<() => void> = [];
+            const functionResponses: Array<{ id?: string; name: string; response: Record<string, any> }> = [];
+            for (const fc of calls) {
+              try {
+                const out = await executeToolCall(fc.name, fc.args || fc.arguments || {}, undoBatch);
+                functionResponses.push({
+                  ...(fc.id ? { id: fc.id } : {}),
+                  name: fc.name,
+                  response: out.payload || { ok: true, summary: out.summary },
+                });
+              } catch (err: any) {
+                functionResponses.push({
+                  ...(fc.id ? { id: fc.id } : {}),
+                  name: fc.name,
+                  response: { ok: false, error: err?.message || String(err) },
+                });
+              }
+            }
+            if (undoBatch.length > 0) {
+              setUndoStack((prev) => [...prev, () => undoBatch.forEach((fn) => { try { fn(); } catch {} })]);
+            }
+            await (window.electronAPI as any)?.aiLiveCallToolResponse?.(functionResponses);
+          })();
         } else if (ev.type === 'error') {
           setLiveCallError(ev.error || 'Live call error');
           stopLiveCall();
@@ -2441,7 +2642,12 @@ export const AiCopilotProvider: React.FC<Props> = ({
       });
       liveCallUnsubRef.current = unsub;
 
-      const started = await window.electronAPI.aiLiveCallStart();
+      const started = await window.electronAPI.aiLiveCallStart({
+        serverUrl: getDesktopServerBaseUrl(),
+        authToken: getDesktopAuthToken() || '',
+        systemInstruction: 'You are MyStudio AI on a live voice call. Respond naturally and concisely in the user\'s language. You MUST use the provided Studio tools to read state or execute actions. Never say "done" if a tool returns ok:false. Never fall back to another preset if the requested preset does not exist. Always ask for confirmation before Go Live, stopping recording/stream, or deleting anything.',
+        tools: STUDIO_AI_TOOLS,
+      } as any);
       if (!started?.success) {
         setLiveCallError(started?.error || 'Could not start live voice call.');
         stopLiveCall();

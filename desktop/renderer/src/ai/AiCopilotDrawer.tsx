@@ -33,9 +33,11 @@ import {
   Image as ImageIcon,
   ArrowUp,
   ArrowDown,
+  LifeBuoy,
 } from 'lucide-react';
 import { v4 as uuidv4 } from 'uuid';
 import { useAiCopilot, type AiAttachment } from './useAiCopilot';
+import { AiHelpDiagnosticsPanel } from './AiHelpDiagnosticsPanel';
 import { FormattedMessage } from './FormattedMessage';
 import { formatRelativeTime } from './chatHistoryStore';
 
@@ -209,6 +211,7 @@ export const AiCopilotDrawer: React.FC = () => {
   const attachments = draftAttachments;
   const setAttachments = setDraftAttachments;
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [helpMode, setHelpMode] = useState(false);
   const [historySearch, setHistorySearch] = useState('');
   const [showArchivedHistory, setShowArchivedHistory] = useState(false);
   const [rowMenuId, setRowMenuId] = useState<string | null>(null);
@@ -1035,6 +1038,23 @@ export const AiCopilotDrawer: React.FC = () => {
             onClick={() => {
               setHeaderMenuOpen(false);
               setHistoryOpen(false);
+              setHelpMode((prev) => !prev);
+            }}
+            title="Help & Read-Only Diagnostics"
+            className={`w-7 h-7 rounded-md flex items-center justify-center transition-colors cursor-pointer ${
+              helpMode
+                ? 'bg-blue-600 text-white'
+                : 'text-slate-500 hover:text-slate-800 hover:bg-slate-100 dark:text-slate-400 dark:hover:text-white dark:hover:bg-[#252830]'
+            }`}
+          >
+            <LifeBuoy className="w-4 h-4" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setHeaderMenuOpen(false);
+              setHistoryOpen(false);
               openSettings('chatbot');
             }}
             title="Chatbot Settings"
@@ -1157,6 +1177,10 @@ export const AiCopilotDrawer: React.FC = () => {
         </div>
       </div>
 
+      {helpMode ? (
+        <AiHelpDiagnosticsPanel />
+      ) : (
+        <>
       {/* Conversations History Slide-Over Drawer */}
       {historyOpen && (() => {
         const q = historySearch.trim().toLowerCase();
@@ -2571,6 +2595,8 @@ export const AiCopilotDrawer: React.FC = () => {
             </div>
           )}
         </div>
+      )}
+        </>
       )}
     </div>
   );

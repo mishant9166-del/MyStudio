@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useEffect, useReducer, useRef } from 'react';
 import type { AudioDevice, AudioSource, AudioSourceType, PlaylistItem } from '../../../../shared/types';
 import { audioEngine } from '../services/audioEngine';
+import { getStartupAudioMonitoring } from '../utils/audioDefaults';
 
 interface AudioState {
   sources: AudioSource[];
@@ -68,13 +69,14 @@ const initialState: AudioState = {
   isShuffle: false
 };
 
-const loadState = (): AudioState => {
+export const loadAudioInitialState = (): AudioState => {
   try {
     const saved = localStorage.getItem('audio_state');
     const parsed = saved ? JSON.parse(saved) : {};
     const globalSound = localStorage.getItem('audio_global_sound') !== 'false';
     const presetAudio = localStorage.getItem('audio_preset_audio') !== 'false';
-    const audioMonitoring = localStorage.getItem('audio_monitoring') === 'true';
+    // Always start with mic monitoring OFF until the user explicitly turns it on
+    const audioMonitoring = getStartupAudioMonitoring(localStorage.getItem('audio_monitoring'));
     const noiseSuppression = localStorage.getItem('audio_noise_suppression') === 'true';
     const noiseLevel = parseInt(localStorage.getItem('audio_noise_level') || '-25', 10);
     const playlist = JSON.parse(localStorage.getItem('audio_playlist') || '[]');
@@ -412,7 +414,7 @@ const AudioContext = createContext<{
 } | undefined>(undefined);
 
 export const AudioProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [state, dispatch] = useReducer(audioReducer, initialState, loadState);
+  const [state, dispatch] = useReducer(audioReducer, initialState, loadAudioInitialState);
   const stateRef = useRef(state);
   stateRef.current = state;
 

@@ -22,9 +22,14 @@
       "dist/**/*",
       "!dist/win-unpacked",
       "!dist/win-unpacked/**/*",
+      "!dist/mac-arm64",
+      "!dist/mac-arm64/**/*",
       "!dist/*.exe",
+      "!dist/*.dmg",
+      "!dist/*.zip",
       "!dist/*.blockmap",
       "!dist/builder-debug.yml",
+      "!dist/builder-effective-config.yaml",
       "!dist/tests",
       "!dist/tests/**/*",
       "node_modules/**/*",
@@ -57,6 +62,9 @@
       "target": [
         "nsis"
       ]
+    },
+    "nsis": {
+      "artifactName": "${productName}-Setup-${version}.${ext}"
     }
   },
   "dependencies": {
