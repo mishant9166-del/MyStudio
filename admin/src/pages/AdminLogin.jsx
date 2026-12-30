@@ -19,15 +19,16 @@ export default function AdminLogin({ onSuccess }) {
     try {
       const res = await fetch(`${API_BASE}/api/admin/login`, {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: email.trim(), password }),
       });
       const data = await res.json();
-      if (!res.ok || !data.token) {
+      if (!res.ok || !data.admin) {
         toast.error(data.error || 'Invalid admin credentials');
         return;
       }
-      localStorage.setItem('mystudio_admin_token', data.token);
+      localStorage.removeItem('mystudio_admin_token');
       toast.success('Signed in as Super Admin');
       onSuccess(data.admin);
     } catch {

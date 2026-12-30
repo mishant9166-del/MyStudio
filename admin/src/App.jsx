@@ -12,6 +12,7 @@ import Analytics from './pages/Analytics';
 import Plans from './pages/Plans';
 import Placeholder from './pages/Placeholder';
 import Notifications from './pages/Notifications';
+import SupportTickets from './pages/SupportTickets';
 import Settings from './pages/Settings';
 import Contact from './pages/Contact';
 import AdminLogin from './pages/AdminLogin';
@@ -24,14 +25,13 @@ export default function App() {
   const [checking, setChecking] = useState(true);
 
   useEffect(() => {
-    const token = localStorage.getItem('mystudio_admin_token');
-    if (!token) {
-      setChecking(false);
-      return;
-    }
-    fetch(`${API_BASE}/api/admin/me`, {
-      headers: { 'x-admin-token': token },
-    })
+    const onUnauthorized = () => setAdmin(null);
+    window.addEventListener('mystudio-admin-unauthorized', onUnauthorized);
+    return () => window.removeEventListener('mystudio-admin-unauthorized', onUnauthorized);
+  }, []);
+
+  useEffect(() => {
+    fetch(`${API_BASE}/api/admin/me`, { credentials: 'include' })
       .then((r) => (r.ok ? r.json() : Promise.reject()))
       .then((d) => setAdmin(d.admin || { email: 'admin@mystudio.com' }))
       .catch(() => {
@@ -80,7 +80,7 @@ export default function App() {
           <Route path="live-streams" element={<Placeholder title="Live Streams" description="View active live streams from your users." />} />
           <Route path="reports" element={<Placeholder title="Reports" description="Generate and export custom reports." />} />
           <Route path="notifications" element={<Notifications />} />
-          <Route path="support-tickets" element={<Placeholder title="Support Tickets" description="Manage user support requests (Kanban style)." />} />
+          <Route path="support-tickets" element={<SupportTickets />} />
           <Route path="audit-logs" element={<Placeholder title="Audit Logs" description="Track all admin and user actions." />} />
           <Route path="security" element={<Placeholder title="Security Center" description="Manage 2FA, IP whitelisting, and threat detection." />} />
           <Route path="integrations" element={<Placeholder title="Integrations" description="Manage webhooks, Razorpay, and Discord integrations." />} />

@@ -2,6 +2,9 @@
 node_modules/
 npm-debug.log
 yarn-error.log
+backend/backups/
+screenshots-1c/
+screenshots-phase2/
 
 # Electron
 dist/

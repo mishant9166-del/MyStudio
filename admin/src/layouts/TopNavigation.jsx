@@ -16,25 +16,21 @@ export default function TopNavigation({ toggleSidebar, isSidebarOpen }) {
       transition={{ duration: 0.5, ease: "easeOut" }}
       className="topbar-container"
     >
-      <div className="topbar-left" style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
-        
-        {/* <button className="action-btn" onClick={toggleSidebar} title="Toggle Sidebar">
+      <div className="topbar-left" style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0 }}>
+        <button
+          type="button"
+          className="action-btn mobile-menu-btn"
+          onClick={toggleSidebar}
+          aria-label="Toggle navigation menu"
+          title="Menu"
+        >
           <Menu size={20} />
-        </button> */}
+        </button>
         <img 
           src="/logo new site (2).png" 
           alt="MyStudio Logo" 
-          style={{ 
-            height: '60px', 
-            width: 'auto',
-            objectFit: 'contain', 
-            flexShrink: 0 
-          }} 
+          className="topbar-logo"
         />
-        {/* <div className="search-box">
-          <Search size={18} className="search-icon" />
-          <input type="text" placeholder="Search by User ID, Device ID, or Email..." />
-        </div> */}
       </div>
 
       <div className="topbar-right">
