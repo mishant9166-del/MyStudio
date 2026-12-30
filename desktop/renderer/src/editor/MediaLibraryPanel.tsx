@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Film, Image as ImageIcon, Music, Plus, Search, AlertTriangle, Trash2 } from 'lucide-react';
+import { Film, Image as ImageIcon, Music, Plus, Search, AlertTriangle, Trash2, X } from 'lucide-react';
 import { formatTimeUs, type MediaAsset, type MediaKind } from '../../../../shared/editor/browser';
 import type { MediaUiMeta } from './types';
 
@@ -14,6 +14,8 @@ interface Props {
   onImport: () => void;
   onAddToTimeline: (mediaId: string) => void;
   onRequestRemoveMedia?: (mediaId: string) => void;
+  onRelinkMedia?: (mediaId: string) => void;
+  onRelinkFolder?: () => void;
 }
 
 type FilterKey = 'all' | MediaKind;
@@ -25,7 +27,7 @@ const MiniWaveform: React.FC<{ peaks: number[] }> = ({ peaks }) => {
       {bars.map((peak, idx) => (
         <div
           key={idx}
-          className="w-[3px] rounded-full bg-[#1D5FE0]/75"
+          className="w-[3px] rounded-full bg-[var(--ed-accent)]/75"
           style={{ height: `${Math.max(12, Math.min(100, peak))}%` }}
         />
       ))}
@@ -44,6 +46,8 @@ export const MediaLibraryPanel: React.FC<Props> = ({
   onImport,
   onAddToTimeline,
   onRequestRemoveMedia,
+  onRelinkMedia,
+  onRelinkFolder,
 }) => {
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<FilterKey>('all');
@@ -56,6 +60,11 @@ export const MediaLibraryPanel: React.FC<Props> = ({
       return true;
     });
   }, [media, filter, search]);
+
+  const missingCount = useMemo(
+    () => media.filter((m) => mediaMeta[m.id] && mediaMeta[m.id].status !== 'ok').length,
+    [media, mediaMeta]
+  );
 
   const filterBtn = (key: FilterKey, label: string) => (
     <button
@@ -74,50 +83,80 @@ export const MediaLibraryPanel: React.FC<Props> = ({
   return (
     <div className="flex flex-col flex-1 min-h-0 overflow-hidden bg-[var(--ed-bg-panel)] text-[var(--ed-text)]">
       <div className="p-3 pb-2 space-y-2.5 shrink-0 border-b border-[var(--ed-border)]">
-        <button
-          onClick={onImport}
-          disabled={importing}
-          className="w-full h-9 inline-flex items-center justify-center gap-1.5 rounded-[4px] border border-[var(--ed-accent)] bg-transparent hover:bg-[var(--ed-accent-soft)] disabled:opacity-50 text-[var(--ed-accent-text)] text-[12px] font-semibold transition-colors cursor-pointer whitespace-nowrap"
-          title="Import video, audio, or image files"
-        >
-          <Plus className="w-3.5 h-3.5" />
-          {importing ? 'Importing...' : 'Import media'}
-        </button>
+        {/* Unified Search + Import command bar */}
+        <div className="flex items-center h-8 rounded-[4px] border border-[var(--ed-border)] bg-[var(--ed-bg-subtle)] overflow-hidden transition-colors focus-within:border-[var(--ed-accent)] focus-within:ring-1 focus-within:ring-[var(--ed-accent)]/25">
+          <div className="relative flex-1 min-w-0 flex items-center h-full">
+            <Search className="w-3.5 h-3.5 text-[var(--ed-text-muted)] ml-2.5 shrink-0 pointer-events-none" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search media..."
+              className="w-full h-full px-2 !border-0 !bg-transparent !shadow-none !outline-none focus:!outline-none text-[11.5px] text-[var(--ed-text)] placeholder:text-[var(--ed-text-muted)] min-w-0"
+            />
+            {search && (
+              <button
+                type="button"
+                onClick={() => setSearch('')}
+                title="Clear search"
+                aria-label="Clear search"
+                className="p-1 mr-1 text-[var(--ed-text-muted)] hover:text-[var(--ed-text)] cursor-pointer shrink-0"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            )}
+          </div>
+          <span className="w-px h-4 bg-[var(--ed-border)] shrink-0" aria-hidden="true" />
+          <button
+            type="button"
+            onClick={onImport}
+            disabled={importing}
+            title="Import video, audio, or image files"
+            className="h-full px-2.5 shrink-0 inline-flex items-center gap-1 bg-[var(--ed-accent-soft)] hover:bg-[var(--ed-accent)] text-[var(--ed-accent-text)] hover:text-white disabled:opacity-50 text-[11.5px] font-semibold transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <Plus className="w-3.5 h-3.5 shrink-0" />
+            <span>{importing ? 'Importing…' : 'Import'}</span>
+          </button>
+        </div>
 
         {importing && importProgress && importProgress.total > 0 && (
-          <div className="p-2 rounded-[8px] bg-[#EAF1FD] border border-[#BFD5FA] space-y-1">
-            <div className="flex items-center justify-between gap-2 text-[10px] text-[#1D4ED8]">
+          <div className="p-2 rounded-[4px] bg-[var(--ed-accent-soft)] border border-[var(--ed-border)] space-y-1">
+            <div className="flex items-center justify-between gap-2 text-[10px] text-[var(--ed-accent-text)]">
               <span className="truncate font-medium">
                 {importProgress.index}/{importProgress.total} · {importProgress.fileName || 'finishing...'}
               </span>
               {onCancelImport && (
                 <button
                   onClick={onCancelImport}
-                  className="px-1.5 py-0.5 rounded bg-white border border-[#93C5FD] text-[#1D4ED8] text-[9.5px] font-semibold cursor-pointer shrink-0 hover:bg-[#F3F5F8]"
+                  className="ed-btn !h-6 !px-1.5 !text-[9.5px] shrink-0"
                 >
                   Cancel
                 </button>
               )}
             </div>
-            <div className="h-1.5 rounded-full bg-white overflow-hidden">
+            <div className="h-1.5 rounded-full bg-[var(--ed-bg-panel)] overflow-hidden">
               <div
-                className="h-full bg-[#1D5FE0] transition-all duration-150"
+                className="h-full bg-[var(--ed-accent)] transition-all duration-150"
                 style={{ width: `${Math.min(100, Math.round((importProgress.index / importProgress.total) * 100))}%` }}
               />
             </div>
           </div>
         )}
 
-        <div className="relative">
-          <Search className="w-3.5 h-3.5 text-[#8A93A2] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search media..."
-            className="w-full h-8 pl-8 pr-2.5 rounded-[8px] border border-[#D8DDE6] bg-white text-[11.5px] text-[#1F2937] placeholder:text-[#8A93A2] focus:outline-none focus:ring-2 focus:ring-[#1D5FE0]/25"
-          />
-        </div>
+        {missingCount > 0 && onRelinkFolder && (
+          <div className="p-2 rounded-[4px] bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 flex items-center justify-between gap-2 text-[10.5px] text-red-700 dark:text-red-300">
+            <span className="truncate font-medium">
+              {missingCount} missing {missingCount === 1 ? 'file' : 'files'}
+            </span>
+            <button
+              type="button"
+              onClick={onRelinkFolder}
+              className="ed-btn !h-6 !px-2 !text-[10px] shrink-0"
+            >
+              Relink folder…
+            </button>
+          </div>
+        )}
 
         <div className="flex items-center gap-1 flex-wrap">
           {filterBtn('all', 'All')}
@@ -155,10 +194,10 @@ export const MediaLibraryPanel: React.FC<Props> = ({
                 <div
                   key={item.id}
                   onClick={() => onSelectMedia(item.id)}
-                  className={`group rounded-[10px] border overflow-hidden cursor-pointer transition-all bg-white ${
+                  className={`group rounded-[4px] border overflow-hidden cursor-pointer transition-all bg-[var(--ed-bg-panel)] ${
                     isSelected
-                      ? 'border-[#1D5FE0] ring-2 ring-[#1D5FE0]/20'
-                      : 'border-[#E2E6EC] hover:border-[#BFD5FA]'
+                      ? 'border-[var(--ed-accent)] ring-1 ring-[var(--ed-accent)]/30'
+                      : 'border-[var(--ed-border)] hover:border-[var(--ed-accent)]/60'
                   }`}
                 >
                   <div className={`relative aspect-video ${placeholderBg} flex items-center justify-center overflow-hidden`}>
@@ -181,20 +220,35 @@ export const MediaLibraryPanel: React.FC<Props> = ({
                     )}
 
                     {isBroken ? (
-                      <span
-                        title={meta.error || meta.status}
-                        className="absolute bottom-1 left-1 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-red-600 text-white text-[9px] font-bold uppercase"
-                      >
-                        <AlertTriangle className="w-2.5 h-2.5" />
-                        {meta.status}
-                      </span>
+                      <>
+                        <span
+                          title={meta.error || meta.status}
+                          className="absolute bottom-1 left-1 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-red-600 text-white text-[9px] font-bold uppercase"
+                        >
+                          <AlertTriangle className="w-2.5 h-2.5" />
+                          {meta.status}
+                        </span>
+                        {onRelinkMedia && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onRelinkMedia(item.id);
+                            }}
+                            className="absolute bottom-1 right-1 px-1.5 py-0.5 rounded-[4px] bg-[var(--ed-bg-panel)] border border-[var(--ed-border)] hover:border-[var(--ed-accent)] text-[var(--ed-text)] text-[9px] font-semibold cursor-pointer shadow-sm"
+                            title="Relink this missing file"
+                          >
+                            Relink
+                          </button>
+                        )}
+                      </>
                     ) : (
                       <button
                         onClick={(e) => {
                           e.stopPropagation();
                           onAddToTimeline(item.id);
                         }}
-                        className="absolute bottom-1 right-1 px-1.5 py-0.5 rounded bg-[#1D5FE0] hover:bg-[#174FC0] text-white text-[9px] font-semibold opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
+                        className="absolute bottom-1 right-1 px-1.5 py-0.5 rounded-[4px] bg-[var(--ed-accent)] hover:bg-[var(--ed-accent-hover)] text-white text-[9px] font-semibold opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
                         title="Add clip to timeline"
                       >
                         + Add

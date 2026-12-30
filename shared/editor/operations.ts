@@ -9,6 +9,7 @@ import {
   MAX_AUDIO_TRACKS,
   MAX_TOTAL_TRACKS,
   MAX_VIDEO_TRACKS,
+  PROJECT_SCHEMA_VERSION_WITH_LAYERS,
   type BlurRegion,
   type ClipEffect,
   type EndScreenConfig,
@@ -23,6 +24,7 @@ import {
   type TrackAudioRole,
   type TransitionType,
 } from './schema';
+import type { AdjustmentLayerItem, ImportedLutAsset } from './luts';
 import { discoverAdjacentVideoCuts, pruneInvalidTransitions } from './transitions';
 import { assertSignedTimeUs, assertTimeUs, type TimeUs } from './time';
 import {
@@ -534,9 +536,23 @@ export function renameTrack(
   );
 }
 
+export const PROTECTED_DEFAULT_TRACK_IDS = new Set([
+  'track-v1',
+  'track-v2',
+  'track-a1',
+  'track-a2',
+]);
+
+export function isProtectedDefaultTrack(trackId: string): boolean {
+  return PROTECTED_DEFAULT_TRACK_IDS.has(trackId);
+}
+
 export function removeTrack(project: EditorProject, trackId: string, updatedAtIso?: string): EditorProject {
   if (trackId === 'track-v1') {
     throw new Error('V1 Main Video track cannot be removed.');
+  }
+  if (isProtectedDefaultTrack(trackId)) {
+    throw new Error(`Default track "${trackId}" cannot be removed.`);
   }
   if (!project.tracks.some((t) => t.id === trackId)) {
     throw new Error(`Track "${trackId}" not found.`);
@@ -1404,6 +1420,114 @@ export function setProjectEndScreen(
     {
       ...project,
       endScreen: { ...endScreen },
+    },
+    updatedAtIso
+  );
+}
+
+/**
+ * Adds an imported .cube 3D LUT asset and bumps schemaVersion to 2
+ * so older builds safely reject the file instead of exporting without LUTs.
+ */
+export function addImportedLut(
+  project: EditorProject,
+  lut: ImportedLutAsset,
+  updatedAtIso?: string
+): EditorProject {
+  const existing = project.luts ?? [];
+  if (existing.some((l) => l.id === lut.id)) {
+    throw new Error(`LUT "${lut.id}" already exists.`);
+  }
+  return touch(
+    {
+      ...project,
+      schemaVersion: PROJECT_SCHEMA_VERSION_WITH_LAYERS,
+      luts: [...existing, { ...lut }],
+    },
+    updatedAtIso
+  );
+}
+
+export function removeImportedLut(
+  project: EditorProject,
+  lutId: string,
+  updatedAtIso?: string
+): EditorProject {
+  const nextLuts = (project.luts ?? []).filter((l) => l.id !== lutId);
+  const nextLayers = (project.adjustmentLayers ?? []).map((layer) =>
+    layer.lutId === lutId ? { ...layer, lutId: undefined, lutStrengthBp: 0 } : layer
+  );
+  return touch(
+    {
+      ...project,
+      luts: nextLuts,
+      ...(project.adjustmentLayers ? { adjustmentLayers: nextLayers } : {}),
+    },
+    updatedAtIso
+  );
+}
+
+/**
+ * Adds a timeline adjustment layer and bumps schemaVersion to 2
+ * so older builds safely reject the file instead of ignoring adjustment layers during export.
+ */
+export function addAdjustmentLayer(
+  project: EditorProject,
+  layer: AdjustmentLayerItem,
+  updatedAtIso?: string
+): EditorProject {
+  assertTimeUs(layer.timelineStartUs, 'layer.timelineStartUs');
+  assertTimeUs(layer.durationUs, 'layer.durationUs');
+  if (layer.durationUs <= 0) {
+    throw new Error('Adjustment layer duration must be positive.');
+  }
+  const existing = project.adjustmentLayers ?? [];
+  if (existing.some((l) => l.id === layer.id)) {
+    throw new Error(`Adjustment layer "${layer.id}" already exists.`);
+  }
+  return touch(
+    {
+      ...project,
+      schemaVersion: PROJECT_SCHEMA_VERSION_WITH_LAYERS,
+      adjustmentLayers: [...existing, { ...layer }],
+    },
+    updatedAtIso
+  );
+}
+
+export function updateAdjustmentLayer(
+  project: EditorProject,
+  layerId: string,
+  patch: Partial<Omit<AdjustmentLayerItem, 'id'>>,
+  updatedAtIso?: string
+): EditorProject {
+  const existing = project.adjustmentLayers ?? [];
+  if (!existing.some((l) => l.id === layerId)) {
+    throw new Error(`Adjustment layer "${layerId}" not found.`);
+  }
+  if (patch.timelineStartUs !== undefined) assertTimeUs(patch.timelineStartUs, 'timelineStartUs');
+  if (patch.durationUs !== undefined) {
+    assertTimeUs(patch.durationUs, 'durationUs');
+    if (patch.durationUs <= 0) throw new Error('Adjustment layer duration must be positive.');
+  }
+  return touch(
+    {
+      ...project,
+      adjustmentLayers: existing.map((l) => (l.id === layerId ? { ...l, ...patch } : l)),
+    },
+    updatedAtIso
+  );
+}
+
+export function removeAdjustmentLayer(
+  project: EditorProject,
+  layerId: string,
+  updatedAtIso?: string
+): EditorProject {
+  return touch(
+    {
+      ...project,
+      adjustmentLayers: (project.adjustmentLayers ?? []).filter((l) => l.id !== layerId),
     },
     updatedAtIso
   );

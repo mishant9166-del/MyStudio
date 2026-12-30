@@ -11,6 +11,8 @@ export interface ProjectHistory {
   canUndo: () => boolean;
   canRedo: () => boolean;
   depth: () => { past: number; future: number };
+  /** Replaces the current snapshot without adding an undo step or clearing redo history. */
+  replacePresentSilently: (next: EditorProject) => EditorProject;
 }
 
 function cloneSnapshot(project: EditorProject): EditorProject {
@@ -88,5 +90,9 @@ export function createProjectHistory(initialProject: EditorProject, maxDepth = 1
     canUndo: () => past.length > 0,
     canRedo: () => future.length > 0,
     depth: () => ({ past: past.length, future: future.length }),
+    replacePresentSilently: (next: EditorProject) => {
+      present = cloneSnapshot(next);
+      return cloneSnapshot(present);
+    },
   };
 }

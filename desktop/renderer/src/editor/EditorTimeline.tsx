@@ -27,6 +27,7 @@ import {
   getTrackAudioRole,
   getTrackHeightPx,
   getTrackVolumeBp,
+  isProtectedDefaultTrack,
   isTrackAudible,
   parseSavedTimelineHeight,
   parseSavedTrackHeights,
@@ -495,6 +496,7 @@ export const EditorTimeline: React.FC<Props> = ({
     });
   };
   const [viewport, setViewport] = useState<{ left: number; width: number }>({ left: 0, width: 1400 });
+  const [lanesViewportWidthPx, setLanesViewportWidthPx] = useState<number>(900);
   const [winHeight, setWinHeight] = useState<number>(() =>
     typeof window !== 'undefined' ? window.innerHeight : 768
   );
@@ -580,10 +582,12 @@ export const EditorTimeline: React.FC<Props> = ({
     const el = scrollRef.current;
     if (!el) return;
     const updateViewport = () => {
+      const headerWidthPx = window.innerWidth >= 1280 ? 192 : 172;
       setViewport({
-        left: Math.max(0, el.scrollLeft - 192),
-        width: el.clientWidth + 192,
+        left: Math.max(0, el.scrollLeft - headerWidthPx),
+        width: el.clientWidth + headerWidthPx,
       });
+      setLanesViewportWidthPx(Math.max(0, el.clientWidth - headerWidthPx));
     };
     updateViewport();
     const ro = new ResizeObserver(updateViewport);
@@ -600,7 +604,12 @@ export const EditorTimeline: React.FC<Props> = ({
   const levels = computeTrackAndMasterLevels(tracks, clips, mediaDurations, mediaPeaks, playheadUs);
   const pxPerSec = BASE_PX_PER_SEC * zoom;
   const displayDurationUs = Math.max(60_000_000, totalDurationUs + 15_000_000);
-  const timelineWidthPx = Math.max(900, Math.round((displayDurationUs / 1_000_000) * pxPerSec));
+  const contentWidthPx = Math.max(0, Math.round((displayDurationUs / 1_000_000) * pxPerSec));
+  const timelineWidthPx = Math.max(lanesViewportWidthPx, contentWidthPx);
+  const rulerDurationUs = Math.max(
+    displayDurationUs,
+    Math.ceil((timelineWidthPx / pxPerSec) * 1_000_000)
+  );
 
   const usToPx = (us: number) => Math.round((us / 1_000_000) * pxPerSec);
   const pxToUs = (px: number) => Math.max(0, Math.round((px / pxPerSec) * 1_000_000));
@@ -622,7 +631,8 @@ export const EditorTimeline: React.FC<Props> = ({
   const handleRulerClick = (e: React.MouseEvent<HTMLDivElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
     const x = Math.max(0, e.clientX - rect.left);
-    onSeek(applySnap(pxToUs(x)));
+    const rawUs = applySnap(pxToUs(x));
+    onSeek(Math.min(Math.max(0, totalDurationUs), rawUs));
   };
 
   const startDrag = (
@@ -703,7 +713,7 @@ export const EditorTimeline: React.FC<Props> = ({
 
   const tickStepSec = zoom >= 3 ? 5 : zoom >= 1.5 ? 10 : 15;
   const ticks: number[] = [];
-  for (let s = 0; s * 1_000_000 <= displayDurationUs; s += tickStepSec) {
+  for (let s = 0; s * 1_000_000 <= rulerDurationUs; s += tickStepSec) {
     ticks.push(s * 1_000_000);
   }
 
@@ -955,7 +965,7 @@ export const EditorTimeline: React.FC<Props> = ({
             const nrHint = nrStatusText?.[track.id];
             const audioRole = getTrackAudioRole(track);
             const isActiveTrack = activeTrackId === track.id;
-            const canRemove = track.id !== 'track-v1' && Boolean(onRemoveTrack);
+            const canRemove = !isProtectedDefaultTrack(track.id) && Boolean(onRemoveTrack);
             const removeBlocked = Boolean(recordingTargetTrackId && recordingTargetTrackId === track.id);
             const clipCount = clips.filter((c) => c.trackId === track.id).length;
             const rowHeightPx = getTrackHeightPx(trackHeights, track.id);
@@ -1126,13 +1136,13 @@ export const EditorTimeline: React.FC<Props> = ({
 
         <div
           ref={lanesRef}
-          style={{ width: timelineWidthPx }}
-          className="shrink-0 relative bg-[#F8F9FB]"
+          style={{ minWidth: timelineWidthPx }}
+          className="flex-1 relative bg-[#F8F9FB]"
         >
           {/* Clickable Time Ruler (pinned while scrolling vertically) */}
           <div
             onClick={handleRulerClick}
-            className="h-5 border-b border-[#EEF0F4] sticky top-0 z-30 cursor-pointer select-none bg-white"
+            className="h-5 border-b border-[#EEF0F4] sticky top-0 z-30 cursor-pointer select-none bg-white overflow-hidden"
             title="Click to seek"
           >
             {ticks.map((t) => (
@@ -1193,7 +1203,7 @@ export const EditorTimeline: React.FC<Props> = ({
                 onClick={() => onSeek(toClip.timelineStartUs)}
                 title={`${tr.type} (${Math.round(tr.durationUs / 1000)}ms)`}
                 style={{ left: Math.max(0, usToPx(toClip.timelineStartUs) - 14) }}
-                className="absolute top-10 z-20 px-1 h-4 rounded bg-[#1D5FE0] text-white text-[8px] font-bold shadow cursor-pointer"
+                className="absolute top-10 z-20 px-1 h-4 rounded-[4px] bg-[var(--ed-accent)] text-white text-[8px] font-bold shadow cursor-pointer"
               >
                 ⋈
               </button>

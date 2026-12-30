@@ -4,7 +4,6 @@ import {
   Check,
   Loader2,
   Scissors,
-  Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
@@ -243,7 +242,7 @@ export const SilenceRemovalPanel: React.FC<Props> = ({
             checked={settings.useNoiseReduction}
             disabled={busy}
             onChange={(e) => setSettings((s) => ({ ...s, useNoiseReduction: e.target.checked }))}
-            className="mt-0.5 accent-blue-600"
+            className="mt-0.5 accent-[#1F5AA6]"
           />
           <span>Ignore room noise (NR filter, delay-compensated)</span>
         </label>
@@ -251,9 +250,9 @@ export const SilenceRemovalPanel: React.FC<Props> = ({
         <button
           onClick={handleDetect}
           disabled={busy || !selectedTrackId}
-          className="w-full h-8 flex items-center justify-center gap-1.5 px-2.5 rounded-[8px] bg-[#1D5FE0] hover:bg-[#174FC0] disabled:opacity-50 text-white text-[11.5px] font-semibold cursor-pointer"
+          className="ed-btn w-full"
         >
-          {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+          {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Scissors className="w-3.5 h-3.5" />}
           Detect Silences
         </button>
 
@@ -264,7 +263,7 @@ export const SilenceRemovalPanel: React.FC<Props> = ({
               <span className="tabular-nums">{progress.percent}%</span>
             </div>
             <div className="w-full h-1.5 bg-slate-200 dark:bg-[#2E323A] rounded-full overflow-hidden">
-              <div className="h-full bg-blue-600" style={{ width: `${Math.max(4, progress.percent)}%` }} />
+              <div className="h-full bg-[var(--ed-accent)]" style={{ width: `${Math.max(4, progress.percent)}%` }} />
             </div>
             <button onClick={handleCancel} className="text-[10.5px] text-red-600 font-semibold hover:underline cursor-pointer">
               Cancel
@@ -298,7 +297,7 @@ export const SilenceRemovalPanel: React.FC<Props> = ({
         <div className="px-3 py-2 border-b border-slate-100 dark:border-[#2A2D34] space-y-1.5 shrink-0">
           <div className="flex items-center justify-between text-[10px]">
             <div className="flex gap-1.5">
-              <button onClick={selectSafe} className="text-blue-600 font-semibold hover:underline cursor-pointer">
+              <button onClick={selectSafe} className="text-[var(--ed-accent-text)] font-semibold hover:underline cursor-pointer">
                 Select Safe
               </button>
               <button onClick={keepAll} className="text-slate-500 hover:underline cursor-pointer">
@@ -341,7 +340,7 @@ export const SilenceRemovalPanel: React.FC<Props> = ({
               <div className="flex items-center justify-between gap-1">
                 <button
                   onClick={() => onSeek(r.startUs)}
-                  className="font-mono text-slate-700 dark:text-slate-200 hover:text-blue-600 cursor-pointer"
+                  className="font-mono text-slate-700 dark:text-slate-200 hover:text-[var(--ed-accent-text)] cursor-pointer"
                   title="Seek to silence start"
                 >
                   {formatTimeUs(r.startUs).slice(0, 8)} → {formatTimeUs(r.endUs).slice(0, 8)}

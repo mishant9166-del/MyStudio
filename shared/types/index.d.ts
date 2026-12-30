@@ -783,6 +783,59 @@ declare global {
       }>;
       editorCancelThumbs?: (payload?: { requestIdPrefix?: string }) => Promise<{ ok: boolean; canceled: number }>;
       editorSetThumbsPaused?: (paused: boolean) => Promise<{ ok: boolean; paused: boolean }>;
+      editorRelinkFileDialog?: (expectedKind?: 'video' | 'audio' | 'image') => Promise<{
+        canceled: boolean;
+        item: any | null;
+        error?: string;
+      }>;
+      editorRelinkFolderDialog?: (missingNames?: string[]) => Promise<{
+        canceled: boolean;
+        folderPath: string | null;
+        items: any[];
+        error?: string;
+      }>;
+      editorPresetsLoad?: () => Promise<{
+        ok: boolean;
+        presets: any[];
+        warning?: string;
+        backupPath?: string;
+      }>;
+      editorPresetsSaveAll?: (presets: any[]) => Promise<{
+        ok: boolean;
+        warning?: string;
+        backupPath?: string;
+        error?: string;
+      }>;
+      editorAudioPickFolder?: (title?: string) => Promise<{
+        canceled: boolean;
+        folderPath: string | null;
+        error?: string;
+      }>;
+      editorAudioScanFolder?: (folderPath: string) => Promise<{
+        ok: boolean;
+        items: Array<{ filePath: string; name: string; sizeBytes: number }>;
+        error?: string;
+      }>;
+      editorProxyCreate?: (req: { mediaId: string; filePath: string; durationUs: number; hasAudio?: boolean }) => Promise<{
+        ok: boolean;
+        proxyPath?: string;
+        cached?: boolean;
+        paused?: boolean;
+        canceled?: boolean;
+        error?: string;
+      }>;
+      editorProxyCancel?: (mediaId?: string) => Promise<{ ok: boolean }>;
+      editorProxySetPaused?: (paused: boolean) => Promise<{ ok: boolean; paused: boolean }>;
+      editorProxyStatus?: () => Promise<{ paused: boolean; activeMediaId: string | null; proxyPaths: Record<string, string> }>;
+      editorProxyClear?: () => Promise<{ ok: boolean }>;
+      onEditorProxyProgress?: (callback: (payload: any) => void) => () => void;
+      editorLutImportDialog?: () => Promise<{
+        canceled: boolean;
+        lut: { id: string; name: string; filePath: string; size: number; fileSizeBytes?: number } | null;
+        error?: string;
+      }>;
+      editorLutRead?: (filePath: string) => Promise<{ ok: boolean; content?: string; error?: string }>;
+      editorLutCheckFiles?: (paths: string[]) => Promise<{ ok: boolean; missing: string[] }>;
     };
   }
 }

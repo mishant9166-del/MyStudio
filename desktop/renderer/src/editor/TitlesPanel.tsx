@@ -68,10 +68,10 @@ export const TitlesPanel: React.FC<Props> = ({
             <button
               key={tpl.id}
               onClick={() => handleAdd(tpl.id)}
-              className={`flex items-center justify-center gap-1 py-1.5 px-1 rounded border text-[10px] font-semibold cursor-pointer ${
+              className={`ed-btn !h-7 !px-1 !text-[10px] gap-1 ${
                 lastAdded === tpl.id
-                  ? 'border-purple-400 bg-purple-50 dark:bg-purple-950/30 text-purple-700 dark:text-purple-200'
-                  : 'border-slate-200 dark:border-[#32363F] bg-white dark:bg-[#22252B] text-slate-700 dark:text-slate-200 hover:bg-slate-50'
+                  ? '!border-[var(--ed-accent)] !bg-[var(--ed-accent-soft)] !text-[var(--ed-accent-text)]'
+                  : ''
               }`}
             >
               <Plus className="w-3 h-3" />

@@ -87,7 +87,7 @@ export const EndScreenPanel: React.FC<Props> = ({
           type="checkbox"
           checked={cfg.enabled}
           onChange={(e) => update({ enabled: e.target.checked })}
-          className="accent-[#1D5FE0]"
+          className="accent-[#1F5AA6]"
         />
       </label>
 
@@ -110,7 +110,7 @@ export const EndScreenPanel: React.FC<Props> = ({
             <button
               type="button"
               onClick={() => onSeek(contentEndUs)}
-              className="font-mono font-semibold text-[#1D5FE0] hover:underline cursor-pointer"
+              className="font-mono font-semibold text-[var(--ed-accent-text)] hover:underline cursor-pointer"
             >
               {formatTimeUs(contentEndUs)}
             </button>
@@ -203,7 +203,7 @@ export const EndScreenPanel: React.FC<Props> = ({
               <button
                 type="button"
                 onClick={() => handlePickImage('background')}
-                className="flex-1 h-7 px-2 rounded-[6px] border border-[#E2E6EC] bg-white hover:bg-[#F3F5F8] text-[10.5px] font-medium inline-flex items-center justify-center gap-1 cursor-pointer"
+                className="ed-btn flex-1 !h-7 !text-[10.5px] gap-1"
               >
                 <ImageIcon className="w-3 h-3" /> {cfg.bgImagePath ? 'Change Photo' : 'Add Photo'}
               </button>
@@ -211,7 +211,7 @@ export const EndScreenPanel: React.FC<Props> = ({
                 <button
                   type="button"
                   onClick={() => update({ bgImagePath: undefined })}
-                  className="h-7 px-2 rounded-[6px] border border-[#E2E6EC] text-red-600 hover:bg-red-50 cursor-pointer"
+                  className="ed-btn !h-7 !px-2 !text-red-600"
                   title="Clear background photo"
                 >
                   <Trash2 className="w-3 h-3" />
@@ -223,7 +223,7 @@ export const EndScreenPanel: React.FC<Props> = ({
               <button
                 type="button"
                 onClick={() => handlePickImage('logo')}
-                className="flex-1 h-7 px-2 rounded-[6px] border border-[#E2E6EC] bg-white hover:bg-[#F3F5F8] text-[10.5px] font-medium inline-flex items-center justify-center gap-1 cursor-pointer"
+                className="ed-btn flex-1 !h-7 !text-[10.5px] gap-1"
               >
                 <ImageIcon className="w-3 h-3" /> {cfg.logoPath ? 'Change Logo' : 'Add Logo'}
               </button>
@@ -231,7 +231,7 @@ export const EndScreenPanel: React.FC<Props> = ({
                 <button
                   type="button"
                   onClick={() => update({ logoPath: undefined })}
-                  className="h-7 px-2 rounded-[6px] border border-[#E2E6EC] text-red-600 hover:bg-red-50 cursor-pointer"
+                  className="ed-btn !h-7 !px-2 !text-red-600"
                   title="Clear logo"
                 >
                   <Trash2 className="w-3 h-3" />
@@ -250,14 +250,14 @@ export const EndScreenPanel: React.FC<Props> = ({
         <button
           type="button"
           onClick={handleSaveDefault}
-          className="flex-1 h-7 px-2 rounded-[6px] bg-[#EAF1FD] hover:bg-[#DCE8FC] text-[#1D5FE0] text-[10.5px] font-semibold inline-flex items-center justify-center gap-1 cursor-pointer"
+          className="ed-btn flex-1 !h-7 !text-[10.5px] gap-1 !bg-[var(--ed-accent-soft)] !border-[var(--ed-accent)] !text-[var(--ed-accent-text)]"
         >
           <Save className="w-3 h-3" /> Save Default
         </button>
         <button
           type="button"
           onClick={handleLoadDefault}
-          className="h-7 px-2 rounded-[6px] border border-[#E2E6EC] bg-white hover:bg-[#F3F5F8] text-[#374151] text-[10.5px] font-medium inline-flex items-center gap-1 cursor-pointer"
+          className="ed-btn !h-7 !px-2 !text-[10.5px] gap-1"
         >
           <RotateCcw className="w-3 h-3" /> Use Default
         </button>

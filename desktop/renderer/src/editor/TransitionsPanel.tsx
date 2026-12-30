@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { AlertTriangle, Sparkles } from 'lucide-react';
+import { AlertTriangle, Shuffle } from 'lucide-react';
 import {
   discoverAdjacentVideoCuts,
   formatTimeUs,
@@ -93,9 +93,9 @@ export const TransitionsPanel: React.FC<Props> = ({
         <button
           onClick={() => onApplyToAll(defaultType, defaultDurMs * 1000, includeRemoved)}
           disabled={cuts.length === 0}
-          className="w-full flex items-center justify-center gap-1.5 py-1.5 rounded-md bg-blue-600 hover:bg-blue-700 disabled:opacity-40 text-white text-[11px] font-semibold cursor-pointer"
+          className="ed-btn w-full"
         >
-          <Sparkles className="w-3.5 h-3.5" />
+          <Shuffle className="w-3.5 h-3.5" />
           Apply to All Cuts ({includeRemoved ? cuts.length : cuts.length - removedCount})
         </button>
       </div>
@@ -116,12 +116,12 @@ export const TransitionsPanel: React.FC<Props> = ({
                 <div className="flex items-center justify-between">
                   <button
                     onClick={() => onSeek(cut.cutTimeUs)}
-                    className="font-semibold text-slate-700 dark:text-slate-200 hover:text-blue-600 cursor-pointer"
+                    className="font-semibold text-slate-700 dark:text-slate-200 hover:text-[var(--ed-accent-text)] cursor-pointer"
                   >
                     Cut #{idx + 1} · {formatTimeUs(cut.cutTimeUs).slice(0, 8)}
                   </button>
                   {cut.transition && (
-                    <span className="text-[9.5px] text-blue-600 font-semibold tabular-nums">
+                    <span className="text-[9.5px] text-[var(--ed-accent-text)] font-semibold tabular-nums">
                       {Math.round(cut.transition.durationUs / 1000)}ms
                     </span>
                   )}
