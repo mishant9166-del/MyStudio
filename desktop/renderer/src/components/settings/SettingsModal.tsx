@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import { startBrowserOAuth, type OAuthProvider } from '../../services/oauthService';
 import { useLanguage } from '../../context/LanguageContext';
 import { useVirtualCamera } from '../../context/VirtualCameraContext';
+import { API_BASE_URL } from '../../config/api';
 import { SUPPORTED_LANGUAGES, type LanguageCode } from '../../i18n/translations';
 import {
   loadGeneralSettings,
@@ -28,10 +29,10 @@ interface Props {
   onClose: () => void;
   onOpenAuth?: (mode: 'login' | 'signup') => void;
   initialTab?: string;
-  user?: { name: string, email?: string, phone?: string, user_id?: string } | null;
+  user?: { name: string, email?: string, phone?: string, user_id?: string, token?: string } | null;
   externalLicenseInfo?: LicenseStatusInfo | null;
   onRefreshLicense?: () => Promise<LicenseStatusInfo | null>;
-  onSuccess?: (user: { name: string, email?: string, phone?: string, user_id?: string } | null) => void;
+  onSuccess?: (user: { name: string, email?: string, phone?: string, user_id?: string, token?: string } | null) => void;
 }
 
 const TAB_GROUPS = [
@@ -246,9 +247,13 @@ export const SettingsModal = ({ onClose, onOpenAuth, initialTab = 'general', use
       localStorage.setItem('device_id', deviceId);
     }
 
-    fetch(`http://localhost:3001/v1/verify-license`, {
+    const token = (user as { token?: string } | null)?.token;
+    fetch(`${API_BASE_URL}/v1/verify-license`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
       body: JSON.stringify({ user_id: user.user_id, device_id: deviceId, software_version: '1.0.0' })
     })
       .then(res => res.json())
@@ -302,9 +307,13 @@ export const SettingsModal = ({ onClose, onOpenAuth, initialTab = 'general', use
           deviceId = 'DEV-' + Math.random().toString(36).substring(2, 12).toUpperCase();
           localStorage.setItem('device_id', deviceId);
         }
-        const res = await fetch('http://localhost:3001/v1/verify-license', {
+        const token = (user as { token?: string } | null)?.token;
+        const res = await fetch(`${API_BASE_URL}/v1/verify-license`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
           body: JSON.stringify({ user_id: user.user_id, device_id: deviceId, software_version: '1.0.0' })
         });
         if (res.ok) {
@@ -810,9 +819,13 @@ export const SettingsModal = ({ onClose, onOpenAuth, initialTab = 'general', use
                                       setEmailError('');
                                       setLoading(true);
                                       try {
-                                        const res = await fetch('http://localhost:3001/v1/auth/email', {
+                                        const token = (user as { token?: string } | null)?.token;
+                                        const res = await fetch(`${API_BASE_URL}/v1/auth/email`, {
                                           method: 'POST',
-                                          headers: { 'Content-Type': 'application/json' },
+                                          headers: {
+                                            'Content-Type': 'application/json',
+                                            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+                                          },
                                           body: JSON.stringify({ email: user.email || user.name, new_email: newEmail })
                                         });
                                         const data = await res.json();
@@ -875,9 +888,13 @@ export const SettingsModal = ({ onClose, onOpenAuth, initialTab = 'general', use
                                     setPhoneError('');
                                     setLoading(true);
                                     try {
-                                      const res = await fetch('http://localhost:3001/v1/auth/phone', {
+                                      const token = (user as { token?: string } | null)?.token;
+                                      const res = await fetch(`${API_BASE_URL}/v1/auth/phone`, {
                                         method: 'POST',
-                                        headers: { 'Content-Type': 'application/json' },
+                                        headers: {
+                                          'Content-Type': 'application/json',
+                                          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+                                        },
                                         body: JSON.stringify({ email: user.email || user.name, phone: newPhone })
                                       });
                                       const data = await res.json();
@@ -966,13 +983,20 @@ export const SettingsModal = ({ onClose, onOpenAuth, initialTab = 'general', use
                                   setLoading(true);
 
                                   try {
-                                    const res = await fetch('http://localhost:3001/v1/auth/password', {
+                                    const token = (user as { token?: string } | null)?.token;
+                                    const res = await fetch(`${API_BASE_URL}/v1/auth/password`, {
                                       method: 'POST',
-                                      headers: { 'Content-Type': 'application/json' },
+                                      headers: {
+                                        'Content-Type': 'application/json',
+                                        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+                                      },
                                       body: JSON.stringify({ email: user?.email || user?.name, current_password: currentPassword, new_password: newPassword })
                                     });
                                     const data = await res.json();
                                     if (!res.ok || data.error) throw new Error(data.error || 'Failed to update password');
+                                    if (data.token && onSuccess) {
+                                      onSuccess({ ...user, token: data.token });
+                                    }
 
                                     setPasswordSuccess('Password updated successfully!');
                                     setCurrentPassword('');
@@ -1082,7 +1106,7 @@ export const SettingsModal = ({ onClose, onOpenAuth, initialTab = 'general', use
                   try {
                     setLoading(true);
                     setError('');
-                    const res = await fetch('http://localhost:3001/v1/auth/login', {
+                    const res = await fetch(`${API_BASE_URL}/v1/auth/login`, {
                       method: 'POST',
                       headers: { 'Content-Type': 'application/json' },
                       body: JSON.stringify({ email_or_phone: accountEmail.trim(), password: accountPassword })
@@ -1091,7 +1115,7 @@ export const SettingsModal = ({ onClose, onOpenAuth, initialTab = 'general', use
                     if (!res.ok || data.error) {
                       setError(data.error || 'Login failed');
                     } else {
-                      onSuccess?.({ name: data.name, email: data.email || accountEmail.trim().toLowerCase(), phone: data.phone, user_id: data.user_id });
+                      onSuccess?.({ name: data.name, email: data.email || accountEmail.trim().toLowerCase(), phone: data.phone, user_id: data.user_id, token: data.token });
                     }
                   } catch {
                     setError('Network error. Is the server running?');

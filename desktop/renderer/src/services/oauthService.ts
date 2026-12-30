@@ -1,13 +1,15 @@
+import { AUTH_BASE_URL } from '../config/api';
+
 export interface OAuthUser {
   name: string;
   email?: string;
   phone?: string;
   user_id?: string;
+  token?: string;
 }
 
 export type OAuthProvider = 'google' | 'facebook' | 'twitter';
 
-const AUTH_BASE_URL = 'http://localhost:3001/v1/auth';
 const POLL_INTERVAL_MS = 1200;
 const OAUTH_TIMEOUT_MS = 5 * 60 * 1000;
 

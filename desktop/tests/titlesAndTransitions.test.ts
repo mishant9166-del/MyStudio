@@ -28,10 +28,10 @@ import {
 
 function getBundledFfmpegPath(): string {
   const candidates = [
-    path.resolve(__dirname, '../../../../resources/ffmpeg/bin/ffmpeg.exe'),
-    path.resolve(__dirname, '../../../resources/ffmpeg/bin/ffmpeg.exe'),
-    path.resolve(process.cwd(), 'resources/ffmpeg/bin/ffmpeg.exe'),
-    path.resolve(process.cwd(), 'desktop/resources/ffmpeg/bin/ffmpeg.exe'),
+    path.resolve(__dirname, `../../../../resources/ffmpeg/bin/${process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'}`),
+    path.resolve(__dirname, `../../../resources/ffmpeg/bin/${process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'}`),
+    path.resolve(process.cwd(), `resources/ffmpeg/bin/${process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'}`),
+    path.resolve(process.cwd(), `desktop/resources/ffmpeg/bin/${process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'}`),
   ];
   for (const p of candidates) {
     if (fs.existsSync(p)) return p;
@@ -40,7 +40,7 @@ function getBundledFfmpegPath(): string {
 }
 
 function getBundledFfprobePath(ffmpegPath: string): string {
-  return path.join(path.dirname(ffmpegPath), 'ffprobe.exe');
+  return path.join(path.dirname(ffmpegPath), (process.platform === 'win32' ? 'ffprobe.exe' : 'ffprobe'));
 }
 
 describe('Batch 12: Schema, Nirmala UI font, safe zones, colors & editorial-cut rules', () => {
@@ -141,7 +141,7 @@ describe('Batch 12: Real FFmpeg color parity, Hindi title export without caption
         '-i',
         'color=c=black:s=640x360:d=1:r=30',
         '-c:v',
-        'libopenh264',
+        (process.platform === 'darwin' ? 'h264_videotoolbox' : 'libopenh264'),
         '-pix_fmt',
         'yuv420p',
         srcPath,
@@ -184,7 +184,7 @@ describe('Batch 12: Real FFmpeg color parity, Hindi title export without caption
         fps: { num: 30, den: 1 },
         videoBitrateKbps: 1200,
         audioBitrateKbps: 128,
-        preferredEncoder: 'libopenh264',
+        preferredEncoder: (process.platform === 'darwin' ? 'h264_videotoolbox' : 'libopenh264'),
         burnCaptions: false, // Captions OFF!
         graphicsAssPath: assPath,
       });
@@ -201,7 +201,7 @@ describe('Batch 12: Real FFmpeg color parity, Hindi title export without caption
         '-map',
         '[aout]',
         '-c:v',
-        'libopenh264',
+        (process.platform === 'darwin' ? 'h264_videotoolbox' : 'libopenh264'),
         '-pix_fmt',
         'yuv420p',
         '-c:a',
@@ -237,8 +237,8 @@ describe('Batch 12: Real FFmpeg color parity, Hindi title export without caption
     try {
       const redPath = path.join(dir, 'red.mp4');
       const bluePath = path.join(dir, 'blue.mp4');
-      execFileSync(ffmpegPath, ['-y', '-v', 'error', '-f', 'lavfi', '-i', 'color=c=red:s=320x180:d=2:r=30', '-c:v', 'libopenh264', '-pix_fmt', 'yuv420p', redPath]);
-      execFileSync(ffmpegPath, ['-y', '-v', 'error', '-f', 'lavfi', '-i', 'color=c=blue:s=320x180:d=2:r=30', '-c:v', 'libopenh264', '-pix_fmt', 'yuv420p', bluePath]);
+      execFileSync(ffmpegPath, ['-y', '-v', 'error', '-f', 'lavfi', '-i', 'color=c=red:s=320x180:d=2:r=30', '-c:v', (process.platform === 'darwin' ? 'h264_videotoolbox' : 'libopenh264'), '-pix_fmt', 'yuv420p', redPath]);
+      execFileSync(ffmpegPath, ['-y', '-v', 'error', '-f', 'lavfi', '-i', 'color=c=blue:s=320x180:d=2:r=30', '-c:v', (process.platform === 'darwin' ? 'h264_videotoolbox' : 'libopenh264'), '-pix_fmt', 'yuv420p', bluePath]);
 
       const runTr = (type: 'cross-dissolve' | 'slide-left', outName: string) => {
         const outPath = path.join(dir, outName);
@@ -252,7 +252,7 @@ describe('Batch 12: Real FFmpeg color parity, Hindi title export without caption
 
         const plan = buildExportPlan(p, { outputPath: outPath, width: 320, height: 180, fps: { num: 30, den: 1 }, videoBitrateKbps: 800, audioBitrateKbps: 128 });
         fs.writeFileSync(filterPath, plan.filterScript, 'utf8');
-        execFileSync(ffmpegPath, ['-y', '-v', 'error', ...plan.inputArgs, '-/filter_complex', filterPath, '-map', '[vout]', '-map', '[aout]', '-c:v', 'libopenh264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', outPath]);
+        execFileSync(ffmpegPath, ['-y', '-v', 'error', ...plan.inputArgs, '-/filter_complex', filterPath, '-map', '[vout]', '-map', '[aout]', '-c:v', (process.platform === 'darwin' ? 'h264_videotoolbox' : 'libopenh264'), '-pix_fmt', 'yuv420p', '-c:a', 'aac', outPath]);
 
         const dur = Number(execFileSync(ffprobePath, ['-v', 'error', '-show_entries', 'format=duration', '-of', 'default=noprint_wrappers=1:nokey=1', outPath], { encoding: 'utf8' }).trim());
         assert.ok(Math.abs(dur - 3.0) < 0.08, `Expected exact 3.0s duration (zero shrink), got ${dur}s`);
@@ -300,7 +300,7 @@ describe('Batch 12: Real FFmpeg color parity, Hindi title export without caption
         '-i',
         'sine=frequency=440:duration=10:sample_rate=48000',
         '-c:v',
-        'libopenh264',
+        (process.platform === 'darwin' ? 'h264_videotoolbox' : 'libopenh264'),
         '-pix_fmt',
         'yuv420p',
         '-c:a',
@@ -367,7 +367,7 @@ describe('Batch 12: Real FFmpeg color parity, Hindi title export without caption
         '-map',
         '[aout]',
         '-c:v',
-        'libopenh264',
+        (process.platform === 'darwin' ? 'h264_videotoolbox' : 'libopenh264'),
         '-pix_fmt',
         'yuv420p',
         '-r',
@@ -398,7 +398,7 @@ describe('Batch 12: Real FFmpeg color parity, Hindi title export without caption
         '-map',
         '[aout]',
         '-c:v',
-        'libopenh264',
+        (process.platform === 'darwin' ? 'h264_videotoolbox' : 'libopenh264'),
         '-pix_fmt',
         'yuv420p',
         '-r',

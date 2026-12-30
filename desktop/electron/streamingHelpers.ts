@@ -1,4 +1,5 @@
 export const LGPL_STREAM_ENCODERS = [
+  'h264_videotoolbox',
   'h264_qsv',
   'h264_nvenc',
   'h264_amf',
@@ -92,7 +93,11 @@ export function buildRtmpFfmpegArgs(opts: RtmpFfmpegOptions): string[] {
 }
 
 export function getStreamEncoderChain(preferred?: string): string[] {
+  const platformEncoders =
+    process.platform === 'darwin'
+      ? ['h264_videotoolbox', 'libopenh264']
+      : ['h264_qsv', 'h264_nvenc', 'h264_amf', 'h264_mf', 'libopenh264'];
   return Array.from(
-    new Set([...(preferred ? [preferred] : []), ...LGPL_STREAM_ENCODERS])
+    new Set([...(preferred ? [preferred] : []), ...platformEncoders])
   );
 }

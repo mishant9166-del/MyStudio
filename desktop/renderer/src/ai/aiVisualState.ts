@@ -118,14 +118,66 @@ let currentVisualSettings: AiVisualSettings = (() => {
   return { ...DEFAULT_AI_VISUAL_SETTINGS };
 })();
 
+const AI_SCENE_VISUAL_KEY = 'mystudio_ai_scene_visual_v1';
+let activeSceneIdForVisual: string | null = null;
+const sceneVisualMap: Record<string, AiVisualSettings> = (() => {
+  try {
+    const raw = localStorage.getItem(AI_SCENE_VISUAL_KEY);
+    if (raw) return JSON.parse(raw);
+  } catch {}
+  return {};
+})();
+
 let currentLiveCaptionText = '';
 
 export function getAiVisualSettings(): AiVisualSettings {
   return currentVisualSettings;
 }
 
+export function getAiVisualSettingsForScene(sceneId: string | null | undefined): AiVisualSettings {
+  if (sceneId && sceneVisualMap[sceneId]) {
+    return {
+      ...DEFAULT_AI_VISUAL_SETTINGS,
+      ...sceneVisualMap[sceneId],
+      chromaEyedropperActive: false,
+      chromaBrushActive: false,
+    };
+  }
+  return currentVisualSettings;
+}
+
+export function setActiveAiSceneId(sceneId: string | null): void {
+  activeSceneIdForVisual = sceneId;
+  if (!sceneId) return;
+  if (sceneVisualMap[sceneId]) {
+    currentVisualSettings = {
+      ...DEFAULT_AI_VISUAL_SETTINGS,
+      ...sceneVisualMap[sceneId],
+      chromaEyedropperActive: false,
+      chromaBrushActive: false,
+    };
+    try {
+      localStorage.setItem(AI_VISUAL_STORAGE_KEY, JSON.stringify(currentVisualSettings));
+    } catch {}
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent(AI_VISUAL_EVENT, { detail: currentVisualSettings }));
+    }
+  } else {
+    sceneVisualMap[sceneId] = { ...currentVisualSettings };
+    try {
+      localStorage.setItem(AI_SCENE_VISUAL_KEY, JSON.stringify(sceneVisualMap));
+    } catch {}
+  }
+}
+
 export function updateAiVisualSettings(patch: Partial<AiVisualSettings>): AiVisualSettings {
   currentVisualSettings = { ...currentVisualSettings, ...patch };
+  if (activeSceneIdForVisual) {
+    sceneVisualMap[activeSceneIdForVisual] = { ...currentVisualSettings };
+    try {
+      localStorage.setItem(AI_SCENE_VISUAL_KEY, JSON.stringify(sceneVisualMap));
+    } catch {}
+  }
   try {
     localStorage.setItem(AI_VISUAL_STORAGE_KEY, JSON.stringify(currentVisualSettings));
   } catch {}

@@ -28,10 +28,10 @@ import {
 
 function findBundledFfmpeg(): string {
   const candidates = [
-    path.resolve(__dirname, '../../../../resources/ffmpeg/bin/ffmpeg.exe'),
-    path.resolve(__dirname, '../../../resources/ffmpeg/bin/ffmpeg.exe'),
-    path.resolve(process.cwd(), 'resources/ffmpeg/bin/ffmpeg.exe'),
-    path.resolve(process.cwd(), 'desktop/resources/ffmpeg/bin/ffmpeg.exe'),
+    path.resolve(__dirname, `../../../../resources/ffmpeg/bin/${process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'}`),
+    path.resolve(__dirname, `../../../resources/ffmpeg/bin/${process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'}`),
+    path.resolve(process.cwd(), `resources/ffmpeg/bin/${process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'}`),
+    path.resolve(process.cwd(), `desktop/resources/ffmpeg/bin/${process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'}`),
   ];
   for (const c of candidates) {
     if (fs.existsSync(c)) return c;
@@ -192,7 +192,7 @@ describe('Clip Effects: real bundled LGPL FFmpeg exports', () => {
           '-i',
           'testsrc=duration=1:size=320x180:rate=15',
           '-c:v',
-          'libopenh264',
+          (process.platform === 'darwin' ? 'h264_videotoolbox' : 'libopenh264'),
           '-pix_fmt',
           'yuv420p',
           srcPath,
@@ -220,7 +220,7 @@ describe('Clip Effects: real bundled LGPL FFmpeg exports', () => {
         fs.writeFileSync(mp4Script, mp4Plan.filterScript, 'utf8');
         execFileSync(
           ffmpeg,
-          ['-hide_banner', '-loglevel', 'error', '-y', ...mp4Plan.inputArgs, '-/filter_complex', mp4Script, '-map', '[vout]', '-map', '[aout]', '-c:v', 'libopenh264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', mp4Out],
+          ['-hide_banner', '-loglevel', 'error', '-y', ...mp4Plan.inputArgs, '-/filter_complex', mp4Script, '-map', '[vout]', '-map', '[aout]', '-c:v', (process.platform === 'darwin' ? 'h264_videotoolbox' : 'libopenh264'), '-pix_fmt', 'yuv420p', '-c:a', 'aac', mp4Out],
           { windowsHide: true }
         );
         assert.ok(fs.existsSync(mp4Out) && fs.statSync(mp4Out).size > 0);

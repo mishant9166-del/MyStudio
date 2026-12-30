@@ -21,10 +21,10 @@ import {
 
 function getBundledFfmpegPath(): string {
   const candidates = [
-    path.resolve(__dirname, '../../../../resources/ffmpeg/bin/ffmpeg.exe'),
-    path.resolve(__dirname, '../../../resources/ffmpeg/bin/ffmpeg.exe'),
-    path.resolve(process.cwd(), 'resources/ffmpeg/bin/ffmpeg.exe'),
-    path.resolve(process.cwd(), 'desktop/resources/ffmpeg/bin/ffmpeg.exe'),
+    path.resolve(__dirname, `../../../../resources/ffmpeg/bin/${process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'}`),
+    path.resolve(__dirname, `../../../resources/ffmpeg/bin/${process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'}`),
+    path.resolve(process.cwd(), `resources/ffmpeg/bin/${process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'}`),
+    path.resolve(process.cwd(), `desktop/resources/ffmpeg/bin/${process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'}`),
   ];
   for (const p of candidates) {
     if (fs.existsSync(p)) return p;

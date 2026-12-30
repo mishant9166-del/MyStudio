@@ -19,6 +19,7 @@ import { Controls } from './components/controls/Controls';
 import { SettingsModal } from './components/settings/SettingsModal';
 import { AuthModal } from './components/auth/AuthModal';
 import { v4 as uuidv4 } from 'uuid';
+import { API_BASE_URL } from './config/api';
 import { EditorWorkspace } from './editor/EditorWorkspace';
 import { SceneAudioBridge } from './services/SceneAudioBridge';
 import { SessionBridge } from './services/SessionBridge';
@@ -29,8 +30,8 @@ import {
 } from '../../../shared/editor/browser';
 import { SceneProvider } from './context/SceneContext';
 import { AudioProvider } from './context/AudioContext';
-import { RecordingProvider } from './context/RecordingContext';
-import { StreamingProvider } from './context/StreamingContext';
+import { RecordingProvider, useRecording } from './context/RecordingContext';
+import { StreamingProvider, useStreaming } from './context/StreamingContext';
 import { VirtualCameraProvider } from './context/VirtualCameraContext';
 import { FilterProvider } from './context/FilterContext';
 import { TimeProvider } from './context/TimeContext';
@@ -59,6 +60,49 @@ function getOrCreateDeviceId(): string {
     localStorage.setItem('device_id', deviceId);
   }
   return deviceId;
+}
+
+function LicenseLockGuard({
+  lockReason,
+  onRetry,
+  onSignOut,
+}: {
+  lockReason: string | null;
+  onRetry: () => void;
+  onSignOut: () => void;
+}) {
+  const { isRecording, stopRecording } = useRecording();
+  const { isStreaming, stopStreaming } = useStreaming();
+
+  useEffect(() => {
+    if (!lockReason) return;
+    if (isStreaming) {
+      Promise.resolve(stopStreaming()).catch(() => {});
+    }
+    if (isRecording) {
+      Promise.resolve(stopRecording()).catch(() => {});
+    }
+  }, [lockReason, isRecording, isStreaming, stopRecording, stopStreaming]);
+
+  if (!lockReason) return null;
+
+  return (
+    <div className="fixed inset-0 z-[9998] bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4">
+      <div className="bg-white dark:bg-[#1B1D21] border border-slate-200 dark:border-[#2F333B] rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4">
+        <h2 className="text-[17px] font-bold text-red-600 dark:text-red-400">Studio Locked</h2>
+        <p className="text-[13px] text-slate-600 dark:text-slate-300 leading-relaxed">{lockReason}</p>
+        <p className="text-[11.5px] text-slate-400">Any active recording or stream was stopped safely and your local projects and recordings are preserved.</p>
+        <div className="flex justify-end gap-2 pt-2">
+          <button type="button" onClick={onSignOut} className="px-3.5 py-2 rounded-lg border border-slate-200 dark:border-[#2F333B] text-[12px] font-medium cursor-pointer">
+            Sign Out
+          </button>
+          <button type="button" onClick={onRetry} className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[12px] font-semibold cursor-pointer">
+            Retry Check
+          </button>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 function App() {
@@ -95,7 +139,7 @@ function App() {
   const [recSaveProgress, setRecSaveProgress] = useState<{ percent: number; encoder?: string } | null>(null);
   const [readySession, setReadySession] = useState<{ manifest: LiveSessionManifest; manifestPath: string } | null>(null);
   const [editorInitialProject, setEditorInitialProject] = useState<{ project: EditorProject; warnings: string[] } | null>(null);
-  const [authModalConfig, setAuthModalConfig] = useState<{ isOpen: boolean, mode: 'login' | 'signup' }>({ isOpen: false, mode: 'login' });
+  const [authModalConfig, setAuthModalConfig] = useState<{ isOpen: boolean, mode: 'login' | 'signup', notice?: string }>({ isOpen: false, mode: 'login' });
 
   useEffect(() => {
     if (appMode === 'editor' || editorInitialProject) {
@@ -144,6 +188,7 @@ function App() {
     return null;
   });
   const [accountLicense, setAccountLicense] = useState<AccountLicenseInfo | null>(null);
+  const [licenseLockReason, setLicenseLockReason] = useState<string | null>(null);
   const activeUserIdRef = useRef<string | undefined>(user?.user_id);
 
   // Hydrate persisted auth user, theme, and device ID from Electron disk storage on startup
@@ -197,20 +242,78 @@ function App() {
       return null;
     }
 
+    const deviceId = getOrCreateDeviceId();
     try {
-      const res = await fetch('http://localhost:3001/v1/verify-license', {
+      const token = (user as { token?: string } | null)?.token;
+      const res = await fetch(`${API_BASE_URL}/v1/verify-license`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
         body: JSON.stringify({
           user_id: currentUserId,
-          device_id: getOrCreateDeviceId(),
+          device_id: deviceId,
           software_version: '1.0.0'
         })
       });
-      if (!res.ok) return null;
-      const data: AccountLicenseInfo = await res.json();
+      if (res.status === 401 || res.status === 403) {
+        if (activeUserIdRef.current !== currentUserId) return null;
+        localStorage.removeItem('mystudio_offline_license');
+        setUser(prev => {
+          if (!prev || prev.user_id !== currentUserId) return prev;
+          const updated = { ...prev, token: undefined };
+          localStorage.setItem('mystudio_user', JSON.stringify(updated));
+          window.electronAPI?.savePersistedSession?.({ user: updated }).catch(() => {});
+          return updated;
+        });
+        setAuthModalConfig({
+          isOpen: true,
+          mode: 'login',
+          notice: 'Your session expired or requires a password update. Please sign in again. Your local projects and recordings are safe.',
+        });
+        return null;
+      }
+      if (!res.ok) {
+        throw new Error(`HTTP_${res.status}`);
+      }
+      const data: AccountLicenseInfo & { offline_token?: string; server_time_ms?: number } = await res.json();
       if (activeUserIdRef.current !== currentUserId) return null;
       setAccountLicense(data);
+
+      if (data.status === 'BLOCKED_BY_ADMIN' || data.account_status === 'Blocked') {
+        const reason = 'Your account or business has been blocked/suspended.';
+        localStorage.removeItem('mystudio_offline_license');
+        localStorage.setItem('mystudio_license_lock', JSON.stringify({ user_id: currentUserId, reason }));
+        (window.electronAPI as any)?.setPersistedLicenseLock?.({ user_id: currentUserId, reason }).catch(() => {});
+        setLicenseLockReason(reason);
+      } else if (data.status === 'Expired' || data.plan_status === 'Expired') {
+        const reason = 'Your license or business plan has expired.';
+        localStorage.removeItem('mystudio_offline_license');
+        localStorage.setItem('mystudio_license_lock', JSON.stringify({ user_id: currentUserId, reason }));
+        (window.electronAPI as any)?.setPersistedLicenseLock?.({ user_id: currentUserId, reason }).catch(() => {});
+        setLicenseLockReason(reason);
+      } else if (data.plan_status === 'Paused' || data.plan_status === 'Cancelled') {
+        const reason =
+          data.plan_status === 'Paused'
+            ? 'Your subscription is paused. Contact your business owner or admin.'
+            : 'Your subscription has been cancelled. Contact your business owner or admin.';
+        localStorage.removeItem('mystudio_offline_license');
+        localStorage.setItem('mystudio_license_lock', JSON.stringify({ user_id: currentUserId, reason }));
+        (window.electronAPI as any)?.setPersistedLicenseLock?.({ user_id: currentUserId, reason }).catch(() => {});
+        setLicenseLockReason(reason);
+      } else {
+        localStorage.removeItem('mystudio_license_lock');
+        (window.electronAPI as any)?.setPersistedLicenseLock?.(null).catch(() => {});
+        (window.electronAPI as any)?.recordOnlineVerification?.(data.server_time_ms).catch(() => {});
+        setLicenseLockReason(null);
+        if (data.offline_token) {
+          localStorage.setItem(
+            'mystudio_offline_license',
+            JSON.stringify({ user_id: currentUserId, offline_token: data.offline_token })
+          );
+        }
+      }
 
       // Keep cached user profile details synced if updated on server
       if (data.user_name || data.user_email !== undefined || data.user_phone !== undefined) {
@@ -230,20 +333,76 @@ function App() {
       }
       return data;
     } catch {
+      // Network or 5xx error: first check persisted Blocked/Expired lock
+      try {
+        const diskLock = await (window.electronAPI as any)?.getPersistedLicenseLock?.();
+        const lsLockRaw = localStorage.getItem('mystudio_license_lock');
+        const lsLock = lsLockRaw ? JSON.parse(lsLockRaw) : null;
+        const activeLock = (diskLock?.user_id === currentUserId && diskLock) || (lsLock?.user_id === currentUserId && lsLock);
+        if (activeLock?.reason) {
+          setLicenseLockReason(activeLock.reason);
+          return null;
+        }
+
+        const raw = localStorage.getItem('mystudio_offline_license');
+        const cached = raw ? JSON.parse(raw) : null;
+        const isBusinessCustomer = currentUserId.startsWith('CUST-');
+
+        if (!cached || cached.user_id !== currentUserId || !cached.offline_token) {
+          if (isBusinessCustomer) {
+            setLicenseLockReason('Offline license token missing. Connect to the internet to verify your account.');
+          }
+          return null;
+        }
+
+        const verified = await (window.electronAPI as any)?.verifyOfflineLicenseToken?.(
+          cached.offline_token,
+          currentUserId,
+          deviceId
+        );
+        if (verified?.valid && verified.payload) {
+          setLicenseLockReason(null);
+          setAccountLicense(verified.payload);
+          return verified.payload;
+        }
+        if (verified && !verified.valid) {
+          const msg =
+            verified.reason === 'CLOCK_TAMPERED'
+              ? 'System clock rollback detected. Connect to the internet to verify your license.'
+              : verified.reason === 'GRACE_EXPIRED'
+                ? 'Offline grace period (72 hours) expired. Connect to the internet to verify your license.'
+                : 'Offline license token is invalid for this user or device. Connect to the internet to verify.';
+          setLicenseLockReason(msg);
+        }
+      } catch {}
       return null;
     }
-  }, [user?.user_id]);
+  }, [user?.user_id, (user as { token?: string } | null)?.token]);
 
-  // Automatically sync account block/unblock & plan changes without manual refresh
+  // Check license every 60 seconds (and restore persisted lock on startup)
   useEffect(() => {
     activeUserIdRef.current = user?.user_id;
     if (!user?.user_id) {
+      setLicenseLockReason(null);
       setAccountLicense(user ? { status: 'No License', account_status: 'Active', plan: 'No Active Plan', plan_status: 'No License' } : null);
       return;
     }
 
+    try {
+      const lsLockRaw = localStorage.getItem('mystudio_license_lock');
+      const lsLock = lsLockRaw ? JSON.parse(lsLockRaw) : null;
+      if (lsLock?.user_id === user.user_id && lsLock?.reason) {
+        setLicenseLockReason(lsLock.reason);
+      }
+      (window.electronAPI as any)?.getPersistedLicenseLock?.().then((diskLock: any) => {
+        if (activeUserIdRef.current === user.user_id && diskLock?.user_id === user.user_id && diskLock?.reason) {
+          setLicenseLockReason(diskLock.reason);
+        }
+      }).catch(() => {});
+    } catch {}
+
     refreshAccountStatus();
-    const pollInterval = window.setInterval(refreshAccountStatus, 3000);
+    const pollInterval = window.setInterval(refreshAccountStatus, 60_000);
     const handleWindowFocus = () => { refreshAccountStatus(); };
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible') refreshAccountStatus();
@@ -347,10 +506,13 @@ function App() {
                       }}
                     />}
                     preview={<PreviewArea selectedSourceId={selectedSourceId} onSelectSource={setSelectedSourceId} />}
-                    controls={<Controls onOpenSettings={() => {
-                      setSettingsTab('general');
-                      setIsSettingsModalOpen(true);
-                    }} />}
+                    controls={<Controls
+                      onOpenSettings={() => {
+                        setSettingsTab('general');
+                        setIsSettingsModalOpen(true);
+                      }}
+                      onOpenSidebarTab={setLeftSidebarTab}
+                    />}
                     scenes={<ScenePanel />}
                     leftPanel={renderSidebarPanel(leftSidebarTab, () => setLeftSidebarTab(null))}
                     leftActiveTab={leftSidebarTab}
@@ -489,12 +651,22 @@ function App() {
                   )}
                   {authModalConfig.isOpen && <AuthModal
                     initialMode={authModalConfig.mode}
+                    notice={authModalConfig.notice}
                     onSuccess={(newUser) => {
                       handleSetUser(newUser);
-                      setAuthModalConfig({ ...authModalConfig, isOpen: false });
+                      setAuthModalConfig({ isOpen: false, mode: 'login', notice: undefined });
                     }}
-                    onClose={() => setAuthModalConfig({ ...authModalConfig, isOpen: false })}
+                    onClose={() => setAuthModalConfig({ ...authModalConfig, isOpen: false, notice: undefined })}
                   />}
+                  <LicenseLockGuard
+                    lockReason={licenseLockReason}
+                    onRetry={() => { refreshAccountStatus(); }}
+                    onSignOut={() => {
+                      localStorage.removeItem('mystudio_offline_license');
+                      setLicenseLockReason(null);
+                      handleSetUser(null);
+                    }}
+                  />
                 </AiCopilotProvider>
               </FilterProvider>
             </TimeProvider>

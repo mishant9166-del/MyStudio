@@ -41,8 +41,8 @@ import {
 
 function findBundledFfmpeg(): string {
   const candidates = [
-    path.resolve(process.cwd(), 'desktop/resources/ffmpeg/bin/ffmpeg.exe'),
-    path.resolve(process.cwd(), 'resources/ffmpeg/bin/ffmpeg.exe'),
+    path.resolve(process.cwd(), `desktop/resources/ffmpeg/bin/${process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'}`),
+    path.resolve(process.cwd(), `resources/ffmpeg/bin/${process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'}`),
   ];
   for (const c of candidates) {
     if (fs.existsSync(c)) return c;
@@ -345,7 +345,7 @@ describe('Step B: Real LGPL FFmpeg speed export, NR delay compensation & GIF', (
           '-y', '-hide_banner', '-loglevel', 'error',
           '-f', 'lavfi', '-i', 'color=c=black:s=320x180:r=30:d=12',
           '-f', 'lavfi', '-i', 'sine=frequency=1000:sample_rate=48000:duration=12',
-          '-c:v', 'libopenh264', '-c:a', 'aac', '-shortest',
+          '-c:v', (process.platform === 'darwin' ? 'h264_videotoolbox' : 'libopenh264'), '-c:a', 'aac', '-shortest',
           srcPath,
         ],
         { stdio: 'pipe' }
@@ -373,7 +373,7 @@ describe('Step B: Real LGPL FFmpeg speed export, NR delay compensation & GIF', (
       fs.writeFileSync(fScript, plan.filterScript, 'utf8');
       execFileSync(
         ffmpeg,
-        ['-y', '-hide_banner', '-loglevel', 'error', ...plan.inputArgs, '-/filter_complex', fScript, '-map', '[vout]', '-map', '[aout]', '-c:v', 'libopenh264', '-c:a', 'aac', '-t', '6', outMp4],
+        ['-y', '-hide_banner', '-loglevel', 'error', ...plan.inputArgs, '-/filter_complex', fScript, '-map', '[vout]', '-map', '[aout]', '-c:v', (process.platform === 'darwin' ? 'h264_videotoolbox' : 'libopenh264'), '-c:a', 'aac', '-t', '6', outMp4],
         { stdio: 'pipe' }
       );
       assert.ok(fs.existsSync(outMp4) && fs.statSync(outMp4).size > 1000);
@@ -501,7 +501,7 @@ describe('Step B: Real LGPL FFmpeg speed export, NR delay compensation & GIF', (
           "color=c=black:s=160x90:r=30:d=16,drawbox=x=0:y=0:w=160:h=90:color=white:t=fill:enable='between(t,2,2.15)+between(t,8,8.15)+between(t,14,14.15)'",
           '-f', 'lavfi', '-i',
           "aevalsrc='if(between(t,2,2.15)+between(t,8,8.15)+between(t,14,14.15),0.8*sin(2*PI*1000*t),0)':s=48000:d=16",
-          '-c:v', 'libopenh264', '-c:a', 'aac', '-b:a', '128k', '-shortest',
+          '-c:v', (process.platform === 'darwin' ? 'h264_videotoolbox' : 'libopenh264'), '-c:a', 'aac', '-b:a', '128k', '-shortest',
           srcPath,
         ],
         { stdio: 'pipe' }
@@ -538,7 +538,7 @@ describe('Step B: Real LGPL FFmpeg speed export, NR delay compensation & GIF', (
         fs.writeFileSync(scriptPath, plan.filterScript, 'utf8');
         execFileSync(
           ffmpeg,
-          ['-y', '-hide_banner', '-loglevel', 'error', ...plan.inputArgs, '-/filter_complex', scriptPath, '-map', '[vout]', '-map', '[aout]', '-c:v', 'libopenh264', '-c:a', 'aac', '-b:a', '128k', '-t', String(tc.dur), outPath],
+          ['-y', '-hide_banner', '-loglevel', 'error', ...plan.inputArgs, '-/filter_complex', scriptPath, '-map', '[vout]', '-map', '[aout]', '-c:v', (process.platform === 'darwin' ? 'h264_videotoolbox' : 'libopenh264'), '-c:a', 'aac', '-b:a', '128k', '-t', String(tc.dur), outPath],
           { stdio: 'pipe' }
         );
 

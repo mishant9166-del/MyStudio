@@ -38,10 +38,10 @@ import {
 
 const FFMPEG_BIN =
   [
-    path.resolve(process.cwd(), 'resources/ffmpeg/bin/ffmpeg.exe'),
-    path.resolve(__dirname, '../../../../resources/ffmpeg/bin/ffmpeg.exe'),
-    path.resolve(__dirname, '../resources/ffmpeg/bin/ffmpeg.exe'),
-  ].find((p) => fs.existsSync(p)) ?? path.resolve(process.cwd(), 'resources/ffmpeg/bin/ffmpeg.exe');
+    path.resolve(process.cwd(), `resources/ffmpeg/bin/${process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'}`),
+    path.resolve(__dirname, `../../../../resources/ffmpeg/bin/${process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'}`),
+    path.resolve(__dirname, `../resources/ffmpeg/bin/${process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'}`),
+  ].find((p) => fs.existsSync(p)) ?? path.resolve(process.cwd(), `resources/ffmpeg/bin/${process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'}`);
 const HAS_FFMPEG = fs.existsSync(FFMPEG_BIN);
 
 function addSampleMedia(project: EditorProject, id: string, kind: 'video' | 'audio' | 'image', durUs = 4_000_000, filePath?: string) {
@@ -294,7 +294,7 @@ describe('Stage U2 — Real FFmpeg 6-audio-track mix, MP4 & GIF export', () => {
       execFileSync(FFMPEG_BIN, [
         '-y', '-f', 'lavfi', '-i', 'color=c=blue:s=320x180:r=15:d=3',
         '-f', 'lavfi', '-i', 'sine=frequency=440:duration=3',
-        '-c:v', 'libopenh264', '-c:a', 'aac', '-shortest', vidPath,
+        '-c:v', (process.platform === 'darwin' ? 'h264_videotoolbox' : 'libopenh264'), '-c:a', 'aac', '-shortest', vidPath,
       ], { stdio: 'ignore', windowsHide: true });
 
       const freqs = [220, 330, 440, 550, 660, 880];
@@ -348,7 +348,7 @@ describe('Stage U2 — Real FFmpeg 6-audio-track mix, MP4 & GIF export', () => {
           '-/filter_complex', filterPath,
           '-map', '[vout]',
           '-map', '[aout]',
-          '-c:v', 'libopenh264',
+          '-c:v', (process.platform === 'darwin' ? 'h264_videotoolbox' : 'libopenh264'),
           '-b:v', '1000k',
           '-c:a', 'aac',
           '-b:a', '128k',

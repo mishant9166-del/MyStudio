@@ -26,10 +26,10 @@ import {
 
 function getBundledFfmpegPath(): string {
   const candidates = [
-    path.resolve(__dirname, '../../../../resources/ffmpeg/bin/ffmpeg.exe'),
-    path.resolve(__dirname, '../../../resources/ffmpeg/bin/ffmpeg.exe'),
-    path.resolve(process.cwd(), 'resources/ffmpeg/bin/ffmpeg.exe'),
-    path.resolve(process.cwd(), 'desktop/resources/ffmpeg/bin/ffmpeg.exe'),
+    path.resolve(__dirname, `../../../../resources/ffmpeg/bin/${process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'}`),
+    path.resolve(__dirname, `../../../resources/ffmpeg/bin/${process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'}`),
+    path.resolve(process.cwd(), `resources/ffmpeg/bin/${process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'}`),
+    path.resolve(process.cwd(), `desktop/resources/ffmpeg/bin/${process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'}`),
   ];
   for (const p of candidates) {
     if (fs.existsSync(p)) return p;
@@ -202,7 +202,7 @@ describe('Batch 11: Real bundled LGPL FFmpeg 9:16 framing parity', () => {
         '-map',
         '[vout]',
         '-c:v',
-        'libopenh264',
+        (process.platform === 'darwin' ? 'h264_videotoolbox' : 'libopenh264'),
         '-pix_fmt',
         'yuv420p',
         srcPath,
@@ -245,7 +245,7 @@ describe('Batch 11: Real bundled LGPL FFmpeg 9:16 framing parity', () => {
           fps: { num: 30, den: 1 },
           videoBitrateKbps: 800,
           audioBitrateKbps: 128,
-          preferredEncoder: 'libopenh264',
+          preferredEncoder: (process.platform === 'darwin' ? 'h264_videotoolbox' : 'libopenh264'),
         });
         fs.writeFileSync(filterPath, plan.filterScript, 'utf8');
         execFileSync(ffmpegPath, [
@@ -260,7 +260,7 @@ describe('Batch 11: Real bundled LGPL FFmpeg 9:16 framing parity', () => {
           '-map',
           '[aout]',
           '-c:v',
-          'libopenh264',
+          (process.platform === 'darwin' ? 'h264_videotoolbox' : 'libopenh264'),
           '-pix_fmt',
           'yuv420p',
           '-c:a',

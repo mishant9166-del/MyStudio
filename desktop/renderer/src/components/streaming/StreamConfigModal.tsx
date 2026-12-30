@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { X, HelpCircle, Settings, Plus } from 'lucide-react';
 import { useLanguage } from '../../context/LanguageContext';
 import { useStreaming } from '../../context/StreamingContext';
+import { API_BASE_URL } from '../../config/api';
 
 interface Props {
   onClose: () => void;
@@ -22,12 +23,12 @@ export const StreamConfigModal = ({ onClose }: Props) => {
 
   const handleOAuth = (provider: string) => {
     // Open in external default browser
-    window.electronAPI.openExternal(`http://localhost:3001/v1/auth/${provider}`);
+    window.electronAPI.openExternal(`${API_BASE_URL}/v1/auth/${provider}`);
     
     // Poll the backend to see if authentication was completed
     const pollInterval = setInterval(async () => {
       try {
-        const response = await fetch(`http://localhost:3001/v1/auth/${provider}/poll`);
+        const response = await fetch(`${API_BASE_URL}/v1/auth/${provider}/poll`);
         if (response.ok) {
           const data = await response.json();
           if (data.success) {

@@ -38,10 +38,10 @@ import {
 
 function getBundledFfmpegPath(): string {
   const candidates = [
-    path.resolve(__dirname, '../../../../resources/ffmpeg/bin/ffmpeg.exe'),
-    path.resolve(__dirname, '../../../resources/ffmpeg/bin/ffmpeg.exe'),
-    path.resolve(process.cwd(), 'resources/ffmpeg/bin/ffmpeg.exe'),
-    path.resolve(process.cwd(), 'desktop/resources/ffmpeg/bin/ffmpeg.exe'),
+    path.resolve(__dirname, `../../../../resources/ffmpeg/bin/${process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'}`),
+    path.resolve(__dirname, `../../../resources/ffmpeg/bin/${process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'}`),
+    path.resolve(process.cwd(), `resources/ffmpeg/bin/${process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'}`),
+    path.resolve(process.cwd(), `desktop/resources/ffmpeg/bin/${process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'}`),
   ];
   for (const p of candidates) {
     if (fs.existsSync(p)) return p;
@@ -280,7 +280,7 @@ describe('Batch 8 real FFmpeg noise reduction cache & flash/beep sync', () => {
         '-map',
         '[a]',
         '-c:v',
-        'libopenh264',
+        (process.platform === 'darwin' ? 'h264_videotoolbox' : 'libopenh264'),
         '-b:v',
         '800k',
         '-c:a',
@@ -344,7 +344,7 @@ describe('Batch 8 real FFmpeg noise reduction cache & flash/beep sync', () => {
         fps: { num: 30, den: 1 },
         videoBitrateKbps: 800,
         audioBitrateKbps: 128,
-        preferredEncoder: 'libopenh264',
+        preferredEncoder: (process.platform === 'darwin' ? 'h264_videotoolbox' : 'libopenh264'),
       });
       assert.ok(plan.filterScript.includes(NOISE_REDUCTION_FILTER));
 
@@ -360,7 +360,7 @@ describe('Batch 8 real FFmpeg noise reduction cache & flash/beep sync', () => {
         '-map',
         '[aout]',
         '-c:v',
-        'libopenh264',
+        (process.platform === 'darwin' ? 'h264_videotoolbox' : 'libopenh264'),
         '-b:v',
         '800k',
         '-c:a',
@@ -416,7 +416,7 @@ describe('Batch 8 real FFmpeg noise reduction cache & flash/beep sync', () => {
         fps: { num: 30, den: 1 },
         videoBitrateKbps: 500,
         audioBitrateKbps: 128,
-        preferredEncoder: 'libopenh264',
+        preferredEncoder: (process.platform === 'darwin' ? 'h264_videotoolbox' : 'libopenh264'),
       });
       const fadeScript = path.join(dir, 'fade_filter.txt');
       fs.writeFileSync(fadeScript, fadePlan.filterScript, 'utf8');
@@ -430,7 +430,7 @@ describe('Batch 8 real FFmpeg noise reduction cache & flash/beep sync', () => {
         '-map',
         '[aout]',
         '-c:v',
-        'libopenh264',
+        (process.platform === 'darwin' ? 'h264_videotoolbox' : 'libopenh264'),
         '-c:a',
         'aac',
         fadeOutPath,

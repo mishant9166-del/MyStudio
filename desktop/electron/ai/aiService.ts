@@ -1,6 +1,7 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, safeStorage } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, safeStorage, session } from 'electron';
 import { execFile } from 'child_process';
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import { pathToFileURL } from 'url';
 import { GoogleGenAI, Modality } from '@google/genai';
@@ -62,30 +63,17 @@ function writeAiConfig(cfg: PersistedAiConfig): void {
   } catch {}
 }
 
-function readDotEnvKey(): string | null {
-  const candidates = [
-    path.join(process.cwd(), '.env'),
-    path.join(__dirname, '../../../.env'),
-    path.join(__dirname, '../../../../.env'),
-    ...(process.resourcesPath ? [path.join(process.resourcesPath, '.env')] : []),
-  ];
-  for (const p of candidates) {
-    try {
-      if (!fs.existsSync(p)) continue;
-      const raw = fs.readFileSync(p, 'utf8');
-      const m = raw.match(/^(?:GEMINI_API_KEY|GOOGLE_API_KEY)\s*=\s*["']?([^"'\r\n]+)["']?/m);
-      if (m && m[1]?.trim()) {
-        return m[1].trim();
-      }
-    } catch {}
-  }
-  return null;
+function redactDiagnosticText(input: string): string {
+  return String(input || '')
+    .replace(/AIza[0-9A-Za-z_-]{20,}/g, '[REDACTED_GOOGLE_KEY]')
+    .replace(/\bsk-[A-Za-z0-9_-]{16,}/g, '[REDACTED_API_KEY]')
+    .replace(/Bearer\s+[A-Za-z0-9\-._~+/]+=*/gi, 'Bearer [REDACTED_TOKEN]')
+    .replace(/\b(api_?key|gemini_?key|stream_?key|password|secret|token|authorization)\s*=\s*([^\s&;,]+)/gi, '$1=[REDACTED]')
+    .replace(/(rtmps?:\/\/[^/\s]+\/[^/\s]+\/)([^\s"']+)/gi, '$1[REDACTED_STREAM_KEY]');
 }
 
-function resolveApiKey(): { apiKey: string | null; source: 'env' | 'saved' | 'none' } {
-  const envKey = (process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || '').trim() || readDotEnvKey();
-  if (envKey) return { apiKey: envKey, source: 'env' };
-
+function resolveApiKey(): { apiKey: string | null; source: 'saved' | 'none' } {
+  // Server-side AI key stays on the server only; desktop only resolves the customer's own local safeStorage key.
   const cfg = readAiConfig();
   if (cfg.encryptedApiKey) {
     try {
@@ -163,7 +151,45 @@ export function registerAiIpcHandlers(getFfmpegPath?: () => string): void {
       hasKey: Boolean(apiKey),
       source,
       model: cfg.model || DEFAULT_CHAT_MODEL,
+      safeStorageAvailable: safeStorage.isEncryptionAvailable(),
     };
+  });
+
+  ipcMain.handle('ai:get-readonly-diagnostics', async () => {
+    const mem = process.memoryUsage();
+    const diag = {
+      collectedAt: new Date().toISOString(),
+      readOnly: true,
+      appVersion: app.getVersion(),
+      electronVersion: process.versions.electron,
+      nodeVersion: process.versions.node,
+      platform: os.platform(),
+      arch: os.arch(),
+      osRelease: os.release(),
+      totalMemMb: Math.round(os.totalmem() / (1024 * 1024)),
+      freeMemMb: Math.round(os.freemem() / (1024 * 1024)),
+      processRssMb: Math.round(mem.rss / (1024 * 1024)),
+      safeStorageAvailable: safeStorage.isEncryptionAvailable(),
+      ownKeyConfiguredLocally: resolveApiKey().source === 'saved',
+      note: redactDiagnosticText('Safe diagnostics snapshot. No local files or settings were modified.'),
+    };
+    return diag;
+  });
+
+  ipcMain.handle('ai:clear-safe-cache', async () => {
+    try {
+      // Clears only Chromium HTTP/media cache; preserves localStorage (licenses, locks, user), ai-config.json (safeStorage keys), projects, and recordings.
+      await session.defaultSession.clearCache();
+      return { ok: true, preserved: ['license', 'lock_state', 'saved_keys', 'projects', 'recordings'] };
+    } catch (err: any) {
+      return { ok: false, error: err?.message || 'Failed to clear app cache.' };
+    }
+  });
+
+  ipcMain.handle('ai:relaunch-app', async () => {
+    app.relaunch();
+    app.exit(0);
+    return { ok: true };
   });
 
   ipcMain.handle('ai:warm-up', async () => {
@@ -1899,119 +1925,153 @@ export function registerAiIpcHandlers(getFfmpegPath?: () => string): void {
   );
 
   // Bidirectional Live Voice Call (gemini-live-1 on v1beta BidiGenerateContent)
+  let liveCallWs: WebSocket | null = null;
+
   ipcMain.handle(
     'ai:live-call-start',
-    async (event, payload?: { systemInstruction?: string; voice?: string }) => {
-      const { apiKey } = resolveApiKey();
-      if (!apiKey) {
-        return { success: false, error: 'Missing Gemini API key.' };
+    async (
+      event,
+      payload?: {
+        serverUrl?: string;
+        authToken?: string;
+        systemInstruction?: string;
+        voice?: string;
+        tools?: Array<{ name: string; description: string; parameters: any }>;
       }
-
+    ) => {
       if (liveCallSession) {
-        try {
-          liveCallSession.close();
-        } catch {}
+        try { liveCallSession.close(); } catch {}
         liveCallSession = null;
       }
-
-      try {
-        const client = new GoogleGenAI({ apiKey, httpOptions: { apiVersion: 'v1beta' } });
-        const session = await client.live.connect({
-          model: 'gemini-live-1',
-          config: {
-            responseModalities: [Modality.AUDIO],
-            inputAudioTranscription: {},
-            outputAudioTranscription: {},
-            speechConfig: {
-              voiceConfig: {
-                prebuiltVoiceConfig: {
-                  voiceName: (payload?.voice || 'Fola').trim(),
-                },
-              },
-            },
-            systemInstruction: {
-              parts: [
-                {
-                  text:
-                    payload?.systemInstruction ||
-                    'You are MyStudio AI on a live voice call. Respond naturally, concisely, and conversationally in the same language the user speaks.',
-                },
-              ],
-            },
-          },
-          callbacks: {
-            onmessage: (response: any) => {
-              if (event.sender.isDestroyed()) return;
-              const sc = response?.serverContent;
-              if (!sc) return;
-              for (const part of sc.modelTurn?.parts ?? []) {
-                if (part?.inlineData?.data) {
-                  event.sender.send('ai:live-call-event', {
-                    type: 'audio',
-                    data: part.inlineData.data,
-                    mimeType: part.inlineData.mimeType || 'audio/pcm;rate=24000',
-                  });
-                }
-              }
-              if (sc.inputTranscription?.text) {
-                event.sender.send('ai:live-call-event', {
-                  type: 'input-transcript',
-                  text: sc.inputTranscription.text,
-                });
-              }
-              if (sc.outputTranscription?.text) {
-                event.sender.send('ai:live-call-event', {
-                  type: 'output-transcript',
-                  text: sc.outputTranscription.text,
-                });
-              }
-              if (sc.interrupted) {
-                event.sender.send('ai:live-call-event', { type: 'interrupted' });
-              }
-              if (sc.turnComplete) {
-                event.sender.send('ai:live-call-event', { type: 'turn-complete' });
-              }
-            },
-            onerror: (err: any) => {
-              if (!event.sender.isDestroyed()) {
-                event.sender.send('ai:live-call-event', {
-                  type: 'error',
-                  error: err?.message || 'Live voice call error',
-                });
-              }
-            },
-            onclose: () => {
-              if (liveCallSession === session) {
-                liveCallSession = null;
-              }
-              if (!event.sender.isDestroyed()) {
-                event.sender.send('ai:live-call-event', { type: 'closed' });
-              }
-            },
-          },
-        });
-
-        liveCallSession = session;
-        return { success: true };
-      } catch (err: any) {
-        return { success: false, error: err?.message || 'Failed to start live voice call.' };
+      if (liveCallWs) {
+        try { liveCallWs.close(); } catch {}
+        liveCallWs = null;
       }
+
+      const authToken = String(payload?.authToken || '').trim();
+      const serverUrl = String(payload?.serverUrl || 'http://localhost:3001').replace(/\/+$/, '');
+      if (!authToken) {
+        return { success: false, error: 'Sign in required for live voice call (server key & plan limits apply).' };
+      }
+
+      const wsUrl = serverUrl.replace(/^http/i, 'ws') + `/ws/ai-live-call?token=${encodeURIComponent(authToken)}`;
+
+      return await new Promise<{ success: boolean; error?: string }>((resolve) => {
+        let settled = false;
+        const finish = (res: { success: boolean; error?: string }) => {
+          if (!settled) {
+            settled = true;
+            resolve(res);
+          }
+        };
+
+        try {
+          const ws = new WebSocket(wsUrl);
+          liveCallWs = ws;
+
+          ws.onopen = () => {
+            ws.send(JSON.stringify({
+              type: 'start',
+              voice: (payload?.voice || 'Fola').trim(),
+              systemInstruction: payload?.systemInstruction || 'You are MyStudio AI on a live voice call.',
+              tools: payload?.tools || [],
+            }));
+          };
+
+          ws.onmessage = async (ev: any) => {
+            try {
+              const raw = typeof ev.data === 'string'
+                ? ev.data
+                : Buffer.from(await ev.data.arrayBuffer()).toString('utf8');
+              const msg = JSON.parse(raw);
+              if (msg.type === 'ready') {
+                finish({ success: true });
+                return;
+              }
+              if (msg.type === 'error') {
+                if (!settled) {
+                  finish({ success: false, error: msg.error || 'Live voice call blocked or unavailable.' });
+                }
+                if (!event.sender.isDestroyed()) {
+                  event.sender.send('ai:live-call-event', { type: 'error', error: msg.error });
+                }
+                return;
+              }
+              if (!event.sender.isDestroyed()) {
+                event.sender.send('ai:live-call-event', msg);
+              }
+            } catch {}
+          };
+
+          ws.onerror = () => {
+            finish({ success: false, error: 'Could not connect to server live voice call.' });
+            if (!event.sender.isDestroyed()) {
+              event.sender.send('ai:live-call-event', { type: 'error', error: 'Live voice call connection error.' });
+            }
+          };
+
+          ws.onclose = () => {
+            if (liveCallWs === ws) liveCallWs = null;
+            finish({ success: false, error: 'Live voice call closed.' });
+            if (!event.sender.isDestroyed()) {
+              event.sender.send('ai:live-call-event', { type: 'closed' });
+            }
+          };
+        } catch (err: any) {
+          finish({ success: false, error: err?.message || 'Failed to start live voice call.' });
+        }
+      });
     }
   );
 
   ipcMain.on('ai:live-call-chunk', (_event, base64Pcm16k: string) => {
-    if (!liveCallSession || !base64Pcm16k) return;
-    try {
-      liveCallSession.sendRealtimeInput({
-        audio: {
-          data: base64Pcm16k,
-          mimeType: 'audio/pcm;rate=16000',
-        },
-      });
-    } catch {}
+    if (!base64Pcm16k) return;
+    if (liveCallWs && liveCallWs.readyState === 1) {
+      try {
+        liveCallWs.send(JSON.stringify({ type: 'audio-chunk', data: base64Pcm16k }));
+      } catch {}
+      return;
+    }
+    if (liveCallSession) {
+      try {
+        liveCallSession.sendRealtimeInput({
+          audio: {
+            data: base64Pcm16k,
+            mimeType: 'audio/pcm;rate=16000',
+          },
+        });
+      } catch {}
+    }
   });
 
+  ipcMain.handle(
+    'ai:live-call-tool-response',
+    async (
+      _event,
+      functionResponses: Array<{ id?: string; name: string; response: Record<string, any> }>
+    ) => {
+      try {
+        if (liveCallWs && liveCallWs.readyState === 1) {
+          liveCallWs.send(JSON.stringify({ type: 'tool-response', functionResponses }));
+          return { ok: true };
+        }
+        if (liveCallSession && typeof liveCallSession.sendToolResponse === 'function') {
+          liveCallSession.sendToolResponse({ functionResponses });
+          return { ok: true };
+        }
+        return { ok: false, error: 'Live call session not active' };
+      } catch (err: any) {
+        return { ok: false, error: err?.message || String(err) };
+      }
+    }
+  );
+
   ipcMain.handle('ai:live-call-stop', async () => {
+    const ws = liveCallWs;
+    liveCallWs = null;
+    if (ws) {
+      try { ws.close(); } catch {}
+    }
     const session = liveCallSession;
     liveCallSession = null;
     if (session) {

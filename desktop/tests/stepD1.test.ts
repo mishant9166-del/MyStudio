@@ -32,8 +32,8 @@ const ALL_NEW_TYPES: TransitionType[] = [
 
 function findBundledFfmpeg(): string {
   const candidates = [
-    path.resolve(process.cwd(), 'desktop/resources/ffmpeg/bin/ffmpeg.exe'),
-    path.resolve(process.cwd(), 'resources/ffmpeg/bin/ffmpeg.exe'),
+    path.resolve(process.cwd(), `desktop/resources/ffmpeg/bin/${process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'}`),
+    path.resolve(process.cwd(), `resources/ffmpeg/bin/${process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'}`),
   ];
   for (const c of candidates) {
     if (fs.existsSync(c)) return c;
@@ -167,8 +167,8 @@ describe('Step D1: 8 new LGPL transitions, speed bug fix & both-end collision pr
     try {
       const redPath = path.join(tmpDir, 'red.mp4');
       const bluePath = path.join(tmpDir, 'blue.mp4');
-      execFileSync(ffmpeg, ['-y', '-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=#FF0000:s=160x90:r=30:d=2', '-c:v', 'libopenh264', redPath], { stdio: 'pipe' });
-      execFileSync(ffmpeg, ['-y', '-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=#0000FF:s=160x90:r=30:d=2', '-c:v', 'libopenh264', bluePath], { stdio: 'pipe' });
+      execFileSync(ffmpeg, ['-y', '-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=#FF0000:s=160x90:r=30:d=2', '-c:v', (process.platform === 'darwin' ? 'h264_videotoolbox' : 'libopenh264'), redPath], { stdio: 'pipe' });
+      execFileSync(ffmpeg, ['-y', '-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=#0000FF:s=160x90:r=30:d=2', '-c:v', (process.platform === 'darwin' ? 'h264_videotoolbox' : 'libopenh264'), bluePath], { stdio: 'pipe' });
 
       const readAvgRgb = (filePath: string, atSec: number): [number, number, number] => {
         const raw = execFileSync(
@@ -233,7 +233,7 @@ describe('Step D1: 8 new LGPL transitions, speed bug fix & both-end collision pr
         const plan = buildExportPlan(p, { outputPath: outPath, width: 160, height: 90, fps: { num: 30, den: 1 }, videoBitrateKbps: 600, audioBitrateKbps: 0 });
         const scPath = path.join(tmpDir, `${type}.ffscript`);
         fs.writeFileSync(scPath, plan.filterScript, 'utf8');
-        execFileSync(ffmpeg, ['-y', '-hide_banner', '-loglevel', 'error', ...plan.inputArgs, '-/filter_complex', scPath, '-map', '[vout]', '-map', '[aout]', '-c:v', 'libopenh264', '-c:a', 'aac', '-t', '4', outPath], { stdio: 'pipe' });
+        execFileSync(ffmpeg, ['-y', '-hide_banner', '-loglevel', 'error', ...plan.inputArgs, '-/filter_complex', scPath, '-map', '[vout]', '-map', '[aout]', '-c:v', (process.platform === 'darwin' ? 'h264_videotoolbox' : 'libopenh264'), '-c:a', 'aac', '-t', '4', outPath], { stdio: 'pipe' });
 
         // Transition spans 1.5s..2.5s -> 25%=1.75s, 50%=2.0s, 75%=2.25s
         const c25 = readAvgRgb(outPath, 1.75);

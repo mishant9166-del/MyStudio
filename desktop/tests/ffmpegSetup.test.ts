@@ -31,7 +31,8 @@ describe('FFmpeg fresh-clone setup, missing check & encoder fallback', () => {
 
   it('passes checkFfmpegAvailable for the bundled LGPL FFmpeg binary', () => {
     const root = findRepoRoot();
-    const bundled = path.join(root, 'desktop/resources/ffmpeg/bin/ffmpeg.exe');
+    const binName = process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg';
+    const bundled = path.join(root, 'desktop/resources/ffmpeg/bin', binName);
     if (fs.existsSync(bundled)) {
       assert.equal(checkFfmpegAvailable(bundled).ok, true);
     }

@@ -17,8 +17,8 @@ import {
   parseFfmpegProgressLine,
 } from '../../shared/editor';
 
-const FFMPEG_BIN = path.resolve(process.cwd(), 'resources/ffmpeg/bin/ffmpeg.exe');
-const FFPROBE_BIN = path.resolve(process.cwd(), 'resources/ffmpeg/bin/ffprobe.exe');
+const FFMPEG_BIN = path.resolve(process.cwd(), `resources/ffmpeg/bin/${process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'}`);
+const FFPROBE_BIN = path.resolve(process.cwd(), `resources/ffmpeg/bin/${process.platform === 'win32' ? 'ffprobe.exe' : 'ffprobe'}`);
 
 function hasBundledFfmpeg(): boolean {
   return fs.existsSync(FFMPEG_BIN) && fs.existsSync(FFPROBE_BIN);
@@ -43,7 +43,7 @@ function runExportWithPlan(plan: ReturnType<typeof buildExportPlan>, outPath: st
         '-map',
         '[aout]',
         '-c:v',
-        'libopenh264',
+        (process.platform === 'darwin' ? 'h264_videotoolbox' : 'libopenh264'),
         '-pix_fmt',
         'yuv420p',
         '-b:v',
@@ -284,7 +284,7 @@ test('real FFmpeg export preserves exact flash/beep onset within 40 ms', { skip:
         '-af',
         "volume=enable='not(between(t,1.0,1.15))':volume=0",
         '-c:v',
-        'libopenh264',
+        (process.platform === 'darwin' ? 'h264_videotoolbox' : 'libopenh264'),
         '-pix_fmt',
         'yuv420p',
         '-c:a',
@@ -374,7 +374,7 @@ test('real FFmpeg export preserves exact flash/beep onset near end of 30-minute 
         '-hide_banner', '-loglevel', 'error', '-y',
         '-f', 'lavfi', '-i', 'color=c=black:s=160x90:r=10:d=10.0',
         '-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo:d=10.0',
-        '-c:v', 'libopenh264', '-pix_fmt', 'yuv420p', '-g', '10',
+        '-c:v', (process.platform === 'darwin' ? 'h264_videotoolbox' : 'libopenh264'), '-pix_fmt', 'yuv420p', '-g', '10',
         '-c:a', 'aac', '-ar', '48000', '-ac', '2', '-shortest',
         darkSeg,
       ],
@@ -388,7 +388,7 @@ test('real FFmpeg export preserves exact flash/beep onset near end of 30-minute 
         '-f', 'lavfi', '-i', 'sine=frequency=1000:sample_rate=48000:duration=2.0',
         '-vf', "drawbox=x=0:y=0:w=iw:h=ih:color=white:t=fill:enable='between(t,1.0,1.2)'",
         '-af', "volume=enable='not(between(t,1.0,1.2))':volume=0",
-        '-c:v', 'libopenh264', '-pix_fmt', 'yuv420p', '-g', '10',
+        '-c:v', (process.platform === 'darwin' ? 'h264_videotoolbox' : 'libopenh264'), '-pix_fmt', 'yuv420p', '-g', '10',
         '-c:a', 'aac', '-ar', '48000', '-ac', '2', '-shortest',
         fbSeg,
       ],
@@ -502,7 +502,7 @@ test('real FFmpeg export handles 201 cuts via -/filter_complex and preserves fla
         '-af',
         "volume=enable='not(between(t,1.0,1.15))':volume=0",
         '-c:v',
-        'libopenh264',
+        (process.platform === 'darwin' ? 'h264_videotoolbox' : 'libopenh264'),
         '-pix_fmt',
         'yuv420p',
         '-g',

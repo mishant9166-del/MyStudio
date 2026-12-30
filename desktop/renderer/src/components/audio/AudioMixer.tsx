@@ -614,7 +614,6 @@ export const AudioMixer = () => {
         ref={folderInputRef} 
         onChange={handleFolderInputChange} 
         multiple 
-        // @ts-expect-error webkitdirectory is standard in HTML5
         webkitdirectory="true" 
         className="hidden" 
       />

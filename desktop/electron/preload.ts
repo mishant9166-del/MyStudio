@@ -319,6 +319,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // AI COPILOT
   // ----------------------------------------------------
   aiGetStatus: () => ipcRenderer.invoke('ai:get-status'),
+  aiGetReadOnlyDiagnostics: () => ipcRenderer.invoke('ai:get-readonly-diagnostics'),
+  aiClearSafeCache: () => ipcRenderer.invoke('ai:clear-safe-cache'),
+  aiRelaunchApp: () => ipcRenderer.invoke('ai:relaunch-app'),
   aiWarmUp: () => ipcRenderer.invoke('ai:warm-up'),
   aiSaveKey: (apiKey: string) => ipcRenderer.invoke('ai:save-key', apiKey),
   aiClearKey: () => ipcRenderer.invoke('ai:clear-key'),
@@ -385,9 +388,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('ai:list-folder-files', payload),
   aiDownloadAudio: (payload: { filePath?: string; suggestedName?: string; mimeType?: string }) =>
     ipcRenderer.invoke('ai:download-audio', payload),
-  aiLiveCallStart: (payload?: { systemInstruction?: string; voice?: string }) =>
+  aiLiveCallStart: (payload?: { serverUrl?: string; authToken?: string; systemInstruction?: string; voice?: string; tools?: any[] }) =>
     ipcRenderer.invoke('ai:live-call-start', payload),
   aiLiveCallChunk: (base64Pcm16k: string) => ipcRenderer.send('ai:live-call-chunk', base64Pcm16k),
+  aiLiveCallToolResponse: (functionResponses: Array<{ id?: string; name: string; response: Record<string, any> }>) =>
+    ipcRenderer.invoke('ai:live-call-tool-response', functionResponses),
   aiLiveCallStop: () => ipcRenderer.invoke('ai:live-call-stop'),
   onAiLiveCallEvent: (
     callback: (ev: {
@@ -575,4 +580,19 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('editor:cancel-thumbs', payload),
   editorSetThumbsPaused: (paused: boolean) =>
     ipcRenderer.invoke('editor:set-thumbs-paused', paused),
+
+  // Offline Ed25519 License Verification
+  verifyOfflineLicenseToken: (token: string, expectedUserId: string, expectedDeviceId: string) =>
+    ipcRenderer.invoke('license:verify-offline-token', token, expectedUserId, expectedDeviceId),
+  recordOnlineVerification: (serverTimeMs?: number) =>
+    ipcRenderer.invoke('license:record-online-verification', serverTimeMs),
+  getPersistedLicenseLock: () => ipcRenderer.invoke('license:get-persisted-lock'),
+  setPersistedLicenseLock: (lock: { user_id: string; reason: string } | null) =>
+    ipcRenderer.invoke('license:set-persisted-lock', lock),
+
+  // Scene Project Persistence (App Data + Backup + Migration)
+  loadSceneState: () => ipcRenderer.invoke('scenes:load-state'),
+  saveSceneState: (state: any) => ipcRenderer.invoke('scenes:save-state', state),
+  saveSceneMigrationBackup: (rawLegacyJson: string) =>
+    ipcRenderer.invoke('scenes:save-migration-backup', rawLegacyJson),
 });
