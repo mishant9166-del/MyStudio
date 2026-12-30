@@ -1,20 +1,16 @@
 import { useEffect, useRef } from 'react';
 
 interface TvStaticCanvasProps {
-  width?: number;
-  height?: number;
   className?: string;
   'data-testid'?: string;
 }
 
 /**
- * Silent, on-screen-only ~15 fps old-TV "no signal" static (fine grey dots on dark background).
- * Unmounts completely when a visible layer is added. Never rendered on #main-preview-canvas,
- * so recordings, streams, and snapshots never contain it.
+ * Silent, on-screen-only, still 1px soft grain on a #181818 base.
+ * Draws once per resize (no flicker, no bright dots).
+ * Never rendered on #main-preview-canvas, so recordings, streams, and snapshots never contain it.
  */
 export const TvStaticCanvas = ({
-  width = 320,
-  height = 180,
   className = 'absolute inset-0 w-full h-full pointer-events-none',
   'data-testid': dataTestId,
 }: TvStaticCanvasProps) => {
@@ -26,34 +22,40 @@ export const TvStaticCanvas = ({
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    const imgData = ctx.createImageData(width, height);
-    const buf32 = new Uint32Array(imgData.data.buffer);
-    let seed = (Math.random() * 0xffffffff) >>> 0;
+    const renderGrain = () => {
+      const rect = canvas.getBoundingClientRect();
+      const w = Math.max(1, Math.round(rect.width));
+      const h = Math.max(1, Math.round(rect.height));
+      if (canvas.width === w && canvas.height === h) return;
 
-    const drawNoise = () => {
+      canvas.width = w;
+      canvas.height = h;
+
+      const imgData = ctx.createImageData(w, h);
+      const buf32 = new Uint32Array(imgData.data.buffer);
+      let seed = 0x9e3779b9;
+
       for (let i = 0; i < buf32.length; i++) {
-        // Fast xorshift32 PRNG for fine grey static dots on dark #0E1117 background
         seed ^= seed << 13;
         seed ^= seed >>> 17;
         seed ^= seed << 5;
-        const r = seed & 0xff;
-        // Dark base (~14..24) with occasional fine grey/light-grey static specks
-        const v = r > 228 ? 85 + ((r - 228) * 3) : 14 + (r & 15);
+        // Base #181818 (24) with small soft +/- 5 brightness variation, 1px dots, no bright dots
+        const delta = (seed % 11) - 5;
+        const v = 24 + delta;
         buf32[i] = (0xff << 24) | (v << 16) | (v << 8) | v;
       }
       ctx.putImageData(imgData, 0, 0);
     };
 
-    drawNoise();
-    const timer = window.setInterval(drawNoise, 67); // ~15 fps
-    return () => window.clearInterval(timer);
-  }, [width, height]);
+    renderGrain();
+    const ro = new ResizeObserver(renderGrain);
+    ro.observe(canvas);
+    return () => ro.disconnect();
+  }, []);
 
   return (
     <canvas
       ref={canvasRef}
-      width={width}
-      height={height}
       data-testid={dataTestId}
       className={className}
     />

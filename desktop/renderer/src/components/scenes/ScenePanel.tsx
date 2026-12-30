@@ -87,8 +87,6 @@ export const ScenePanel = () => {
               <div className="absolute inset-0 flex flex-col items-center justify-center bg-[#0E1117]">
                 {!hasVisibleLayer ? (
                   <TvStaticCanvas
-                    width={160}
-                    height={90}
                     data-testid="empty-preset-thumb"
                     className="absolute inset-0 w-full h-full pointer-events-none"
                   />

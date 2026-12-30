@@ -2992,18 +2992,34 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
         />
       </div>
 
-      {/* Empty Preset On-Screen TV Static Overlay (never drawn onto recording/streaming/snapshot canvas) */}
+      {/* Empty Preset On-Screen Still Grain Overlay (never drawn onto recording/streaming/snapshot canvas) */}
       {activeScene && !activeScene.sources.some((s) => s.visible) && (
         <div
           data-testid="empty-preview-overlay"
           className="absolute inset-0 z-10 overflow-hidden rounded-xl pointer-events-none select-none"
         >
           <TvStaticCanvas
-            width={480}
-            height={270}
             data-testid="empty-preview-static"
             className="w-full h-full block"
           />
+          <div className="absolute bottom-5 left-1/2 -translate-x-1/2 flex items-center gap-2 opacity-35 pointer-events-none">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" className="shrink-0">
+              <path
+                d="M3 7.5C3 5.8 4.4 4.5 6.1 4.5H9.2C10.9 4.5 12.2 5.9 12.2 7.6V14.2C12.2 15.9 10.8 17.2 9.1 17.2H6C4.3 17.2 3 15.8 3 14.1V7.5Z"
+                transform="skewX(-12) translate(2 1)"
+                fill="#FFFFFF"
+                opacity="0.75"
+              />
+              <path
+                d="M11.5 6.8C11.5 5.1 12.9 3.8 14.6 3.8H17.7C19.4 3.8 20.7 5.2 20.7 6.9V13.5C20.7 15.2 19.3 16.5 17.6 16.5H14.5C12.8 16.5 11.5 15.1 11.5 13.4V6.8Z"
+                transform="skewX(-12) translate(2 1)"
+                fill="#FFFFFF"
+              />
+            </svg>
+            <span className="text-[13px] font-bold tracking-[0.04em] text-white">
+              MYSTUDIO
+            </span>
+          </div>
         </div>
       )}
 
