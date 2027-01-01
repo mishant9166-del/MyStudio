@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { FlipHorizontal2, ArrowUpToLine, Trash2 } from 'lucide-react';
 import { useScenes } from '../../context/SceneContext';
 import { resolveCameraDevice, isPermissionError, getFileBaseName, type SourceStatusInfo } from '../../utils/sourceRecovery';
 import { TvStaticCanvas } from '../common/TvStaticCanvas';
@@ -6,6 +7,17 @@ import { acquireCameraThumbnailVideo } from '../../utils/thumbnailStreamPool';
 import { useTime } from '../../context/TimeContext';
 import { useLanguage } from '../../context/LanguageContext';
 import { drawLowerThird } from '../effects/LowerThirdRenderer';
+import { getEffectDisplayDimensions, renderMagicEffects } from '../../effects/magicEffectsRenderer';
+import {
+  getFaceTrackerStatus,
+  mapNormFaceToScene,
+  registerCameraFrameForFaceCheck,
+  retryFaceTrackerInit,
+  updateAndGetTrackedFacesForSource,
+  type FaceTrackerStatus,
+  type SceneTrackedFace,
+} from '../../effects/faceTrackerEngine';
+import { getMagicEffectsLibrarySnapshot, initMagicEffectsLibrary } from '../../effects/magicEffectsStore';
 import { drawTimeOverlays, activeTimeOverlayBounds } from '../time/TimeRenderer';
 import { drawCameraWithAiEnhancements, drawLiveCaptionsOnCanvas } from '../../ai/faceAutoFrame';
 import {
@@ -166,6 +178,71 @@ const drawCornerLogoWatermark = (ctx: CanvasRenderingContext2D) => {
 const isVideoSource = (source?: { type?: string; filePath?: string } | null) =>
   !!source && source.type === 'image' && /\.(mp4|webm|mov|m4v|mkv|avi)$/i.test(source.filePath || '');
 
+const ROTATE_CURSOR_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none"><g stroke="#FFFFFF" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></g><g stroke="#0F172A" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></g></svg>`;
+const ROTATE_CURSOR = `url("data:image/svg+xml;utf8,${encodeURIComponent(ROTATE_CURSOR_SVG)}") 8 8, grab`;
+
+function shouldPlaceRotateKnobBelow(
+  ecy: number,
+  box: number,
+  rotationDeg: number,
+  displayScale: number
+): boolean {
+  const s = Math.max(0.25, displayScale);
+  const rad = (rotationDeg * Math.PI) / 180;
+  const topKnobY = ecy - (box * 0.5 + 26 / s) * Math.cos(rad);
+  return topKnobY < 34;
+}
+
+function hitTestInteractiveEffect(
+  x: number,
+  y: number,
+  eff: { effectId: string; size: number; x: number; y: number; rotation?: number },
+  displayScale: number,
+  isSelected: boolean
+): { mode: 'move' | 'resize' | 'rotate'; cursor: string } | null {
+  const { width, height } = getEffectDisplayDimensions(eff.effectId, eff.size, 1920, 1080);
+  const halfW = width / 2;
+  const halfH = height / 2;
+  const ecx = 960 + eff.x * 1920;
+  const ecy = 540 + eff.y * 1080;
+  const rad = ((eff.rotation || 0) * Math.PI) / 180;
+  const cos = Math.cos(-rad);
+  const sin = Math.sin(-rad);
+  const lx = (x - ecx) * cos - (y - ecy) * sin;
+  const ly = (x - ecx) * sin + (y - ecy) * cos;
+
+  const s = Math.max(0.25, displayScale);
+  const edgeGrab = 10 / s; // ~10px CSS grab zone along any edge or corner
+
+  if (isSelected) {
+    // Check single rotation circle (above item, or below if near top edge)
+    const knobBelow = shouldPlaceRotateKnobBelow(ecy, height, eff.rotation || 0, s);
+    const knobLocalY = (knobBelow ? 1 : -1) * (halfH + 26 / s);
+    if (Math.hypot(lx, ly - knobLocalY) <= 16 / s) {
+      return { mode: 'rotate', cursor: ROTATE_CURSOR };
+    }
+
+    const absX = Math.abs(lx);
+    const absY = Math.abs(ly);
+    const onVertEdge = Math.abs(absX - halfW) <= edgeGrab && absY <= halfH + edgeGrab;
+    const onHorizEdge = Math.abs(absY - halfH) <= edgeGrab && absX <= halfW + edgeGrab;
+
+    if (onVertEdge || onHorizEdge) {
+      const angleDeg = Math.round(((Math.atan2(ly, lx) * 180) / Math.PI + (eff.rotation || 0) + 360) % 180);
+      let cursor = 'ew-resize';
+      if (angleDeg >= 22.5 && angleDeg < 67.5) cursor = 'nwse-resize';
+      else if (angleDeg >= 67.5 && angleDeg < 112.5) cursor = 'ns-resize';
+      else if (angleDeg >= 112.5 && angleDeg < 157.5) cursor = 'nesw-resize';
+      return { mode: 'resize', cursor };
+    }
+  }
+
+  if (Math.abs(lx) <= halfW && Math.abs(ly) <= halfH) {
+    return { mode: 'move', cursor: 'move' };
+  }
+  return null;
+}
+
 const formatVideoTime = (sec: number) => {
   if (!sec || !isFinite(sec)) return '00:00';
   const total = Math.floor(sec);
@@ -199,6 +276,77 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
   const decodeInFlightRef = useRef<Record<string, boolean>>({});
   const [draggingTimeOverlay, setDraggingTimeOverlay] = useState<'clock' | 'stopwatch' | 'timer' | null>(null);
   const dragStartTimeOverlay = useRef({ x: 0, y: 0, sourceX: 0, sourceY: 0 });
+  const [selectedEffectId, setSelectedEffectId] = useState<string | null>(null);
+  const selectedEffectIdRef = useRef<string | null>(null);
+  selectedEffectIdRef.current = selectedEffectId;
+  const effectDragRef = useRef<{
+    mode: 'move' | 'resize' | 'rotate';
+    instanceId: string;
+    startX: number;
+    startY: number;
+    origX: number;
+    origY: number;
+    origSize: number;
+    origRotation: number;
+  } | null>(null);
+
+  useEffect(() => {
+    const onSelectEffect = (e: Event) => {
+      const id = (e as CustomEvent).detail || null;
+      setSelectedEffectId(id);
+      if (id) onSelectSource(null);
+    };
+    window.addEventListener('mystudio-select-effect', onSelectEffect);
+    return () => window.removeEventListener('mystudio-select-effect', onSelectEffect);
+  }, [onSelectSource]);
+
+  useEffect(() => {
+    if (!selectedEffectId) return;
+    const stillExists = activeScene?.selectedEffects?.some((ef) => ef.instanceId === selectedEffectId && ef.enabled);
+    if (!stillExists) setSelectedEffectId(null);
+  }, [activeScene, selectedEffectId]);
+
+  // Two-finger trackpad rotate (macOS WebKit gesturestart / gesturechange)
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    let baseRotation = 0;
+
+    const onGestureStart = (ev: any) => {
+      const selId = selectedEffectIdRef.current;
+      if (!selId) return;
+      const sc = sceneStateRef.current.scenes.find((s) => s.id === sceneStateRef.current.activeSceneId);
+      const ef = sc?.selectedEffects?.find((item) => item.instanceId === selId && item.enabled);
+      if (!ef) return;
+      ev.preventDefault?.();
+      baseRotation = ef.rotation || 0;
+    };
+
+    const onGestureChange = (ev: any) => {
+      const selId = selectedEffectIdRef.current;
+      if (!selId || typeof ev.rotation !== 'number') return;
+      const sc = sceneStateRef.current.scenes.find((s) => s.id === sceneStateRef.current.activeSceneId);
+      if (!sc?.selectedEffects) return;
+      ev.preventDefault?.();
+      const nextRot = Math.round(baseRotation + ev.rotation);
+      dispatch({
+        type: 'SET_SCENE_EFFECTS',
+        payload: {
+          sceneId: sc.id,
+          selectedEffects: sc.selectedEffects.map((item) =>
+            item.instanceId === selId ? { ...item, rotation: nextRot } : item
+          ),
+        },
+      });
+    };
+
+    canvas.addEventListener('gesturestart', onGestureStart as EventListener, { passive: false });
+    canvas.addEventListener('gesturechange', onGestureChange as EventListener, { passive: false });
+    return () => {
+      canvas.removeEventListener('gesturestart', onGestureStart as EventListener);
+      canvas.removeEventListener('gesturechange', onGestureChange as EventListener);
+    };
+  }, [dispatch]);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const lowerThirdAnimRef = useRef<Record<string, { progress: number; displayTheme: string; targetTheme: string }>>({});
   const lastTimeRef = useRef<number>(performance.now());
@@ -229,6 +377,22 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
   const [sourceStatuses, setSourceStatuses] = useState<Record<string, SourceStatusInfo>>({});
   const sourceStatusesRef = useRef<Record<string, SourceStatusInfo>>({});
   const [sourceRetryTick, setSourceRetryTick] = useState(0);
+  const [faceEffectBanner, setFaceEffectBanner] = useState<'no-face' | 'failed' | null>(null);
+  const faceBannerRef = useRef<'no-face' | 'failed' | null>(null);
+  const noFaceSinceRef = useRef<number | null>(null);
+  const rejectedFaceBannerUntilRef = useRef<number>(0);
+
+  useEffect(() => {
+    const onFaceErr = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ type?: 'no-face' | 'failed' }>).detail;
+      const errType = detail?.type === 'failed' ? 'failed' : 'no-face';
+      rejectedFaceBannerUntilRef.current = performance.now() + 3000;
+      faceBannerRef.current = errType;
+      setFaceEffectBanner(errType);
+    };
+    window.addEventListener('mystudio-face-effect-error', onFaceErr);
+    return () => window.removeEventListener('mystudio-face-effect-error', onFaceErr);
+  }, []);
 
   const setSourceStatus = useCallback((sourceId: string, info: SourceStatusInfo | null) => {
     const prev = sourceStatusesRef.current[sourceId];
@@ -1289,6 +1453,7 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
 
   // 2. Compositor Loop
   useEffect(() => {
+    void initMagicEffectsLibrary();
     let animationId: number;
     let backgroundTimerId: ReturnType<typeof setInterval> | null = null;
     
@@ -1322,6 +1487,12 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
       const hasPrimaryVisibleSource = targetScene.sources.some(
         s => s.visible && s.type !== 'lower-third'
       );
+      const needsFaceTracking = Boolean(
+        targetScene.selectedEffects?.some(
+          (e) => e.enabled && (e.effectId.startsWith('facemask-') || e.effectId.startsWith('faceacc-'))
+        )
+      );
+      const sceneTrackedFaces: SceneTrackedFace[] = [];
 
       // --- Phase 1: Draw clipped sources ---
       ctx.save();
@@ -1563,8 +1734,36 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
               
               if (sw > 0 && sh > 0) {
                 if (source.type === 'camera') {
+                  if (!isThumbnail) {
+                    registerCameraFrameForFaceCheck(source.id, frame, fw, fh);
+                  }
                   const sceneAi = getAiVisualSettingsForScene(targetScene.id);
                   drawCameraWithAiEnhancements(ctx, source.id, frame, sx, sy, sw, sh, x, y, w, h, zoom, Boolean(source.flipX), Boolean(source.flipY), (source as any).chromaMaskStrokes, sceneAi);
+                  if (needsFaceTracking) {
+                    const normFaces = updateAndGetTrackedFacesForSource(source.id, frame, fw, fh, now, true);
+                    const drawW = w * zoom;
+                    const drawH = h * zoom;
+                    const drawX = x + (w - drawW) / 2;
+                    const drawY = y + (h - drawH) / 2;
+                    for (const nf of normFaces) {
+                      const mapped = mapNormFaceToScene(
+                        nf,
+                        fw,
+                        fh,
+                        sx,
+                        sy,
+                        sw,
+                        sh,
+                        drawX,
+                        drawY,
+                        drawW,
+                        drawH,
+                        Boolean(source.flipX),
+                        Boolean(source.flipY)
+                      );
+                      if (mapped) sceneTrackedFaces.push(mapped);
+                    }
+                  }
                 } else if (zoom !== 1) {
                   const drawW = w * zoom;
                   const drawH = h * zoom;
@@ -1994,8 +2193,49 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
       // Draw Live AI Captions (when enabled & burn-in active)
       drawLiveCaptionsOnCanvas(ctx, 1920, 1080);
 
+      renderMagicEffects(
+        ctx,
+        targetScene.selectedEffects,
+        getMagicEffectsLibrarySnapshot().customEffects,
+        now,
+        1920,
+        1080,
+        sceneTrackedFaces
+      );
+
       if (!isThumbnail && hasPrimaryVisibleSource && generalSettingsRef.current.showLogo) {
         drawCornerLogoWatermark(ctx);
+      }
+
+      if (!isThumbnail) {
+        let nextBanner: 'no-face' | 'failed' | null = null;
+        if (!needsFaceTracking) {
+          noFaceSinceRef.current = null;
+          if (now < rejectedFaceBannerUntilRef.current && faceBannerRef.current) {
+            nextBanner = faceBannerRef.current;
+          }
+        } else {
+          rejectedFaceBannerUntilRef.current = 0;
+          const trackerStatus: FaceTrackerStatus = getFaceTrackerStatus();
+          if (trackerStatus === 'failed') {
+            nextBanner = 'failed';
+            noFaceSinceRef.current = null;
+          } else if (sceneTrackedFaces.length > 0) {
+            nextBanner = null;
+            noFaceSinceRef.current = null;
+          } else {
+            if (noFaceSinceRef.current === null) {
+              noFaceSinceRef.current = now;
+            }
+            if (now - noFaceSinceRef.current >= 2000) {
+              nextBanner = 'no-face';
+            }
+          }
+        }
+        if (faceBannerRef.current !== nextBanner) {
+          faceBannerRef.current = nextBanner;
+          setFaceEffectBanner(nextBanner);
+        }
       }
 
       ctx.restore(); // End clipping
@@ -2051,6 +2291,43 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
             }
           });
           
+          ctx.restore();
+        }
+      }
+
+      // Phase 2B: Thin 1px soft white selection line + one small rotate circle (above, or below near top edge)
+      if (!isThumbnail && selectedEffectIdRef.current) {
+        const selEff = targetScene.selectedEffects?.find(
+          (ef) => ef.instanceId === selectedEffectIdRef.current && ef.enabled
+        );
+        if (selEff && (selEff.effectId.startsWith('animal-') || selEff.effectId.startsWith('food-') || selEff.effectId.startsWith('object-') || selEff.effectId.startsWith('sport-') || selEff.effectId.startsWith('school-') || selEff.effectId.startsWith('noto-') || selEff.effectId.startsWith('emoji-') || selEff.effectId.startsWith('gif-') || selEff.effectId.startsWith('custom-'))) {
+          const { width, height } = getEffectDisplayDimensions(selEff.effectId, selEff.size, 1920, 1080);
+          const ecx = 960 + selEff.x * 1920;
+          const ecy = 540 + selEff.y * 1080;
+          const knobBelow = shouldPlaceRotateKnobBelow(ecy, height, selEff.rotation || 0, scale);
+          const stemStartY = (knobBelow ? 1 : -1) * (height / 2);
+          const knobY = (knobBelow ? 1 : -1) * (height / 2 + 26 / scale);
+
+          ctx.save();
+          ctx.translate(ecx, ecy);
+          if (selEff.rotation) ctx.rotate((selEff.rotation * Math.PI) / 180);
+          ctx.shadowColor = 'rgba(0, 0, 0, 0.45)';
+          ctx.shadowBlur = 4 / scale;
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
+          ctx.lineWidth = 1 / scale;
+          ctx.strokeRect(-width / 2, -height / 2, width, height);
+
+          // Thin stem + one small circle
+          ctx.beginPath();
+          ctx.moveTo(0, stemStartY);
+          ctx.lineTo(0, knobY);
+          ctx.stroke();
+
+          ctx.fillStyle = '#FFFFFF';
+          ctx.beginPath();
+          ctx.arc(0, knobY, 5 / scale, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
           ctx.restore();
         }
       }
@@ -2447,6 +2724,69 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
       return;
     }
 
+    // 0b. Check selected Animal / Emoji / positioned effect edge/corner resize, outside-corner rotate, or body move
+    const interactiveEffects = (activeScene.selectedEffects || []).filter(
+      (ef) =>
+        ef.enabled &&
+        (ef.effectId.startsWith('animal-') ||
+          ef.effectId.startsWith('food-') ||
+          ef.effectId.startsWith('object-') ||
+          ef.effectId.startsWith('sport-') ||
+          ef.effectId.startsWith('school-') ||
+          ef.effectId.startsWith('noto-') ||
+          ef.effectId.startsWith('emoji-') ||
+          ef.effectId.startsWith('gif-') ||
+          ef.effectId.startsWith('custom-'))
+    );
+    // Match renderMagicEffects draw order: blackboards sit behind other stickers
+    const orderedInteractiveEffects = [
+      ...interactiveEffects.filter((ef) => ef.effectId === 'school-blackboard'),
+      ...interactiveEffects.filter((ef) => ef.effectId !== 'school-blackboard'),
+    ];
+    const displayScale = canvasRef.current
+      ? Math.min(canvasRef.current.getBoundingClientRect().width / 1920, canvasRef.current.getBoundingClientRect().height / 1080)
+      : 0.5;
+
+    if (selectedEffectId) {
+      const selEff = orderedInteractiveEffects.find((ef) => ef.instanceId === selectedEffectId);
+      if (selEff) {
+        const hit = hitTestInteractiveEffect(x, y, selEff, displayScale, true);
+        if (hit) {
+          effectDragRef.current = {
+            mode: hit.mode,
+            instanceId: selEff.instanceId,
+            startX: x,
+            startY: y,
+            origX: selEff.x,
+            origY: selEff.y,
+            origSize: selEff.size,
+            origRotation: selEff.rotation || 0,
+          };
+          setCursorStyle(hit.cursor);
+          return;
+        }
+      }
+    }
+
+    const hitEff = [...orderedInteractiveEffects].reverse().find((ef) => hitTestInteractiveEffect(x, y, ef, displayScale, false) !== null);
+    if (hitEff) {
+      onSelectSource(null);
+      setSelectedEffectId(hitEff.instanceId);
+      effectDragRef.current = {
+        mode: 'move',
+        instanceId: hitEff.instanceId,
+        startX: x,
+        startY: y,
+        origX: hitEff.x,
+        origY: hitEff.y,
+        origSize: hitEff.size,
+        origRotation: hitEff.rotation || 0,
+      };
+      setCursorStyle('move');
+      return;
+    }
+    setSelectedEffectId(null);
+
     if (selectedSourceId) {
       const selectedSource = activeScene.sources.find(s => s.id === selectedSourceId);
       if (selectedSource && !selectedSource.locked && selectedSource.visible) {
@@ -2500,6 +2840,41 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
 
   const handleMouseMove = (e: React.MouseEvent) => {
     const { x, y } = getLogicalMousePos(e);
+
+    if (effectDragRef.current && activeScene) {
+      const drag = effectDragRef.current;
+      const currentList = activeScene.selectedEffects || [];
+      const target = currentList.find((ef) => ef.instanceId === drag.instanceId);
+      if (target) {
+        let patch: Partial<typeof target> = {};
+        if (drag.mode === 'move') {
+          const nx = Math.max(-0.48, Math.min(0.48, drag.origX + (x - drag.startX) / 1920));
+          const ny = Math.max(-0.48, Math.min(0.48, drag.origY + (y - drag.startY) / 1080));
+          patch = { x: nx, y: ny };
+        } else if (drag.mode === 'resize') {
+          const ecx = 960 + drag.origX * 1920;
+          const ecy = 540 + drag.origY * 1080;
+          const startDist = Math.max(20, Math.hypot(drag.startX - ecx, drag.startY - ecy));
+          const currDist = Math.max(20, Math.hypot(x - ecx, y - ecy));
+          patch = { size: Math.max(0.2, Math.min(2.2, drag.origSize * (currDist / startDist))) };
+        } else if (drag.mode === 'rotate') {
+          const ecx = 960 + drag.origX * 1920;
+          const ecy = 540 + drag.origY * 1080;
+          const startAng = Math.atan2(drag.startY - ecy, drag.startX - ecx);
+          const currAng = Math.atan2(y - ecy, x - ecx);
+          const deltaDeg = ((currAng - startAng) * 180) / Math.PI;
+          patch = { rotation: Math.round(drag.origRotation + deltaDeg) };
+        }
+        dispatch({
+          type: 'SET_SCENE_EFFECTS',
+          payload: {
+            sceneId: activeScene.id,
+            selectedEffects: currentList.map((ef) => (ef.instanceId === drag.instanceId ? { ...ef, ...patch } : ef)),
+          },
+        });
+      }
+      return;
+    }
 
     if (aiVisual.virtualBgEnabled && aiVisual.virtualBgMode === 'chroma') {
       if (aiVisual.chromaBrushActive) {
@@ -2651,6 +3026,22 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
         newCursor = `url("data:image/svg+xml;charset=utf-8,${encoded}") ${radius} ${radius}, crosshair`;
       }
 
+      // Hover cursor for selected Animal / Emoji edge resize, outside-corner rotate, or body move
+      if (activeScene && selectedEffectId) {
+        const selEff = activeScene.selectedEffects?.find(
+          (ef) => ef.instanceId === selectedEffectId && ef.enabled
+        );
+        if (selEff && (selEff.effectId.startsWith('animal-') || selEff.effectId.startsWith('food-') || selEff.effectId.startsWith('object-') || selEff.effectId.startsWith('sport-') || selEff.effectId.startsWith('school-') || selEff.effectId.startsWith('noto-') || selEff.effectId.startsWith('emoji-') || selEff.effectId.startsWith('gif-') || selEff.effectId.startsWith('custom-'))) {
+          const rect = canvasRef.current?.getBoundingClientRect();
+          const dScale = rect ? Math.min(rect.width / 1920, rect.height / 1080) : 0.5;
+          const hit = hitTestInteractiveEffect(x, y, selEff, dScale, true);
+          if (hit) {
+            if (cursorStyle !== hit.cursor) setCursorStyle(hit.cursor);
+            return;
+          }
+        }
+      }
+
       if (cursorStyle !== newCursor) {
         setCursorStyle(newCursor);
       }
@@ -2744,6 +3135,10 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
   };
 
   const handleMouseUp = () => {
+    if (effectDragRef.current) {
+      effectDragRef.current = null;
+      return;
+    }
     if (chromaBrushPaintingRef.current?.active) {
       chromaBrushPaintingRef.current = null;
       return;
@@ -2990,10 +3385,127 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
           onMouseDown={handleMouseDown}
           onDoubleClick={handleDoubleClick}
         />
+
+        {/* On-screen-only face effect status banner (never in recording/stream/snapshot) */}
+        {faceEffectBanner && (
+          <div
+            data-testid="face-effect-banner"
+            data-banner-type={faceEffectBanner}
+            onMouseDown={(e) => e.stopPropagation()}
+            className="pointer-events-auto absolute top-3 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2.5 rounded-full border border-white/15 bg-slate-900/88 px-3.5 py-1.5 text-[12px] font-medium text-white shadow-lg backdrop-blur-sm whitespace-nowrap"
+          >
+            <span>
+              {faceEffectBanner === 'no-face' && 'No face detected. Look at the camera.'}
+              {faceEffectBanner === 'failed' && 'Face effects are not available'}
+            </span>
+            {faceEffectBanner === 'failed' && (
+              <button
+                type="button"
+                data-testid="face-banner-retry"
+                onClick={() => {
+                  noFaceSinceRef.current = null;
+                  faceBannerRef.current = null;
+                  setFaceEffectBanner(null);
+                  retryFaceTrackerInit();
+                }}
+                className="rounded-full bg-white/15 px-2.5 py-0.5 text-[11px] font-semibold text-white hover:bg-white/25 transition-colors cursor-pointer"
+              >
+                Retry
+              </button>
+            )}
+          </div>
+        )}
+
+        {activeScene && selectedEffectId && (() => {
+          const selEff = activeScene.selectedEffects?.find((ef) => ef.instanceId === selectedEffectId && ef.enabled);
+          if (!selEff) return null;
+          const list = activeScene.selectedEffects || [];
+          const rect = canvasRef.current?.getBoundingClientRect();
+          const cw = rect?.width || previewBoxSize.w || 640;
+          const ch = rect?.height || previewBoxSize.h || 360;
+          const dScale = Math.min(cw / 1920, ch / 1080);
+          const { width, height } = getEffectDisplayDimensions(selEff.effectId, selEff.size, 1920, 1080);
+          const rad = ((selEff.rotation || 0) * Math.PI) / 180;
+          const rotExtent = (width * 0.5) * Math.abs(Math.sin(rad)) + (height * 0.5) * Math.abs(Math.cos(rad));
+          const centerX = cw * 0.5 + selEff.x * 1920 * dScale;
+          const centerY = ch * 0.5 + selEff.y * 1080 * dScale;
+          const ecyLogical = 540 + selEff.y * 1080;
+          const knobBelow = shouldPlaceRotateKnobBelow(ecyLogical, height, selEff.rotation || 0, dScale);
+          const itemTop = centerY - rotExtent * dScale;
+          const itemBottom = centerY + rotExtent * dScale + (knobBelow ? 34 : 0);
+          const barH = 34;
+          const placeAbove = itemBottom + 10 + barH > ch - 4 && itemTop - 10 - barH >= 4;
+          const topPx = placeAbove
+            ? Math.max(4, itemTop - barH - 10)
+            : Math.min(ch - barH - 4, itemBottom + 10);
+          const leftPx = Math.max(60, Math.min(cw - 60, centerX));
+
+          const updateSel = (patch: Partial<typeof selEff>) =>
+            dispatch({
+              type: 'SET_SCENE_EFFECTS',
+              payload: {
+                sceneId: activeScene.id,
+                selectedEffects: list.map((ef) => (ef.instanceId === selEff.instanceId ? { ...ef, ...patch } : ef)),
+              },
+            });
+
+          return (
+            <div
+              data-testid="effect-mouse-toolbar"
+              style={{ top: `${Math.round(topPx)}px`, left: `${Math.round(leftPx)}px` }}
+              className="absolute -translate-x-1/2 z-30 flex items-center gap-0.5 rounded-lg bg-white border border-slate-200 px-1.5 py-1 shadow-md"
+              onMouseDown={(e) => e.stopPropagation()}
+            >
+              <button
+                type="button"
+                title="Flip horizontal"
+                aria-label="Flip horizontal"
+                onClick={() => updateSel({ flipX: !selEff.flipX })}
+                className="p-1.5 rounded text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer"
+              >
+                <FlipHorizontal2 className="w-3.5 h-3.5 rotate-90" />
+              </button>
+              <button
+                type="button"
+                title="Bring to front"
+                aria-label="Bring to front"
+                onClick={() =>
+                  dispatch({
+                    type: 'BRING_EFFECT_TO_FRONT',
+                    payload: { sceneId: activeScene.id, instanceId: selEff.instanceId },
+                  })
+                }
+                className="p-1.5 rounded text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer"
+              >
+                <ArrowUpToLine className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                title="Delete"
+                aria-label="Delete"
+                onClick={() => {
+                  dispatch({
+                    type: 'SET_SCENE_EFFECTS',
+                    payload: {
+                      sceneId: activeScene.id,
+                      selectedEffects: list.filter((ef) => ef.instanceId !== selEff.instanceId),
+                    },
+                  });
+                  setSelectedEffectId(null);
+                }}
+                className="p-1.5 rounded text-rose-500 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          );
+        })()}
       </div>
 
       {/* Empty Preset On-Screen Still Grain Overlay (never drawn onto recording/streaming/snapshot canvas) */}
-      {activeScene && !activeScene.sources.some((s) => s.visible) && (
+      {activeScene &&
+        !activeScene.sources.some((s) => s.visible) &&
+        !activeScene.selectedEffects?.some((e) => e.enabled) && (
         <div
           data-testid="empty-preview-overlay"
           className="absolute inset-0 z-10 overflow-hidden rounded-xl pointer-events-none select-none"

@@ -41,13 +41,17 @@ function formatClockTime(format: '12hr' | '24hr', showSeconds: boolean, dateForm
   let res = showSeconds ? `${hStr}:${mStr}:${sStr}` : `${hStr}:${mStr}`;
   if (format === '12hr') res += ` ${ampm}`;
 
-  if (dateFormat && dateFormat !== 'Do not show') {
+  if (dateFormat && dateFormat !== 'Do not show' && dateFormat !== 'No date') {
     const dd = now.getDate().toString().padStart(2, '0');
     const mm = (now.getMonth() + 1).toString().padStart(2, '0');
     const yyyy = now.getFullYear().toString();
     const yy = yyyy.slice(-2);
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const mon = months[now.getMonth()] || '';
     let dateStr = '';
-    if (dateFormat === 'DD/MM/YY') dateStr = `${dd}/${mm}/${yy}`;
+    if (dateFormat === '31/12') dateStr = `${dd}/${mm}`;
+    else if (dateFormat === '31 Dec') dateStr = `${now.getDate()} ${mon}`;
+    else if (dateFormat === '31/12/26' || dateFormat === 'DD/MM/YY') dateStr = `${dd}/${mm}/${yy}`;
     else if (dateFormat === 'MM/DD/YY') dateStr = `${mm}/${dd}/${yy}`;
     else if (dateFormat === 'DD/MM/YYYY') dateStr = `${dd}/${mm}/${yyyy}`;
     else if (dateFormat === 'MM/DD/YYYY') dateStr = `${mm}/${dd}/${yyyy}`;

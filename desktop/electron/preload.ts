@@ -596,6 +596,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
   saveSceneMigrationBackup: (rawLegacyJson: string) =>
     ipcRenderer.invoke('scenes:save-migration-backup', rawLegacyJson),
 
+  // Magic Effects Library Persistence & Import
+  loadMagicEffects: () => ipcRenderer.invoke('magic-effects:load'),
+  saveMagicEffects: (state: any) => ipcRenderer.invoke('magic-effects:save', state),
+  importMagicEffectFiles: (targetFolder?: string) =>
+    ipcRenderer.invoke('magic-effects:import-dialog', targetFolder),
+
   // Video Editor Relink Missing Media (Stage 6A)
   editorRelinkFileDialog: (expectedKind?: 'video' | 'audio' | 'image') =>
     ipcRenderer.invoke('editor:relink-file-dialog', expectedKind),

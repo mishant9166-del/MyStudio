@@ -1,89 +1,66 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { PanelContainer } from '../ui/PanelComponents';
-import { Play, Pause, History, ArrowDown, ArrowUp, ChevronDown } from 'lucide-react';
+import { Play, Pause, History, ArrowDown, ArrowUp, ChevronDown, Check } from 'lucide-react';
 import { useTime, type TimeStyle } from '../../context/TimeContext';
 import { useLanguage } from '../../context/LanguageContext';
-import { formatTimeHMS, parseTimeToMs } from './TimeRenderer';
+import {
+  clampSegmentOnLeave,
+  formatSegmentTwoDigits,
+  hmsSegmentsToMs,
+  msToHmsSegments,
+  parsePastedTimeToMs,
+  pushDigitFromRight,
+  stepSegmentValue,
+  type HmsSegment,
+  type HmsSegments,
+} from './timeInputUtils';
 
 // ==========================================
-// 1. TAPERED WEDGE SLIDER (PRONOUNCED WEDGE)
+// 1. FLAT SIZE SLIDER (4px track, 14px knob, Size + %)
 // ==========================================
-interface WedgeSliderProps {
+interface FlatSizeSliderProps {
   value: number;
   min?: number;
   max?: number;
   onChange: (val: number) => void;
+  label?: string;
   className?: string;
 }
 
-export const WedgeSlider: React.FC<WedgeSliderProps> = ({
+export const WedgeSlider: React.FC<FlatSizeSliderProps> = ({
   value,
-  min = 16,
-  max = 72,
+  min = 26,
+  max = 150,
   onChange,
-  className = ''
+  label = 'Size',
+  className = '',
 }) => {
-  const trackRef = useRef<HTMLDivElement>(null);
-  const isDragging = useRef(false);
-
-  const pct = Math.max(0, Math.min(1, (value - min) / (max - min)));
-
-  const updateFromPointer = (clientX: number) => {
-    if (!trackRef.current) return;
-    const rect = trackRef.current.getBoundingClientRect();
-    const rawPct = (clientX - rect.left) / rect.width;
-    const clampedPct = Math.max(0, Math.min(1, rawPct));
-    const newVal = Math.round(min + clampedPct * (max - min));
-    onChange(newVal);
-  };
-
-  const handlePointerDown = (e: React.PointerEvent) => {
-    isDragging.current = true;
-    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-    updateFromPointer(e.clientX);
-  };
-
-  const handlePointerMove = (e: React.PointerEvent) => {
-    if (isDragging.current) {
-      updateFromPointer(e.clientX);
-    }
-  };
-
-  const handlePointerUp = (e: React.PointerEvent) => {
-    if (isDragging.current) {
-      isDragging.current = false;
-      try {
-        (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
-      } catch {}
-    }
-  };
+  const pct = Math.max(0, Math.min(100, Math.round(((value - min) / (max - min)) * 100)));
 
   return (
-    <div 
-      ref={trackRef}
-      onPointerDown={handlePointerDown}
-      onPointerMove={handlePointerMove}
-      onPointerUp={handlePointerUp}
-      onPointerCancel={handlePointerUp}
-      className={`relative w-full h-6 flex items-center cursor-pointer select-none touch-none ${className}`}
-    >
-      {/* Tapered wedge SVG track: starts thin on left (height 2px), flares wide on right (height 15px) */}
-      <svg 
-        className="w-full h-4 overflow-visible pointer-events-none" 
-        viewBox="0 0 200 16" 
-        preserveAspectRatio="none"
-      >
-        <path
-          d="M 4 7 L 194 0.5 C 197 0.5 199.5 3.5 199.5 8 C 199.5 12.5 197 15.5 194 15.5 L 4 9 C 1.5 9 0 8 0 8 C 0 8 1.5 7 4 7 Z"
-          fill="#e0f2fe"
+    <div className={`flex items-center gap-1.5 w-full min-w-0 select-none ${className}`}>
+      <span className="text-[10.5px] font-medium text-[#2B3445] shrink-0">{label}</span>
+      <div className="relative flex-1 min-w-0 h-4 flex items-center">
+        <div className="w-full h-[3px] rounded-full bg-[#E2E6EE] overflow-hidden pointer-events-none">
+          <div className="h-full bg-[#4DB2F8]" style={{ width: `${pct}%` }} />
+        </div>
+        <div
+          className="absolute w-[11px] h-[11px] rounded-full bg-[#4DB2F8] border-[1.5px] border-white shadow-sm pointer-events-none -translate-x-1/2 top-1/2 -translate-y-1/2"
+          style={{ left: `${pct}%` }}
         />
-      </svg>
-
-      {/* Blue circular knob */}
-      <div 
-        className="absolute w-3.5 h-3.5 rounded-full bg-[#00B4FF] shadow-sm pointer-events-none transition-transform -translate-x-1/2 top-1/2 -translate-y-1/2"
-        style={{ left: `${pct * 100}%` }}
-      />
+        <input
+          type="range"
+          min={min}
+          max={max}
+          value={value}
+          onChange={(e) => onChange(Number(e.target.value))}
+          aria-label={label}
+          className="absolute inset-0 w-full h-full opacity-0 cursor-pointer focus-visible:opacity-100 focus-visible:outline-none"
+        />
+      </div>
+      <span className="text-[10.5px] font-medium text-[#5A6578] tabular-nums w-7 text-right shrink-0">
+        {pct}%
+      </span>
     </div>
   );
 };
@@ -271,13 +248,13 @@ const COLOR_PRESETS = [
   '#FFE69A'  
 ];
 
-// Exact options for Clock date format from Reference Screenshot 3
+// Clock date format options matching dropdown design
 const CLOCK_DATE_OPTIONS = [
   'Do not show',
   'DD/MM/YY',
   'MM/DD/YY',
   'DD/MM/YYYY',
-  'MM/DD/YYYY'
+  'MM/DD/YYYY',
 ];
 
 // ==========================================
@@ -287,9 +264,10 @@ interface ColorPickerPopoverProps {
   color: string;
   onChange: (hex: string) => void;
   onClose: () => void;
+  openUpward?: boolean;
 }
 
-const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({ color, onChange }) => {
+const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({ color, onChange, openUpward = false }) => {
   const { t } = useLanguage();
   const initial = parseColor(color);
   const [hue, setHue] = useState(initial.h);
@@ -338,19 +316,19 @@ const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({ color, onChange
   };
 
   return (
-    <div className="absolute top-9 right-0 z-50 w-56 bg-white border border-slate-200/90 rounded-xl shadow-xl p-3 select-none animate-in fade-in zoom-in-95 duration-100">
-      {/* Top beak / arrow */}
-      <div className="absolute -top-1.5 right-7 w-3 h-3 bg-white border-t border-l border-slate-200 rotate-45 transform" />
+    <div className={`absolute ${openUpward ? 'bottom-8' : 'top-8'} left-0 right-0 z-50 w-full bg-white border border-[#E2E6EE] rounded-xl shadow-xl p-2.5 select-none animate-in fade-in zoom-in-95 duration-100`}>
+      {/* Beak / arrow */}
+      <div className={`absolute ${openUpward ? '-bottom-1.5 border-b border-r' : '-top-1.5 border-t border-l'} right-6 w-2.5 h-2.5 bg-white border-[#E2E6EE] rotate-45 transform`} />
 
       {/* Row 1: Header */}
-      <div className="flex items-center justify-between mb-2.5">
-        <span className="text-[12px] font-semibold text-slate-700">{t('Color')}</span>
-        <div className="flex items-center space-x-2">
-          <span className="font-mono text-[11px] font-semibold text-slate-600 uppercase tracking-wide">
+      <div className="flex items-center justify-between mb-2">
+        <span className="text-[11px] font-semibold text-slate-700">{t('Color')}</span>
+        <div className="flex items-center space-x-1.5">
+          <span className="font-mono text-[10px] font-semibold text-slate-600 uppercase tracking-wide">
             {color.toUpperCase()}
           </span>
           <div 
-            className="w-8 h-5 rounded-md shadow-xs border border-black/10 overflow-hidden relative"
+            className="w-6 h-4 rounded-sm shadow-xs border border-black/10 overflow-hidden relative"
             style={{
               backgroundImage: `linear-gradient(${color}, ${color}), repeating-conic-gradient(#cbd5e1 0% 25%, #ffffff 0% 50%)`,
               backgroundSize: '100% 100%, 6px 6px'
@@ -360,9 +338,9 @@ const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({ color, onChange
       </div>
 
       {/* Row 2: Hue Slider with Clickable Color Wheel */}
-      <div className="flex items-center space-x-2 mb-2">
+      <div className="flex items-center space-x-1.5 mb-1.5">
         <label 
-          className="relative w-4 h-4 rounded-full shrink-0 shadow-xs border border-black/10 cursor-pointer transition-transform hover:scale-125 active:scale-95 group overflow-hidden"
+          className="relative w-3.5 h-3.5 rounded-full shrink-0 shadow-xs border border-black/10 cursor-pointer transition-transform hover:scale-110 active:scale-95 group overflow-hidden"
           style={{ background: 'conic-gradient(red, yellow, lime, aqua, blue, magenta, red)' }}
           title="Click to open system color panel"
         >
@@ -382,7 +360,7 @@ const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({ color, onChange
             max={360}
             value={hue}
             onChange={(e) => handleHueChange(Number(e.target.value))}
-            className="w-full h-1.5 rounded-full appearance-none outline-none cursor-pointer [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:w-3.5 [&::-webkit-slider-thumb]:h-3.5 [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-[#00B4FF] [&::-webkit-slider-thumb]:shadow-sm [&::-moz-range-thumb]:w-3.5 [&::-moz-range-thumb]:h-3.5 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:bg-[#00B4FF] [&::-moz-range-thumb]:border-0"
+            className="w-full h-1.5 rounded-full appearance-none outline-none cursor-pointer [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:w-3 [&::-webkit-slider-thumb]:h-3 [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-[#00B4FF] [&::-webkit-slider-thumb]:shadow-sm [&::-moz-range-thumb]:w-3 [&::-moz-range-thumb]:h-3 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:bg-[#00B4FF] [&::-moz-range-thumb]:border-0"
             style={{
               background: 'linear-gradient(to right, #ff0000 0%, #ffff00 17%, #00ff00 33%, #00ffff 50%, #0000ff 67%, #ff00ff 83%, #ff0000 100%)'
             }}
@@ -391,8 +369,8 @@ const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({ color, onChange
       </div>
 
       {/* Row 3: Opacity / Alpha Slider */}
-      <div className="flex items-center space-x-2 mb-3">
-        <div className="w-4 h-4 shrink-0" />
+      <div className="flex items-center space-x-1.5 mb-2">
+        <div className="w-3.5 h-3.5 shrink-0" />
         <div className="relative flex-1 h-3 flex items-center">
           <input 
             type="range"
@@ -400,7 +378,7 @@ const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({ color, onChange
             max={100}
             value={Math.round(alpha * 100)}
             onChange={(e) => handleAlphaChange(Number(e.target.value) / 100)}
-            className="w-full h-1.5 rounded-full appearance-none outline-none cursor-pointer [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:w-3.5 [&::-webkit-slider-thumb]:h-3.5 [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-[#00B4FF] [&::-webkit-slider-thumb]:shadow-sm [&::-moz-range-thumb]:w-3.5 [&::-moz-range-thumb]:h-3.5 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:bg-[#00B4FF] [&::-moz-range-thumb]:border-0"
+            className="w-full h-1.5 rounded-full appearance-none outline-none cursor-pointer [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:w-3 [&::-webkit-slider-thumb]:h-3 [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-[#00B4FF] [&::-webkit-slider-thumb]:shadow-sm [&::-moz-range-thumb]:w-3 [&::-moz-range-thumb]:h-3 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:bg-[#00B4FF] [&::-moz-range-thumb]:border-0"
             style={{
               backgroundImage: `linear-gradient(to right, transparent, ${baseColor}), repeating-conic-gradient(#cbd5e1 0% 25%, #ffffff 0% 50%)`,
               backgroundSize: '100% 100%, 6px 6px'
@@ -422,7 +400,7 @@ const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({ color, onChange
                 backgroundImage: `linear-gradient(${presetHex}, ${presetHex}), repeating-conic-gradient(#cbd5e1 0% 25%, #ffffff 0% 50%)`,
                 backgroundSize: '100% 100%, 4px 4px'
               }}
-              className={`w-5 h-5 rounded-md border shadow-xs transition-transform hover:scale-110 active:scale-95 ${
+              className={`w-4 h-4 rounded-[4px] border shadow-xs transition-transform hover:scale-110 active:scale-95 cursor-pointer ${
                 isSelected ? 'ring-2 ring-[#00B4FF] ring-offset-1 border-slate-400' : 'border-black/10'
               }`}
               title={presetHex}
@@ -441,11 +419,12 @@ interface StyleMenuPopoverProps {
   currentStyle: TimeStyle;
   color: string;
   onSelect: (style: TimeStyle) => void;
+  openUpward?: boolean;
 }
 
-const StyleMenuPopover: React.FC<StyleMenuPopoverProps> = ({ currentStyle, color, onSelect }) => {
+const StyleMenuPopover: React.FC<StyleMenuPopoverProps> = ({ currentStyle, color, onSelect, openUpward = false }) => {
   return (
-    <div className="absolute top-9 left-0 z-50 w-42 bg-white border border-slate-200/90 rounded-xl shadow-xl p-1 select-none animate-in fade-in zoom-in-95 duration-100">
+    <div className={`absolute ${openUpward ? 'bottom-8' : 'top-8'} left-0 right-0 z-50 w-full bg-white border border-[#E2E6EE] rounded-xl shadow-xl p-1 select-none animate-in fade-in zoom-in-95 duration-100`}>
       {/* Option 1: Digital 7-Segment LED */}
       <div 
         onClick={() => onSelect('digital')}
@@ -474,232 +453,280 @@ const StyleMenuPopover: React.FC<StyleMenuPopoverProps> = ({ currentStyle, color
 };
 
 // ==========================================
-// 6. TIME INPUT BOX COMPONENT (IN-PLACE MASKED OVERTYPE)
+// 6. SEGMENTED TIMER INPUT & STOPWATCH DISPLAY
 // ==========================================
-interface TimeInputBoxProps {
+const SEGMENTS: HmsSegment[] = ['hh', 'mm', 'ss'];
+
+const StopwatchDisplayBox: React.FC<{ valueMs: number }> = ({ valueMs }) => {
+  const seg = msToHmsSegments(valueMs);
+  return (
+    <div
+      data-testid="stopwatch-display"
+      aria-label="Stopwatch time"
+      className="flex-1 min-w-0 flex items-center border border-[#E2E6EE] rounded-[6px] px-1.5 h-7 bg-white select-none"
+    >
+      <ArrowUp className="w-3 h-3 text-[#4DB2F8] mr-1 shrink-0" />
+      <div className="flex-1 flex items-center justify-center font-mono tabular-nums text-[12px] font-semibold text-[#2B3445] leading-none">
+        <span className="w-[19px] text-center">{formatSegmentTwoDigits(seg.hh)}</span>
+        <span className="px-[1px] text-[#7A8699]">:</span>
+        <span className="w-[19px] text-center">{formatSegmentTwoDigits(seg.mm)}</span>
+        <span className="px-[1px] text-[#7A8699]">:</span>
+        <span className="w-[19px] text-center">{formatSegmentTwoDigits(seg.ss)}</span>
+      </div>
+    </div>
+  );
+};
+
+interface SegmentedTimerInputProps {
   valueMs: number;
-  isRunning?: boolean;
-  onChangeTime: (newMs: number) => void;
-  icon: 'up' | 'down';
-  placeholder?: string;
-  defaultFallbackMs?: number;
-  title?: string;
+  isRunning: boolean;
+  onSaveMs: (newMs: number) => void;
+  blinkActive: boolean;
 }
 
-function getNextDigitPos(pos: number): number {
-  if (pos < 1) return 1;
-  if (pos < 3) return 3;
-  if (pos < 4) return 4;
-  if (pos < 6) return 6;
-  if (pos < 7) return 7;
-  return 7;
-}
-
-function getPrevDigitPos(pos: number): number {
-  if (pos > 6) return 6;
-  if (pos > 4) return 4;
-  if (pos > 3) return 3;
-  if (pos > 1) return 1;
-  if (pos > 0) return 0;
-  return 0;
-}
-
-function normalizePos(pos: number): number {
-  if (pos === 2) return 3;
-  if (pos === 5) return 6;
-  if (pos >= 8) return 7;
-  if (pos < 0) return 0;
-  return pos;
-}
-
-const TimeInputBox: React.FC<TimeInputBoxProps> = ({
+const SegmentedTimerInput: React.FC<SegmentedTimerInputProps> = ({
   valueMs,
-  isRunning = false,
-  onChangeTime,
-  icon,
-  defaultFallbackMs = 0,
-  title = "Click to edit time (HH:MM:SS)"
+  isRunning,
+  onSaveMs,
+  blinkActive,
 }) => {
-  const [isEditing, setIsEditing] = useState(false);
-  const [text, setText] = useState(() => formatTimeHMS(valueMs));
-  const inputRef = useRef<HTMLInputElement>(null);
+  const [activeSeg, setActiveSeg] = useState<HmsSegment | null>(null);
+  const [draft, setDraft] = useState<HmsSegments>(() => msToHmsSegments(valueMs));
+  const [typedCount, setTypedCount] = useState(0);
+  const originalMsRef = useRef<number>(valueMs);
+  const skipBlurCommitRef = useRef<boolean>(false);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const segRefs = useRef<Record<HmsSegment, HTMLButtonElement | null>>({
+    hh: null,
+    mm: null,
+    ss: null,
+  });
 
   useEffect(() => {
-    if (!isEditing) {
-      setText(formatTimeHMS(valueMs));
+    if (activeSeg === null || isRunning) {
+      setDraft(msToHmsSegments(valueMs));
     }
-  }, [valueMs, isEditing]);
+  }, [valueMs, activeSeg, isRunning]);
 
-  const selectDigit = (pos: number) => {
-    const input = inputRef.current;
-    if (!input) return;
-    const p = normalizePos(pos);
+  const commitDraft = (nextDraft: HmsSegments) => {
+    const clamped: HmsSegments = {
+      hh: clampSegmentOnLeave('hh', nextDraft.hh),
+      mm: clampSegmentOnLeave('mm', nextDraft.mm),
+      ss: clampSegmentOnLeave('ss', nextDraft.ss),
+    };
+    setDraft(clamped);
+    onSaveMs(hmsSegmentsToMs(clamped));
+  };
+
+  const focusSegment = (seg: HmsSegment, currentDraft?: HmsSegments) => {
+    if (isRunning) return;
+    if (activeSeg === null) {
+      originalMsRef.current = valueMs;
+      setDraft(msToHmsSegments(valueMs));
+    } else if (activeSeg !== seg && currentDraft) {
+      const clampedVal = clampSegmentOnLeave(activeSeg, currentDraft[activeSeg]);
+      if (clampedVal !== currentDraft[activeSeg]) {
+        setDraft({ ...currentDraft, [activeSeg]: clampedVal });
+      }
+    }
+    setActiveSeg(seg);
+    setTypedCount(0);
     requestAnimationFrame(() => {
-      input.setSelectionRange(p, p + 1);
+      segRefs.current[seg]?.focus();
     });
   };
 
-  const updateTime = (newStr: string) => {
-    setText(newStr);
-    const ms = parseTimeToMs(newStr);
-    onChangeTime(ms);
+  const handleContainerBlur = (e: React.FocusEvent<HTMLDivElement>) => {
+    if (containerRef.current && e.relatedTarget && containerRef.current.contains(e.relatedTarget as Node)) {
+      return;
+    }
+    if (skipBlurCommitRef.current) {
+      skipBlurCommitRef.current = false;
+      setActiveSeg(null);
+      setTypedCount(0);
+      return;
+    }
+    if (activeSeg !== null && !isRunning) {
+      commitDraft(draft);
+    }
+    setActiveSeg(null);
+    setTypedCount(0);
   };
 
-  const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    const input = inputRef.current;
-    if (!input) return;
+  const handleSegmentKeyDown = (seg: HmsSegment, e: React.KeyboardEvent<HTMLButtonElement>) => {
+    if (isRunning) return;
 
     if (e.key === 'Enter') {
-      input.blur();
+      e.preventDefault();
+      commitDraft(draft);
+      setActiveSeg(null);
+      setTypedCount(0);
+      e.currentTarget.blur();
       return;
     }
-    if (e.key === 'Tab' || e.key === 'Escape') {
+
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      skipBlurCommitRef.current = true;
+      setDraft(msToHmsSegments(originalMsRef.current));
+      setActiveSeg(null);
+      setTypedCount(0);
+      e.currentTarget.blur();
       return;
     }
-    if (e.metaKey || e.ctrlKey) {
-      if (e.key === 'c' || e.key === 'C') return;
-      if (e.key === 'a' || e.key === 'A') return;
+
+    if (e.key === 'Tab') {
+      const idx = SEGMENTS.indexOf(seg);
+      if (!e.shiftKey && idx < SEGMENTS.length - 1) {
+        e.preventDefault();
+        focusSegment(SEGMENTS[idx + 1], draft);
+      } else if (e.shiftKey && idx > 0) {
+        e.preventDefault();
+        focusSegment(SEGMENTS[idx - 1], draft);
+      }
+      return;
     }
 
-    e.preventDefault();
-    setIsEditing(true);
-
-    const selStart = input.selectionStart ?? 0;
-    const currentPos = normalizePos(selStart);
-    const chars = (text.length === 8 ? text : formatTimeHMS(valueMs)).split('');
-    chars[2] = ':';
-    chars[5] = ':';
-
-    // 1. Arrow Right
     if (e.key === 'ArrowRight') {
-      const next = getNextDigitPos(currentPos);
-      selectDigit(next);
+      e.preventDefault();
+      const idx = SEGMENTS.indexOf(seg);
+      if (idx < SEGMENTS.length - 1) focusSegment(SEGMENTS[idx + 1], draft);
       return;
     }
 
-    // 2. Arrow Left
     if (e.key === 'ArrowLeft') {
-      const prev = getPrevDigitPos(currentPos);
-      selectDigit(prev);
+      e.preventDefault();
+      const idx = SEGMENTS.indexOf(seg);
+      if (idx > 0) focusSegment(SEGMENTS[idx - 1], draft);
       return;
     }
 
-    // 3. Arrow Up (Increment current digit)
     if (e.key === 'ArrowUp') {
-      const curDigit = parseInt(chars[currentPos], 10) || 0;
-      const maxVal = (currentPos === 3 || currentPos === 6) ? 5 : 9;
-      const nextDigit = curDigit >= maxVal ? 0 : curDigit + 1;
-      chars[currentPos] = String(nextDigit);
-      const newStr = chars.join('');
-      updateTime(newStr);
-      selectDigit(currentPos);
+      e.preventDefault();
+      const nextVal = stepSegmentValue(seg, draft[seg], 1);
+      setDraft({ ...draft, [seg]: nextVal });
+      setTypedCount(0);
       return;
     }
 
-    // 4. Arrow Down (Decrement current digit)
     if (e.key === 'ArrowDown') {
-      const curDigit = parseInt(chars[currentPos], 10) || 0;
-      const maxVal = (currentPos === 3 || currentPos === 6) ? 5 : 9;
-      const prevDigit = curDigit <= 0 ? maxVal : curDigit - 1;
-      chars[currentPos] = String(prevDigit);
-      const newStr = chars.join('');
-      updateTime(newStr);
-      selectDigit(currentPos);
+      e.preventDefault();
+      const nextVal = stepSegmentValue(seg, draft[seg], -1);
+      setDraft({ ...draft, [seg]: nextVal });
+      setTypedCount(0);
       return;
     }
 
-    // 5. Backspace (Reset current digit to '0' and move back)
-    if (e.key === 'Backspace') {
-      chars[currentPos] = '0';
-      const newStr = chars.join('');
-      updateTime(newStr);
-      const prev = getPrevDigitPos(currentPos);
-      selectDigit(prev);
+    if (e.key === 'Backspace' || e.key === 'Delete') {
+      e.preventDefault();
+      setDraft({ ...draft, [seg]: 0 });
+      setTypedCount(0);
       return;
     }
 
-    // 6. Delete (Reset current digit to '0' and stay)
-    if (e.key === 'Delete') {
-      chars[currentPos] = '0';
-      const newStr = chars.join('');
-      updateTime(newStr);
-      selectDigit(currentPos);
-      return;
-    }
-
-    // 7. Digit 0-9 (Overtype/update in-place and advance to next digit)
     if (/^[0-9]$/.test(e.key)) {
-      chars[currentPos] = e.key;
-      const newStr = chars.join('');
-      updateTime(newStr);
-      const next = getNextDigitPos(currentPos);
-      selectDigit(next);
+      e.preventDefault();
+      const currentText = formatSegmentTwoDigits(draft[seg]);
+      const res = pushDigitFromRight(currentText, e.key, typedCount);
+      const updated = { ...draft, [seg]: res.nextValue };
+      setDraft(updated);
+      setTypedCount(res.nextTypedCount);
+      if (res.shouldAdvance) {
+        const idx = SEGMENTS.indexOf(seg);
+        if (idx < SEGMENTS.length - 1) {
+          focusSegment(SEGMENTS[idx + 1], updated);
+        } else {
+          // Clamp SS if > 59 after 2nd digit on SS
+          const clampedSS = clampSegmentOnLeave('ss', updated.ss);
+          if (clampedSS !== updated.ss) {
+            setDraft({ ...updated, ss: clampedSS });
+          }
+        }
+      }
       return;
     }
-  };
 
-  const handleMouseUp = () => {
-    const input = inputRef.current;
-    if (!input) return;
-    setIsEditing(true);
-    const selStart = input.selectionStart ?? 0;
-    selectDigit(selStart);
-  };
-
-  const handleFocus = () => {
-    setIsEditing(true);
-    const input = inputRef.current;
-    if (input) {
-      const selStart = input.selectionStart ?? 7;
-      selectDigit(selStart);
+    // Block all non-digit printable keys
+    if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault();
     }
   };
 
-  const handleBlur = () => {
-    setIsEditing(false);
-    const ms = parseTimeToMs(text);
-    if (ms >= 0) {
-      setText(formatTimeHMS(ms));
-      onChangeTime(ms);
-    } else {
-      const fallback = defaultFallbackMs || 0;
-      setText(formatTimeHMS(fallback));
-      onChangeTime(fallback);
-    }
-  };
-
-  const handlePaste = (e: React.ClipboardEvent<HTMLInputElement>) => {
+  const handleSegmentWheel = (seg: HmsSegment, e: React.WheelEvent<HTMLButtonElement>) => {
+    if (isRunning || activeSeg !== seg || document.activeElement !== e.currentTarget) return;
     e.preventDefault();
-    const pasteData = e.clipboardData.getData('text');
-    const ms = parseTimeToMs(pasteData);
-    if (ms >= 0) {
-      const formatted = formatTimeHMS(ms);
-      updateTime(formatted);
-      selectDigit(0);
+    const delta = e.deltaY < 0 ? 1 : -1;
+    const nextVal = stepSegmentValue(seg, draft[seg], delta);
+    setDraft({ ...draft, [seg]: nextVal });
+    setTypedCount(0);
+  };
+
+  const handlePaste = (e: React.ClipboardEvent<HTMLDivElement>) => {
+    if (isRunning) return;
+    e.preventDefault();
+    const pasted = e.clipboardData.getData('text');
+    const ms = parsePastedTimeToMs(pasted);
+    if (ms !== null) {
+      const nextSegs = msToHmsSegments(ms);
+      setDraft(nextSegs);
+      setTypedCount(0);
+      onSaveMs(hmsSegmentsToMs(nextSegs));
     }
   };
+
+  const shown = isRunning ? msToHmsSegments(valueMs) : draft;
 
   return (
-    <div className="flex-1 flex items-center border border-slate-200 rounded-md px-2 h-7.5 bg-white shadow-xs focus-within:border-[#00B4FF] focus-within:ring-1 focus-within:ring-[#00B4FF]/20 transition-all">
-      {icon === 'up' ? (
-        <ArrowUp className="w-3.5 h-3.5 text-[#00B4FF] mr-1.5 shrink-0" />
-      ) : (
-        <ArrowDown className="w-3.5 h-3.5 text-[#00B4FF] mr-1.5 shrink-0" />
-      )}
-      <input
-        ref={inputRef}
-        type="text"
-        inputMode="numeric"
-        value={text}
-        onFocus={handleFocus}
-        onMouseUp={handleMouseUp}
-        onKeyDown={handleKeyDown}
-        onBlur={handleBlur}
-        onPaste={handlePaste}
-        onChange={() => {}} // Controlled via keydown overtype
-        className="flex-1 w-full h-full font-mono text-[13px] font-semibold text-slate-700 tracking-wider focus:outline-none bg-transparent select-all selection:bg-slate-700 selection:text-white"
-        title={title}
-      />
+    <div
+      ref={containerRef}
+      data-testid="timer-input-box"
+      onBlur={handleContainerBlur}
+      onPaste={handlePaste}
+      className={`flex-1 min-w-0 flex items-center border rounded-[6px] px-1.5 h-7 bg-white transition-all ${
+        isRunning
+          ? 'border-[#E2E6EE] cursor-default'
+          : 'border-[#E2E6EE] hover:border-[#C5CCDA] focus-within:ring-2 focus-within:ring-[#4DB2F8] focus-within:border-[#4DB2F8]'
+      }`}
+    >
+      <ArrowDown className="w-3 h-3 text-[#4DB2F8] mr-1 shrink-0" />
+      <div
+        className={`flex-1 flex items-center justify-center font-mono tabular-nums text-[12px] font-semibold leading-none ${
+          blinkActive ? 'animate-pulse text-red-500' : 'text-[#2B3445]'
+        }`}
+      >
+        {SEGMENTS.map((seg, idx) => {
+          const isSelected = !isRunning && activeSeg === seg;
+          return (
+            <React.Fragment key={seg}>
+              {idx > 0 && <span className="px-[1px] text-[#7A8699] select-none">:</span>}
+              <button
+                ref={(el) => {
+                  segRefs.current[seg] = el;
+                }}
+                type="button"
+                data-testid={`timer-seg-${seg}`}
+                tabIndex={isRunning ? -1 : 0}
+                aria-label={seg === 'hh' ? 'Hours' : seg === 'mm' ? 'Minutes' : 'Seconds'}
+                onClick={() => focusSegment(seg, draft)}
+                onFocus={() => {
+                  if (!isRunning && activeSeg !== seg) focusSegment(seg, draft);
+                }}
+                onKeyDown={(e) => handleSegmentKeyDown(seg, e)}
+                onWheel={(e) => handleSegmentWheel(seg, e)}
+                className={`w-[19px] h-5 rounded-[4px] text-center outline-none transition-colors ${
+                  isRunning
+                    ? 'cursor-default text-[#2B3445]'
+                    : isSelected
+                      ? 'bg-[#DBEAFE] text-[#1E40AF] cursor-text'
+                      : 'text-[#2B3445] hover:bg-slate-100 cursor-text'
+                }`}
+              >
+                {formatSegmentTwoDigits(shown[seg])}
+              </button>
+            </React.Fragment>
+          );
+        })}
+      </div>
     </div>
   );
 };
@@ -735,8 +762,27 @@ export const TimePanel = () => {
   } = useTime();
 
   // Active popover state
-  const [activePopover, setActivePopover] = useState<'clock-style' | 'clock-color' | 'sw-style' | 'sw-color' | 'timer-style' | 'timer-color' | null>(null);
+  const [activePopover, setActivePopover] = useState<'clock-date' | 'clock-format' | 'clock-style' | 'clock-color' | 'sw-style' | 'sw-color' | 'timer-style' | 'timer-color' | null>(null);
+  const [timerBlinkCount, setTimerBlinkCount] = useState(0);
+  const prevTimerRunningRef = useRef<boolean>(state.timer.isRunning);
   const containerRef = useRef<HTMLDivElement>(null);
+
+  // Detect timer reaching 00:00:00 and blink 3 times
+  useEffect(() => {
+    const wasRunning = prevTimerRunningRef.current;
+    prevTimerRunningRef.current = state.timer.isRunning;
+    if (wasRunning && !state.timer.isRunning && state.timer.remainingMs <= 0) {
+      setTimerBlinkCount(6); // 3 full on/off blink cycles
+    }
+  }, [state.timer.isRunning, state.timer.remainingMs]);
+
+  useEffect(() => {
+    if (timerBlinkCount <= 0) return;
+    const tid = window.setTimeout(() => {
+      setTimerBlinkCount((c) => Math.max(0, c - 1));
+    }, 260);
+    return () => window.clearTimeout(tid);
+  }, [timerBlinkCount]);
 
   // Close popovers on click outside
   useEffect(() => {
@@ -753,147 +799,223 @@ export const TimePanel = () => {
     };
   }, [activePopover]);
 
+  const timerDisplayMs = state.timer.isRunning ? state.timer.remainingMs : state.timer.remainingMs;
+  const isTimerZero = Math.floor(timerDisplayMs / 1000) <= 0 && !state.timer.isRunning;
+  const fieldClass =
+    'h-7 rounded-[6px] border border-[#E2E6EE] hover:border-[#C5CCDA] bg-white text-[11px] text-[#2B3445] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#4DB2F8] transition-colors';
+
+  const renderToggle = (checked: boolean, onClick: () => void, label: string, small = false) => (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      onClick={onClick}
+      className={`${small ? 'w-[26px] h-[14px]' : 'w-[28px] h-[16px]'} rounded-full relative transition-colors duration-200 cursor-pointer shrink-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#4DB2F8] ${
+        checked ? 'bg-[#4DB2F8]' : 'bg-[#CBD2DE]'
+      }`}
+    >
+      <span
+        className={`absolute top-[2px] left-[2px] ${small ? 'w-[10px] h-[10px]' : 'w-3 h-3'} rounded-full bg-white shadow-xs transition-transform duration-200 ${
+          checked ? (small ? 'translate-x-3' : 'translate-x-3') : 'translate-x-0'
+        }`}
+      />
+    </button>
+  );
+
+  const normalizedDateFormat =
+    !state.clock.dateFormat || state.clock.dateFormat === 'No date'
+      ? 'Do not show'
+      : state.clock.dateFormat;
+
   return (
     <PanelContainer>
-      <div ref={containerRef} className="relative text-[12px] text-slate-600">
+      <div ref={containerRef} className="relative bg-white text-[11px] text-[#2B3445] overflow-x-hidden">
 
         {/* ========================================================================= */}
         {/* ============================= CLOCK SECTION ============================= */}
         {/* ========================================================================= */}
-        <div className="border-b border-slate-100">
-          {/* Header */}
-          <div className="flex items-center justify-between px-3.5 py-2">
-            <h3 className="font-semibold text-[13px] text-slate-700 select-none">{t('Clock')}</h3>
-            <button 
-              type="button"
-              onClick={() => setClockEnabled(!state.clock.enabled)}
-              className={`w-8 h-4 rounded-full relative transition-colors duration-200 cursor-pointer ${state.clock.enabled ? 'bg-[#00B4FF]' : 'bg-slate-300'}`}
-            >
-              <span className={`absolute top-0.5 left-0.5 w-3 h-3 rounded-full bg-white shadow-xs transition-transform duration-200 ${state.clock.enabled ? 'translate-x-4' : 'translate-x-0'}`} />
-            </button>
+        <div className={`px-2.5 py-2.5 border-b border-[#EEF0F5] flex flex-col gap-1.5 relative ${
+          activePopover?.startsWith('clock-') ? 'z-40' : 'z-10'
+        }`}>
+          {/* Row 1: Title + Toggle */}
+          <div className="flex items-center justify-between">
+            <h3 className="font-semibold text-[12px] text-[#2B3445] select-none">{t('Clock')}</h3>
+            {renderToggle(state.clock.enabled, () => setClockEnabled(!state.clock.enabled), t('Clock'))}
           </div>
 
-          <div className="px-3.5 pb-3 flex flex-col space-y-2">
-            {/* Row 1: Date Format & Time Format (from Reference Image 3) */}
-            <div className="flex space-x-1.5">
-              <div className="flex-[3] relative">
-                <select
-                  value={state.clock.dateFormat || 'Do not show'}
-                  onChange={(e) => {
-                    setClockDateFormat(e.target.value);
-                    if (e.target.value !== 'Do not show') {
-                      setClockEnabled(true);
-                    }
-                  }}
-                  className="w-full h-7.5 appearance-none bg-white border border-slate-200 rounded-md px-2 text-[12px] text-slate-600 focus:outline-none focus:border-[#00B4FF] pr-6 shadow-xs"
+          <div className="flex flex-col gap-1.5">
+            {/* Row 2: Custom Date dropdown & 12hr/24hr dropdown */}
+            <div className={`relative flex gap-1.5 transition-opacity ${
+              !state.clock.enabled && activePopover !== 'clock-date' && activePopover !== 'clock-format' ? 'opacity-60' : 'opacity-100'
+            } ${activePopover === 'clock-date' || activePopover === 'clock-format' ? 'z-30' : ''}`}>
+              <div className="flex-[3] min-w-0 relative">
+                <button
+                  type="button"
+                  data-testid="clock-date-trigger"
+                  aria-label={t('Date format')}
+                  onClick={() => setActivePopover(activePopover === 'clock-date' ? null : 'clock-date')}
+                  className={`w-full flex items-center justify-between px-2 text-[10.5px] cursor-pointer ${fieldClass} ${
+                    activePopover === 'clock-date' ? 'border-[#4DB2F8] ring-2 ring-[#4DB2F8]/30' : ''
+                  }`}
                 >
-                  {CLOCK_DATE_OPTIONS.map(opt => (
-                    <option key={opt} value={opt}>{opt === 'Do not show' ? t('Do not show') : opt}</option>
-                  ))}
-                </select>
-                <div className="absolute inset-y-0 right-1.5 flex items-center pointer-events-none text-slate-400">
-                  <ChevronDown className="w-3.5 h-3.5" />
-                </div>
+                  <span className="truncate">{t(CLOCK_DATE_OPTIONS.includes(normalizedDateFormat) ? normalizedDateFormat : 'Do not show')}</span>
+                  <ChevronDown className={`w-3 h-3 text-slate-400 shrink-0 ml-1 transition-transform ${activePopover === 'clock-date' ? 'rotate-180 text-[#4DB2F8]' : ''}`} />
+                </button>
+                {activePopover === 'clock-date' && (
+                  <div
+                    data-testid="clock-date-menu"
+                    className="absolute top-8 left-0 z-50 min-w-[132px] bg-white border border-[#E2E6EE] rounded-lg shadow-xl py-1 select-none"
+                  >
+                    {CLOCK_DATE_OPTIONS.map((opt) => {
+                      const selected = (CLOCK_DATE_OPTIONS.includes(normalizedDateFormat) ? normalizedDateFormat : 'Do not show') === opt;
+                      return (
+                        <button
+                          key={opt}
+                          type="button"
+                          onClick={() => {
+                            setClockDateFormat(opt);
+                            if (opt !== 'Do not show') setClockEnabled(true);
+                            setActivePopover(null);
+                          }}
+                          className={`w-full flex items-center gap-2 px-2.5 py-1.5 text-[11px] text-left cursor-pointer transition-colors ${
+                            selected ? 'bg-[#EFF6FF] text-[#2B3445] font-medium' : 'text-[#2B3445] hover:bg-slate-50'
+                          }`}
+                        >
+                          <span className="w-3.5 flex items-center justify-center shrink-0">
+                            {selected && <Check className="w-3 h-3 text-[#4DB2F8]" strokeWidth={2.5} />}
+                          </span>
+                          <span className="whitespace-nowrap">{t(opt)}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
 
-              <div className="flex-[2] relative">
-                <select
-                  value={state.clock.format === '12hr' ? '12 hr' : '24 hr'}
-                  onChange={(e) => setClockFormat(e.target.value === '12 hr' ? '12hr' : '24hr')}
-                  className="w-full h-7.5 appearance-none bg-white border border-slate-200 rounded-md px-2 text-[12px] text-slate-600 focus:outline-none focus:border-[#00B4FF] pr-6 shadow-xs"
+              <div className="flex-[2] min-w-0 relative">
+                <button
+                  type="button"
+                  data-testid="clock-format-trigger"
+                  aria-label={t('Time format')}
+                  onClick={() => setActivePopover(activePopover === 'clock-format' ? null : 'clock-format')}
+                  className={`w-full flex items-center justify-between px-2 text-[10.5px] cursor-pointer ${fieldClass} ${
+                    activePopover === 'clock-format' ? 'border-[#4DB2F8] ring-2 ring-[#4DB2F8]/30' : ''
+                  }`}
                 >
-                  {['12 hr', '24 hr'].map(opt => (
-                    <option key={opt} value={opt}>{t(opt)}</option>
-                  ))}
-                </select>
-                <div className="absolute inset-y-0 right-1.5 flex items-center pointer-events-none text-slate-400">
-                  <ChevronDown className="w-3.5 h-3.5" />
-                </div>
+                  <span className="truncate">{t(state.clock.format === '12hr' ? '12 hr' : '24 hr')}</span>
+                  <ChevronDown className={`w-3 h-3 text-slate-400 shrink-0 ml-1 transition-transform ${activePopover === 'clock-format' ? 'rotate-180 text-[#4DB2F8]' : ''}`} />
+                </button>
+                {activePopover === 'clock-format' && (
+                  <div
+                    data-testid="clock-format-menu"
+                    className="absolute top-8 right-0 z-50 min-w-[84px] bg-white border border-[#E2E6EE] rounded-lg shadow-xl py-1 select-none"
+                  >
+                    {['12 hr', '24 hr'].map((opt) => {
+                      const selected = (state.clock.format === '12hr' ? '12 hr' : '24 hr') === opt;
+                      return (
+                        <button
+                          key={opt}
+                          type="button"
+                          onClick={() => {
+                            setClockFormat(opt === '12 hr' ? '12hr' : '24hr');
+                            setActivePopover(null);
+                          }}
+                          className={`w-full flex items-center gap-1.5 px-2 py-1.5 text-[11px] text-left cursor-pointer transition-colors ${
+                            selected ? 'bg-[#EFF6FF] text-[#2B3445] font-medium' : 'text-[#2B3445] hover:bg-slate-50'
+                          }`}
+                        >
+                          <span className="w-3.5 flex items-center justify-center shrink-0">
+                            {selected && <Check className="w-3 h-3 text-[#4DB2F8]" strokeWidth={2.5} />}
+                          </span>
+                          <span className="whitespace-nowrap">{t(opt)}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             </div>
 
-            {/* Row 2: Tapered Wedge Slider & Seconds */}
-            <div className="flex items-center justify-between space-x-2">
-              <div className="flex-1">
-                <WedgeSlider 
-                  value={state.clock.scale} 
-                  min={26} 
-                  max={150} 
-                  onChange={setClockScale} 
+            {/* Row 3: Size slider, then "Seconds" with its toggle */}
+            <div className={`flex items-center gap-1.5 min-w-0 transition-opacity ${state.clock.enabled ? 'opacity-100' : 'opacity-60'}`}>
+              <div className="flex-1 min-w-0">
+                <WedgeSlider
+                  value={state.clock.scale}
+                  min={26}
+                  max={150}
+                  onChange={setClockScale}
+                  label={t('Size')}
                 />
               </div>
-              <div className="flex items-center space-x-1.5 shrink-0">
-                <span className="text-[11px] font-semibold text-slate-500">{t('Seconds')}</span>
-                <button 
-                  type="button"
-                  onClick={() => setClockSeconds(!state.clock.showSeconds)} 
-                  className={`w-7 h-3.5 rounded-full relative transition-colors duration-200 cursor-pointer ${state.clock.showSeconds ? 'bg-[#00B4FF]' : 'bg-slate-300'}`}
-                >
-                  <span className={`absolute top-0.5 left-0.5 w-2.5 h-2.5 rounded-full bg-white shadow-xs transition-transform duration-200 ${state.clock.showSeconds ? 'translate-x-3.5' : 'translate-x-0'}`} />
-                </button>
+              <div className="flex items-center gap-1 shrink-0">
+                <span className="text-[10.5px] font-medium text-[#2B3445]">{t('Seconds')}</span>
+                {renderToggle(state.clock.showSeconds, () => setClockSeconds(!state.clock.showSeconds), t('Seconds'), true)}
               </div>
             </div>
 
-            {/* Row 3: Style & Color Box */}
-            <div className="relative flex space-x-1.5">
-              {/* Style Trigger */}
-              <div 
+            {/* Row 4: Clock style dropdown & colour dropdown, equal width */}
+            <div className={`relative grid grid-cols-2 gap-1.5 transition-opacity ${
+              !state.clock.enabled && activePopover !== 'clock-style' && activePopover !== 'clock-color' ? 'opacity-60' : 'opacity-100'
+            } ${activePopover === 'clock-style' || activePopover === 'clock-color' ? 'z-30' : ''}`}>
+              <button
+                type="button"
+                aria-label={t('Clock style')}
                 onClick={() => setActivePopover(activePopover === 'clock-style' ? null : 'clock-style')}
-                className={`flex-[3] flex border rounded-md overflow-hidden h-7.5 bg-white cursor-pointer shadow-xs select-none transition-colors ${
-                  activePopover === 'clock-style' ? 'border-[#00B4FF]' : 'border-slate-200 hover:border-slate-300'
+                className={`flex items-center overflow-hidden select-none cursor-pointer ${fieldClass} ${
+                  activePopover === 'clock-style' ? 'border-[#4DB2F8] ring-2 ring-[#4DB2F8]/30' : ''
                 }`}
               >
-                <div className="flex-1 flex items-center justify-center px-1">
+                <div className="flex-1 flex items-center justify-center px-0.5 min-w-0 scale-90">
                   {state.clock.style === 'tiles' ? (
                     <FlipTilesTimeDisplay text="12:43" color={state.clock.color || '#00B4FF'} />
                   ) : (
                     <SevenSegmentTimeDisplay text="12:43" color={state.clock.color || '#00B4FF'} />
                   )}
                 </div>
-                <div className="w-6 flex items-center justify-center border-l border-slate-200 bg-white text-slate-400">
-                  <ChevronDown className={`w-3 h-3 transition-transform ${activePopover === 'clock-style' ? 'rotate-180 text-[#00B4FF]' : ''}`} />
+                <div className="w-5 h-full flex items-center justify-center border-l border-[#E2E6EE] text-slate-400 shrink-0">
+                  <ChevronDown className={`w-3 h-3 transition-transform ${activePopover === 'clock-style' ? 'rotate-180 text-[#4DB2F8]' : ''}`} />
                 </div>
-              </div>
+              </button>
 
-              {/* Color Trigger */}
-              <div 
+              <button
+                type="button"
+                aria-label={t('Clock colour')}
                 onClick={() => setActivePopover(activePopover === 'clock-color' ? null : 'clock-color')}
-                className={`flex-[2] flex border rounded-md overflow-hidden h-7.5 bg-white cursor-pointer shadow-xs select-none transition-colors ${
-                  activePopover === 'clock-color' ? 'border-[#00B4FF]' : 'border-slate-200 hover:border-slate-300'
+                className={`flex items-center overflow-hidden select-none cursor-pointer ${fieldClass} ${
+                  activePopover === 'clock-color' ? 'border-[#4DB2F8] ring-2 ring-[#4DB2F8]/30' : ''
                 }`}
               >
                 <div className="flex-1 flex items-center justify-center">
-                  <div 
-                    className="w-4.5 h-3.5 rounded-xs border border-black/10 shadow-xs overflow-hidden"
+                  <div
+                    className="w-4 h-[11px] rounded-[3px] border border-black/10 overflow-hidden"
                     style={{
                       backgroundImage: `linear-gradient(${state.clock.color || '#00B4FF'}, ${state.clock.color || '#00B4FF'}), repeating-conic-gradient(#cbd5e1 0% 25%, #ffffff 0% 50%)`,
-                      backgroundSize: '100% 100%, 4px 4px'
+                      backgroundSize: '100% 100%, 4px 4px',
                     }}
                   />
                 </div>
-                <div className="w-6 flex items-center justify-center border-l border-slate-200 bg-white text-slate-400">
-                  <ChevronDown className={`w-3 h-3 transition-transform ${activePopover === 'clock-color' ? 'rotate-180 text-[#00B4FF]' : ''}`} />
+                <div className="w-5 h-full flex items-center justify-center border-l border-[#E2E6EE] text-slate-400 shrink-0">
+                  <ChevronDown className={`w-3 h-3 transition-transform ${activePopover === 'clock-color' ? 'rotate-180 text-[#4DB2F8]' : ''}`} />
                 </div>
-              </div>
+              </button>
 
-              {/* Style Menu Popover */}
               {activePopover === 'clock-style' && (
-                <StyleMenuPopover 
-                  currentStyle={state.clock.style} 
-                  color={state.clock.color || '#00B4FF'} 
+                <StyleMenuPopover
+                  currentStyle={state.clock.style}
+                  color={state.clock.color || '#00B4FF'}
                   onSelect={(style) => {
                     setClockStyle(style);
                     setActivePopover(null);
-                  }} 
+                  }}
                 />
               )}
 
-              {/* Color Picker Popover */}
               {activePopover === 'clock-color' && (
-                <ColorPickerPopover 
-                  color={state.clock.color || '#00B4FF'} 
-                  onChange={setClockColor} 
-                  onClose={() => setActivePopover(null)} 
+                <ColorPickerPopover
+                  color={state.clock.color || '#00B4FF'}
+                  onChange={setClockColor}
+                  onClose={() => setActivePopover(null)}
                 />
               )}
             </div>
@@ -903,125 +1025,122 @@ export const TimePanel = () => {
         {/* ========================================================================= */}
         {/* =========================== STOPWATCH SECTION =========================== */}
         {/* ========================================================================= */}
-        <div className="border-b border-slate-100">
-          {/* Header */}
-          <div className="flex items-center justify-between px-3.5 py-2">
-            <h3 className="font-semibold text-[13px] text-slate-700 select-none">{t('Stopwatch')}</h3>
-            <button 
-              type="button"
-              onClick={() => setStopwatchEnabled(!state.stopwatch.enabled)}
-              className={`w-8 h-4 rounded-full relative transition-colors duration-200 cursor-pointer ${state.stopwatch.enabled ? 'bg-[#00B4FF]' : 'bg-slate-300'}`}
-            >
-              <span className={`absolute top-0.5 left-0.5 w-3 h-3 rounded-full bg-white shadow-xs transition-transform duration-200 ${state.stopwatch.enabled ? 'translate-x-4' : 'translate-x-0'}`} />
-            </button>
+        <div className={`px-2.5 py-2.5 border-b border-[#EEF0F5] flex flex-col gap-1.5 relative ${
+          activePopover?.startsWith('sw-') ? 'z-40' : 'z-10'
+        }`}>
+          {/* Row 1: Title + Toggle */}
+          <div className="flex items-center justify-between">
+            <h3 className="font-semibold text-[12px] text-[#2B3445] select-none">{t('Stopwatch')}</h3>
+            {renderToggle(state.stopwatch.enabled, () => setStopwatchEnabled(!state.stopwatch.enabled), t('Stopwatch'))}
           </div>
 
-          <div className="px-3.5 pb-3 flex flex-col space-y-2">
-            {/* Row 1: Time display & buttons */}
-            <div className="flex space-x-1.5">
-              <TimeInputBox 
-                valueMs={state.stopwatch.elapsedMs}
-                isRunning={state.stopwatch.isRunning}
-                onChangeTime={setStopwatchElapsed}
-                icon="up"
-                placeholder="00:00:00"
-                defaultFallbackMs={0}
-                title="00:00:00"
-              />
-              <button 
+          <div className="flex flex-col gap-1.5">
+            {/* Row 2: Read-only time display, Start/Pause 28x28, Reset 28x28 */}
+            <div className={`flex items-center gap-1 min-w-0 transition-opacity ${state.stopwatch.enabled ? 'opacity-100' : 'opacity-60'}`}>
+              <StopwatchDisplayBox valueMs={state.stopwatch.elapsedMs} />
+              <button
                 type="button"
-                onClick={toggleStopwatch} 
-                className={`w-7.5 h-7.5 flex items-center justify-center border rounded-md transition-colors ${
-                  state.stopwatch.isRunning 
-                    ? 'border-[#00B4FF] text-[#00B4FF] bg-blue-50/40' 
-                    : 'border-slate-200 text-slate-500 hover:text-slate-700 hover:bg-slate-50'
+                data-testid="stopwatch-start-pause"
+                onClick={toggleStopwatch}
+                className={`w-7 h-7 shrink-0 flex items-center justify-center rounded-[6px] border transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#4DB2F8] ${
+                  state.stopwatch.isRunning
+                    ? 'border-[#4DB2F8] text-[#4DB2F8] bg-blue-50/50'
+                    : 'border-[#E2E6EE] hover:border-[#C5CCDA] text-[#5A6578] hover:text-[#2B3445] bg-white'
                 }`}
                 title={state.stopwatch.isRunning ? t('Pause') : t('Start')}
+                aria-label={state.stopwatch.isRunning ? t('Pause') : t('Start')}
               >
                 {state.stopwatch.isRunning ? (
-                  <Pause className="w-3.5 h-3.5 fill-current" />
+                  <Pause className="w-3 h-3 fill-current" />
                 ) : (
-                  <Play className="w-3.5 h-3.5 fill-current" />
+                  <Play className="w-3 h-3 fill-current" />
                 )}
               </button>
-              <button 
+              <button
                 type="button"
-                onClick={resetStopwatch} 
-                className="w-7.5 h-7.5 flex items-center justify-center border border-slate-200 text-slate-500 rounded-md hover:text-slate-700 hover:bg-slate-50 transition-colors shadow-xs"
+                data-testid="stopwatch-reset"
+                onClick={resetStopwatch}
+                className="w-7 h-7 shrink-0 flex items-center justify-center rounded-[6px] border border-[#E2E6EE] hover:border-[#C5CCDA] text-[#5A6578] hover:text-[#2B3445] bg-white transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#4DB2F8]"
                 title={t('Reset')}
+                aria-label={t('Reset')}
               >
-                <History className="w-3.5 h-3.5" />
+                <History className="w-3 h-3" />
               </button>
             </div>
 
-            {/* Row 2: Tapered Wedge Slider */}
-            <WedgeSlider 
-              value={state.stopwatch.scale} 
-              min={26} 
-              max={150} 
-              onChange={setStopwatchScale} 
-            />
+            {/* Row 3: Size slider */}
+            <div className={`transition-opacity ${state.stopwatch.enabled ? 'opacity-100' : 'opacity-60'}`}>
+              <WedgeSlider
+                value={state.stopwatch.scale}
+                min={26}
+                max={150}
+                onChange={setStopwatchScale}
+                label={t('Size')}
+              />
+            </div>
 
-            {/* Row 3: Style & Color Box */}
-            <div className="relative flex space-x-1.5">
-              {/* Style Trigger */}
-              <div 
+            {/* Row 4: Style & colour, equal width */}
+            <div className={`relative grid grid-cols-2 gap-1.5 transition-opacity ${
+              !state.stopwatch.enabled && activePopover !== 'sw-style' && activePopover !== 'sw-color' ? 'opacity-60' : 'opacity-100'
+            } ${activePopover === 'sw-style' || activePopover === 'sw-color' ? 'z-30' : ''}`}>
+              <button
+                type="button"
+                aria-label={t('Stopwatch style')}
                 onClick={() => setActivePopover(activePopover === 'sw-style' ? null : 'sw-style')}
-                className={`flex-[3] flex border rounded-md overflow-hidden h-7.5 bg-white cursor-pointer shadow-xs select-none transition-colors ${
-                  activePopover === 'sw-style' ? 'border-[#00B4FF]' : 'border-slate-200 hover:border-slate-300'
+                className={`flex items-center overflow-hidden select-none cursor-pointer ${fieldClass} ${
+                  activePopover === 'sw-style' ? 'border-[#4DB2F8] ring-2 ring-[#4DB2F8]/30' : ''
                 }`}
               >
-                <div className="flex-1 flex items-center justify-center px-1">
+                <div className="flex-1 flex items-center justify-center px-0.5 min-w-0 scale-90">
                   {state.stopwatch.style === 'tiles' ? (
                     <FlipTilesTimeDisplay text="12:43" color={state.stopwatch.color || '#334155'} />
                   ) : (
                     <SevenSegmentTimeDisplay text="12:43" color={state.stopwatch.color || '#334155'} />
                   )}
                 </div>
-                <div className="w-6 flex items-center justify-center border-l border-slate-200 bg-white text-slate-400">
-                  <ChevronDown className={`w-3 h-3 transition-transform ${activePopover === 'sw-style' ? 'rotate-180 text-[#00B4FF]' : ''}`} />
+                <div className="w-5 h-full flex items-center justify-center border-l border-[#E2E6EE] text-slate-400 shrink-0">
+                  <ChevronDown className={`w-3 h-3 transition-transform ${activePopover === 'sw-style' ? 'rotate-180 text-[#4DB2F8]' : ''}`} />
                 </div>
-              </div>
+              </button>
 
-              {/* Color Trigger */}
-              <div 
+              <button
+                type="button"
+                aria-label={t('Stopwatch colour')}
                 onClick={() => setActivePopover(activePopover === 'sw-color' ? null : 'sw-color')}
-                className={`flex-[2] flex border rounded-md overflow-hidden h-7.5 bg-white cursor-pointer shadow-xs select-none transition-colors ${
-                  activePopover === 'sw-color' ? 'border-[#00B4FF]' : 'border-slate-200 hover:border-slate-300'
+                className={`flex items-center overflow-hidden select-none cursor-pointer ${fieldClass} ${
+                  activePopover === 'sw-color' ? 'border-[#4DB2F8] ring-2 ring-[#4DB2F8]/30' : ''
                 }`}
               >
                 <div className="flex-1 flex items-center justify-center">
-                  <div 
-                    className="w-4.5 h-3.5 rounded-xs border border-black/10 shadow-xs overflow-hidden"
+                  <div
+                    className="w-4 h-[11px] rounded-[3px] border border-black/10 overflow-hidden"
                     style={{
                       backgroundImage: `linear-gradient(${state.stopwatch.color || '#334155'}, ${state.stopwatch.color || '#334155'}), repeating-conic-gradient(#cbd5e1 0% 25%, #ffffff 0% 50%)`,
-                      backgroundSize: '100% 100%, 4px 4px'
+                      backgroundSize: '100% 100%, 4px 4px',
                     }}
                   />
                 </div>
-                <div className="w-6 flex items-center justify-center border-l border-slate-200 bg-white text-slate-400">
-                  <ChevronDown className={`w-3 h-3 transition-transform ${activePopover === 'sw-color' ? 'rotate-180 text-[#00B4FF]' : ''}`} />
+                <div className="w-5 h-full flex items-center justify-center border-l border-[#E2E6EE] text-slate-400 shrink-0">
+                  <ChevronDown className={`w-3 h-3 transition-transform ${activePopover === 'sw-color' ? 'rotate-180 text-[#4DB2F8]' : ''}`} />
                 </div>
-              </div>
+              </button>
 
-              {/* Style Menu Popover */}
               {activePopover === 'sw-style' && (
-                <StyleMenuPopover 
-                  currentStyle={state.stopwatch.style} 
-                  color={state.stopwatch.color || '#334155'} 
+                <StyleMenuPopover
+                  currentStyle={state.stopwatch.style}
+                  color={state.stopwatch.color || '#334155'}
                   onSelect={(style) => {
                     setStopwatchStyle(style);
                     setActivePopover(null);
-                  }} 
+                  }}
                 />
               )}
 
-              {/* Color Picker Popover */}
               {activePopover === 'sw-color' && (
-                <ColorPickerPopover 
-                  color={state.stopwatch.color || '#334155'} 
-                  onChange={setStopwatchColor} 
-                  onClose={() => setActivePopover(null)} 
+                <ColorPickerPopover
+                  color={state.stopwatch.color || '#334155'}
+                  onChange={setStopwatchColor}
+                  onClose={() => setActivePopover(null)}
                 />
               )}
             </div>
@@ -1031,127 +1150,152 @@ export const TimePanel = () => {
         {/* ========================================================================= */}
         {/* ============================= TIMER SECTION ============================= */}
         {/* ========================================================================= */}
-        <div className="border-b border-slate-100">
-          {/* Header */}
-          <div className="flex items-center justify-between px-3.5 py-2">
-            <h3 className="font-semibold text-[13px] text-slate-700 select-none">{t('Timer')}</h3>
-            <button 
-              type="button"
-              onClick={() => setTimerEnabled(!state.timer.enabled)}
-              className={`w-8 h-4 rounded-full relative transition-colors duration-200 cursor-pointer ${state.timer.enabled ? 'bg-[#00B4FF]' : 'bg-slate-300'}`}
-            >
-              <span className={`absolute top-0.5 left-0.5 w-3 h-3 rounded-full bg-white shadow-xs transition-transform duration-200 ${state.timer.enabled ? 'translate-x-4' : 'translate-x-0'}`} />
-            </button>
+        <div className={`px-2.5 py-2.5 border-b border-[#EEF0F5] flex flex-col gap-1.5 relative ${
+          activePopover?.startsWith('timer-') ? 'z-40' : 'z-10'
+        }`}>
+          {/* Row 1: Title + Toggle */}
+          <div className="flex items-center justify-between">
+            <h3 className="font-semibold text-[12px] text-[#2B3445] select-none">{t('Timer')}</h3>
+            {renderToggle(state.timer.enabled, () => setTimerEnabled(!state.timer.enabled), t('Timer'))}
           </div>
 
-          <div className="px-3.5 pb-3 flex flex-col space-y-2">
-            {/* Row 1: Time box & buttons */}
-            <div className="flex space-x-1.5">
-              <TimeInputBox 
-                valueMs={state.timer.isRunning ? state.timer.remainingMs : state.timer.durationMs}
+          <div className="flex flex-col gap-1.5">
+            {/* Row 2: Segmented Timer Input, Start/Pause 28x28, Reset 28x28 */}
+            <div className={`flex items-center gap-1 min-w-0 transition-opacity ${state.timer.enabled ? 'opacity-100' : 'opacity-60'}`}>
+              <SegmentedTimerInput
+                valueMs={timerDisplayMs}
                 isRunning={state.timer.isRunning}
-                onChangeTime={setTimerDuration}
-                icon="down"
-                placeholder="00:00:00"
-                defaultFallbackMs={state.timer.durationMs || 5 * 60 * 1000}
-                title="00:00:00"
+                onSaveMs={setTimerDuration}
+                blinkActive={timerBlinkCount % 2 === 1}
               />
 
-              <button 
+              <button
                 type="button"
-                onClick={toggleTimer} 
-                className={`w-7.5 h-7.5 flex items-center justify-center border rounded-md transition-colors ${
-                  state.timer.isRunning 
-                    ? 'border-[#00B4FF] text-[#00B4FF] bg-blue-50/40' 
-                    : 'border-slate-200 text-slate-500 hover:text-slate-700 hover:bg-slate-50'
+                data-testid="timer-start-pause"
+                disabled={isTimerZero}
+                onClick={toggleTimer}
+                className={`w-7 h-7 shrink-0 flex items-center justify-center rounded-[6px] border transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#4DB2F8] disabled:opacity-45 disabled:cursor-not-allowed ${
+                  state.timer.isRunning
+                    ? 'border-[#4DB2F8] text-[#4DB2F8] bg-blue-50/50 cursor-pointer'
+                    : 'border-[#E2E6EE] hover:border-[#C5CCDA] text-[#5A6578] hover:text-[#2B3445] bg-white cursor-pointer'
                 }`}
                 title={state.timer.isRunning ? t('Pause') : t('Start')}
+                aria-label={state.timer.isRunning ? t('Pause') : t('Start')}
               >
                 {state.timer.isRunning ? (
-                  <Pause className="w-3.5 h-3.5 fill-current" />
+                  <Pause className="w-3 h-3 fill-current" />
                 ) : (
-                  <Play className="w-3.5 h-3.5 fill-current" />
+                  <Play className="w-3 h-3 fill-current" />
                 )}
               </button>
 
-              <button 
+              <button
                 type="button"
-                onClick={resetTimer} 
-                className="w-7.5 h-7.5 flex items-center justify-center border border-slate-200 text-slate-500 rounded-md hover:text-slate-700 hover:bg-slate-50 transition-colors shadow-xs"
+                data-testid="timer-reset"
+                onClick={resetTimer}
+                className="w-7 h-7 shrink-0 flex items-center justify-center rounded-[6px] border border-[#E2E6EE] hover:border-[#C5CCDA] text-[#5A6578] hover:text-[#2B3445] bg-white transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#4DB2F8]"
                 title={t('Reset Timer')}
+                aria-label={t('Reset Timer')}
               >
-                <History className="w-3.5 h-3.5" />
+                <History className="w-3 h-3" />
               </button>
             </div>
 
-            {/* Row 2: Tapered Wedge Slider */}
-            <WedgeSlider 
-              value={state.timer.scale} 
-              min={26} 
-              max={150} 
-              onChange={setTimerScale} 
-            />
+            {/* Row 2b: Quick buttons 1m, 5m, 10m, 15m (height 22px, equal width, 10.5px) */}
+            <div className={`grid grid-cols-4 gap-1 transition-opacity ${state.timer.enabled ? 'opacity-100' : 'opacity-60'}`}>
+              {[
+                { label: '1m', ms: 60 * 1000 },
+                { label: '5m', ms: 5 * 60 * 1000 },
+                { label: '10m', ms: 10 * 60 * 1000 },
+                { label: '15m', ms: 15 * 60 * 1000 },
+              ].map((preset) => (
+                <button
+                  key={preset.label}
+                  type="button"
+                  data-testid={`timer-quick-${preset.label}`}
+                  onClick={() => setTimerDuration(preset.ms)}
+                  className="h-[22px] rounded-[6px] border border-[#E2E6EE] hover:border-[#C5CCDA] bg-white text-[10.5px] font-medium text-[#2B3445] transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#4DB2F8]"
+                >
+                  {preset.label}
+                </button>
+              ))}
+            </div>
 
-            {/* Row 3: Style & Color Box */}
-            <div className="relative flex space-x-1.5">
-              {/* Style Trigger */}
-              <div 
+            {/* Row 3: Size slider */}
+            <div className={`transition-opacity ${state.timer.enabled ? 'opacity-100' : 'opacity-60'}`}>
+              <WedgeSlider
+                value={state.timer.scale}
+                min={26}
+                max={150}
+                onChange={setTimerScale}
+                label={t('Size')}
+              />
+            </div>
+
+            {/* Row 4: Style & colour, equal width */}
+            <div className={`relative grid grid-cols-2 gap-1.5 transition-opacity ${
+              !state.timer.enabled && activePopover !== 'timer-style' && activePopover !== 'timer-color' ? 'opacity-60' : 'opacity-100'
+            } ${activePopover === 'timer-style' || activePopover === 'timer-color' ? 'z-30' : ''}`}>
+              <button
+                type="button"
+                aria-label={t('Timer style')}
                 onClick={() => setActivePopover(activePopover === 'timer-style' ? null : 'timer-style')}
-                className={`flex-[3] flex border rounded-md overflow-hidden h-7.5 bg-white cursor-pointer shadow-xs select-none transition-colors ${
-                  activePopover === 'timer-style' ? 'border-[#00B4FF]' : 'border-slate-200 hover:border-slate-300'
+                className={`flex items-center overflow-hidden select-none cursor-pointer ${fieldClass} ${
+                  activePopover === 'timer-style' ? 'border-[#4DB2F8] ring-2 ring-[#4DB2F8]/30' : ''
                 }`}
               >
-                <div className="flex-1 flex items-center justify-center px-1">
+                <div className="flex-1 flex items-center justify-center px-0.5 min-w-0 scale-90">
                   {state.timer.style === 'digital' ? (
                     <SevenSegmentTimeDisplay text="12:43" color={state.timer.color || '#EF5350'} />
                   ) : (
                     <FlipTilesTimeDisplay text="12:43" color={state.timer.color || '#EF5350'} />
                   )}
                 </div>
-                <div className="w-6 flex items-center justify-center border-l border-slate-200 bg-white text-slate-400">
-                  <ChevronDown className={`w-3 h-3 transition-transform ${activePopover === 'timer-style' ? 'rotate-180 text-[#00B4FF]' : ''}`} />
+                <div className="w-5 h-full flex items-center justify-center border-l border-[#E2E6EE] text-slate-400 shrink-0">
+                  <ChevronDown className={`w-3 h-3 transition-transform ${activePopover === 'timer-style' ? 'rotate-180 text-[#4DB2F8]' : ''}`} />
                 </div>
-              </div>
+              </button>
 
-              {/* Color Trigger */}
-              <div 
+              <button
+                type="button"
+                aria-label={t('Timer colour')}
                 onClick={() => setActivePopover(activePopover === 'timer-color' ? null : 'timer-color')}
-                className={`flex-[2] flex border rounded-md overflow-hidden h-7.5 bg-white cursor-pointer shadow-xs select-none transition-colors ${
-                  activePopover === 'timer-color' ? 'border-[#00B4FF]' : 'border-slate-200 hover:border-slate-300'
+                className={`flex items-center overflow-hidden select-none cursor-pointer ${fieldClass} ${
+                  activePopover === 'timer-color' ? 'border-[#4DB2F8] ring-2 ring-[#4DB2F8]/30' : ''
                 }`}
               >
                 <div className="flex-1 flex items-center justify-center">
-                  <div 
-                    className="w-4.5 h-3.5 rounded-xs border border-black/10 shadow-xs overflow-hidden"
+                  <div
+                    className="w-4 h-[11px] rounded-[3px] border border-black/10 overflow-hidden"
                     style={{
                       backgroundImage: `linear-gradient(${state.timer.color || '#EF5350'}, ${state.timer.color || '#EF5350'}), repeating-conic-gradient(#cbd5e1 0% 25%, #ffffff 0% 50%)`,
-                      backgroundSize: '100% 100%, 4px 4px'
+                      backgroundSize: '100% 100%, 4px 4px',
                     }}
                   />
                 </div>
-                <div className="w-6 flex items-center justify-center border-l border-slate-200 bg-white text-slate-400">
-                  <ChevronDown className={`w-3 h-3 transition-transform ${activePopover === 'timer-color' ? 'rotate-180 text-[#00B4FF]' : ''}`} />
+                <div className="w-5 h-full flex items-center justify-center border-l border-[#E2E6EE] text-slate-400 shrink-0">
+                  <ChevronDown className={`w-3 h-3 transition-transform ${activePopover === 'timer-color' ? 'rotate-180 text-[#4DB2F8]' : ''}`} />
                 </div>
-              </div>
+              </button>
 
-              {/* Style Menu Popover (Decreased Box Sizing from Image 1) */}
               {activePopover === 'timer-style' && (
-                <StyleMenuPopover 
-                  currentStyle={state.timer.style} 
-                  color={state.timer.color || '#EF5350'} 
+                <StyleMenuPopover
+                  openUpward
+                  currentStyle={state.timer.style}
+                  color={state.timer.color || '#EF5350'}
                   onSelect={(style) => {
                     setTimerStyle(style);
                     setActivePopover(null);
-                  }} 
+                  }}
                 />
               )}
 
-              {/* Color Picker Popover */}
               {activePopover === 'timer-color' && (
-                <ColorPickerPopover 
-                  color={state.timer.color || '#EF5350'} 
-                  onChange={setTimerColor} 
-                  onClose={() => setActivePopover(null)} 
+                <ColorPickerPopover
+                  openUpward
+                  color={state.timer.color || '#EF5350'}
+                  onChange={setTimerColor}
+                  onClose={() => setActivePopover(null)}
                 />
               )}
             </div>
@@ -1159,8 +1303,6 @@ export const TimePanel = () => {
         </div>
 
       </div>
-
-      <div className="h-6"></div>
     </PanelContainer>
   );
 };

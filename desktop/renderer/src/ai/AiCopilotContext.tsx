@@ -29,6 +29,17 @@ import type { LanguageCode } from '../i18n/translations';
 import { loadGeneralSettings, saveGeneralSettings } from '../utils/generalSettings';
 import { STUDIO_AI_TOOLS, type StudioToolContextSnapshot } from './studioTools';
 import {
+  findEffectByIdOrName,
+  getAllCatalogEffects,
+  getNextStaggeredOffset,
+  getVisibleFolders,
+} from '../effects/magicEffectsCatalog';
+import {
+  getMagicEffectsLibrarySnapshot,
+  initMagicEffectsLibrary,
+  setFavoriteMagicEffect,
+} from '../effects/magicEffectsStore';
+import {
   isDisallowedAiTool,
   requiresUserConfirmation,
   resolveTargetPreset,
@@ -1295,6 +1306,214 @@ export const AiCopilotProvider: React.FC<Props> = ({
           const tab = (args.tab || 'chapters') as CreatorSuiteTab;
           openCreatorSuite(tab, Boolean(args.autoAnalyzeLatest));
           return { summary: `Opened AI Creator Suite (${tab})`, payload: { ok: true, tab } };
+        }
+
+        case 'control_magic_effects': {
+          await initMagicEffectsLibrary();
+          const lib = getMagicEffectsLibrarySnapshot();
+          const action = String(args.action || 'list');
+
+          const resolveTargetScene = () => {
+            const rawTarget = typeof args.presetNameOrId === 'string' ? args.presetNameOrId.trim() : '';
+            if (!rawTarget) return sceneState.scenes.find((s) => s.id === sceneState.activeSceneId) || null;
+            const byId = sceneState.scenes.find((s) => s.id === rawTarget);
+            if (byId) return byId;
+            const byName = sceneState.scenes.find((s) => s.name.toLowerCase() === rawTarget.toLowerCase());
+            if (byName) return byName;
+            const numMatch = rawTarget.match(/^(?:preset\s*)?(\d+)$/i);
+            if (numMatch) {
+              const idx = Number(numMatch[1]) - 1;
+              if (idx >= 0 && idx < sceneState.scenes.length) return sceneState.scenes[idx];
+            }
+            return null;
+          };
+
+          const targetScene = resolveTargetScene();
+          if (args.presetNameOrId && !targetScene) {
+            return {
+              summary: `Preset "${args.presetNameOrId}" not found`,
+              payload: { ok: false, error: `Preset "${args.presetNameOrId}" does not exist.` },
+            };
+          }
+
+          if (action === 'list') {
+            const folderFilter = typeof args.folder === 'string' ? args.folder.trim().toLowerCase() : '';
+            const all = getAllCatalogEffects(lib.customEffects);
+            const filtered = folderFilter
+              ? all.filter((e) => e.folder.toLowerCase() === folderFilter)
+              : all;
+            const folders = getVisibleFolders(lib.customFolders, lib.customEffects);
+            return {
+              summary: `Listed ${filtered.length} effects`,
+              payload: {
+                ok: true,
+                folders,
+                effects: filtered.map((e) => ({ id: e.id, name: e.name, folder: e.folder })),
+                favorites: lib.favorites,
+                selectedEffects: targetScene?.selectedEffects || [],
+              },
+            };
+          }
+
+          await (await import('../effects/notoEmojiStore')).loadNotoEmojiIndex();
+          const query = String(args.effectNameOrId || '').trim();
+          if (!query) {
+            return { summary: 'Missing effectNameOrId', payload: { ok: false, error: 'Please specify an effect name or ID.' } };
+          }
+          const def = findEffectByIdOrName(query, lib.customEffects);
+
+          if (action === 'favourite' || action === 'unfavourite') {
+            if (!def) {
+              return { summary: `Effect "${query}" not found`, payload: { ok: false, error: `Effect "${query}" not found.` } };
+            }
+            const fav = action === 'favourite';
+            setFavoriteMagicEffect(def.id, fav);
+            return {
+              summary: `${fav ? 'Favourited' : 'Unfavourited'} ${def.name}`,
+              payload: { ok: true, effectId: def.id, name: def.name, favorite: fav },
+            };
+          }
+
+          if (!targetScene) {
+            return { summary: 'No active preset', payload: { ok: false, error: 'No active preset found.' } };
+          }
+
+          const current = [...(targetScene.selectedEffects || [])];
+
+          if (action === 'apply') {
+            if (!def) {
+              return { summary: `Effect "${query}" not found`, payload: { ok: false, error: `Effect "${query}" not found.` } };
+            }
+            if (def.id.startsWith('faceacc-') || def.id.startsWith('facemask-')) {
+              const { checkFaceInActiveCameraNow } = await import('../effects/faceTrackerEngine');
+              const visibleCamIds = targetScene.sources
+                .filter((s) => s.type === 'camera' && s.visible)
+                .map((s) => s.id);
+              const faceCheck = await checkFaceInActiveCameraNow(visibleCamIds);
+              if (faceCheck === 'failed') {
+                window.dispatchEvent(new CustomEvent('mystudio-face-effect-error', { detail: { type: 'failed' } }));
+                return { summary: 'Face effects are not available', payload: { ok: false, error: 'Face effects are not available.' } };
+              }
+              if (faceCheck === 'no-face') {
+                window.dispatchEvent(new CustomEvent('mystudio-face-effect-error', { detail: { type: 'no-face' } }));
+                return { summary: 'No face detected. Look at the camera.', payload: { ok: false, error: 'No face detected. Look at the camera.' } };
+              }
+              const { applySingleFaceEffectSelection } = await import('../effects/magicEffectsCatalog');
+              const nextEffects = applySingleFaceEffectSelection(current, def, uuidv4());
+              sceneDispatch({ type: 'SET_SCENE_EFFECTS', payload: { sceneId: targetScene.id, selectedEffects: nextEffects } });
+              undoActions.push(() =>
+                sceneDispatch({ type: 'SET_SCENE_EFFECTS', payload: { sceneId: targetScene.id, selectedEffects: current } })
+              );
+              return { summary: `Applied ${def.name} to ${targetScene.name}`, payload: { ok: true, preset: targetScene.name, effectId: def.id, name: def.name, selectedEffects: nextEffects } };
+            }
+            const stagger =
+              (def.id.startsWith('animal-') ||
+                def.id.startsWith('food-') ||
+                def.id.startsWith('object-') ||
+                def.id.startsWith('sport-') ||
+                def.id.startsWith('emoji-') ||
+                def.id.startsWith('noto-') ||
+                def.id.startsWith('gif-') ||
+                (def.id.startsWith('school-') && def.id !== 'school-blackboard'))
+              ? getNextStaggeredOffset(current.length)
+              : { x: 0, y: 0 };
+            const nextItem = {
+              instanceId: uuidv4(),
+              effectId: def.id,
+              name: def.name,
+              folder: def.folder,
+              enabled: true,
+              size: typeof args.size === 'number' ? Math.max(0.2, Math.min(2.0, args.size)) : def.defaultSize,
+              x: typeof args.x === 'number' ? Math.max(-0.45, Math.min(0.45, args.x)) : stagger.x,
+              y: typeof args.y === 'number' ? Math.max(-0.45, Math.min(0.45, args.y)) : stagger.y,
+              strength: typeof args.strength === 'number' ? Math.max(0, Math.min(100, args.strength)) : def.defaultStrength,
+              rotation: 0,
+              flipX: false,
+            };
+            const nextList = def.id.startsWith('border-')
+              ? [nextItem, ...current.filter((e) => !e.effectId.startsWith('border-'))]
+              : [...current, nextItem];
+            sceneDispatch({ type: 'SET_SCENE_EFFECTS', payload: { sceneId: targetScene.id, selectedEffects: nextList } });
+            undoActions.push(() =>
+              sceneDispatch({ type: 'SET_SCENE_EFFECTS', payload: { sceneId: targetScene.id, selectedEffects: current } })
+            );
+            return {
+              summary: `Applied ${def.name} to ${targetScene.name}`,
+              payload: { ok: true, preset: targetScene.name, applied: nextItem, selectedEffects: nextList },
+            };
+          }
+
+          const idx = current.findIndex(
+            (e) =>
+              e.instanceId === query ||
+              e.effectId.toLowerCase() === query.toLowerCase() ||
+              e.name.toLowerCase() === query.toLowerCase() ||
+              e.name.toLowerCase().includes(query.toLowerCase())
+          );
+          if (idx === -1) {
+            return {
+              summary: `Effect "${query}" is not applied to ${targetScene.name}`,
+              payload: { ok: false, error: `Effect "${query}" is not currently applied to ${targetScene.name}.` },
+            };
+          }
+
+          if (action === 'remove') {
+            const removed = current[idx];
+            const nextList = current.filter((_, i) => i !== idx);
+            sceneDispatch({ type: 'SET_SCENE_EFFECTS', payload: { sceneId: targetScene.id, selectedEffects: nextList } });
+            undoActions.push(() =>
+              sceneDispatch({ type: 'SET_SCENE_EFFECTS', payload: { sceneId: targetScene.id, selectedEffects: current } })
+            );
+            return {
+              summary: `Removed ${removed.name} from ${targetScene.name}`,
+              payload: { ok: true, preset: targetScene.name, removed: removed.name, selectedEffects: nextList },
+            };
+          }
+
+          if (action === 'reorder') {
+            const dir = args.direction === 'down' ? 'down' : 'up';
+            const swapIdx = dir === 'up' ? idx - 1 : idx + 1;
+            if (swapIdx < 0 || swapIdx >= current.length) {
+              return {
+                summary: `Cannot move ${current[idx].name} ${dir}`,
+                payload: { ok: false, error: `Cannot move ${current[idx].name} further ${dir}.` },
+              };
+            }
+            const nextList = [...current];
+            const [moved] = nextList.splice(idx, 1);
+            nextList.splice(swapIdx, 0, moved);
+            sceneDispatch({ type: 'SET_SCENE_EFFECTS', payload: { sceneId: targetScene.id, selectedEffects: nextList } });
+            undoActions.push(() =>
+              sceneDispatch({ type: 'SET_SCENE_EFFECTS', payload: { sceneId: targetScene.id, selectedEffects: current } })
+            );
+            return {
+              summary: `Moved ${moved.name} ${dir} in ${targetScene.name}`,
+              payload: { ok: true, preset: targetScene.name, selectedEffects: nextList },
+            };
+          }
+
+          if (action === 'adjust') {
+            const prev = current[idx];
+            const updated = {
+              ...prev,
+              size: typeof args.size === 'number' ? Math.max(0.2, Math.min(2.0, args.size)) : prev.size,
+              x: typeof args.x === 'number' ? Math.max(-0.45, Math.min(0.45, args.x)) : prev.x,
+              y: typeof args.y === 'number' ? Math.max(-0.45, Math.min(0.45, args.y)) : prev.y,
+              strength: typeof args.strength === 'number' ? Math.max(0, Math.min(100, args.strength)) : prev.strength,
+              enabled: typeof args.enabled === 'boolean' ? args.enabled : prev.enabled,
+            };
+            const nextList = current.map((item, i) => (i === idx ? updated : item));
+            sceneDispatch({ type: 'SET_SCENE_EFFECTS', payload: { sceneId: targetScene.id, selectedEffects: nextList } });
+            undoActions.push(() =>
+              sceneDispatch({ type: 'SET_SCENE_EFFECTS', payload: { sceneId: targetScene.id, selectedEffects: current } })
+            );
+            return {
+              summary: `Adjusted ${updated.name} on ${targetScene.name}`,
+              payload: { ok: true, preset: targetScene.name, adjusted: updated, selectedEffects: nextList },
+            };
+          }
+
+          return { summary: `Unknown action: ${action}`, payload: { ok: false, error: `Unsupported action "${action}".` } };
         }
 
         case 'generate_image': {

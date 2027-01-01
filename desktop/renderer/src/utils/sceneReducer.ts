@@ -1,4 +1,4 @@
-import type { Scene, SceneSource, AppState } from '../../../../shared/types';
+import type { Scene, SceneSource, AppState, SelectedMagicEffect } from '../../../../shared/types';
 import { v4 as uuidv4 } from 'uuid';
 
 export type SceneAction =
@@ -7,6 +7,8 @@ export type SceneAction =
   | { type: 'SELECT_SCENE'; payload: { id: string } }
   | { type: 'DELETE_SCENE'; payload: { id: string } }
   | { type: 'RENAME_SCENE'; payload: { id: string; name: string } }
+  | { type: 'SET_SCENE_EFFECTS'; payload: { sceneId: string; selectedEffects: SelectedMagicEffect[] } }
+  | { type: 'BRING_EFFECT_TO_FRONT'; payload: { sceneId: string; instanceId: string } }
   | { type: 'ADD_SOURCE'; payload: { sceneId: string; source: SceneSource } }
   | { type: 'UPDATE_SOURCE'; payload: { sceneId: string; sourceId: string; updates: Partial<SceneSource> } }
   | { type: 'REMOVE_SOURCE'; payload: { sceneId: string; sourceId: string } }
@@ -70,6 +72,26 @@ export const sceneReducer = (state: AppState, action: SceneAction): AppState => 
       return {
         ...state,
         scenes: state.scenes.map((s) => (s.id === action.payload.id ? { ...s, name: action.payload.name } : s)),
+      };
+
+    case 'SET_SCENE_EFFECTS':
+      return {
+        ...state,
+        scenes: state.scenes.map((s) =>
+          s.id === action.payload.sceneId ? { ...s, selectedEffects: action.payload.selectedEffects } : s
+        ),
+      };
+
+    case 'BRING_EFFECT_TO_FRONT':
+      return {
+        ...state,
+        scenes: state.scenes.map((s) => {
+          if (s.id !== action.payload.sceneId || !s.selectedEffects) return s;
+          const target = s.selectedEffects.find((ef) => ef.instanceId === action.payload.instanceId);
+          if (!target) return s;
+          const rest = s.selectedEffects.filter((ef) => ef.instanceId !== action.payload.instanceId);
+          return { ...s, selectedEffects: [...rest, target] };
+        }),
       };
 
     case 'ADD_SOURCE':

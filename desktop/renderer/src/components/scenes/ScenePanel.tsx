@@ -70,7 +70,9 @@ export const ScenePanel = () => {
       >
         {state.scenes.map((scene, index) => {
           const isActive = activeScene?.id === scene.id;
-          const hasVisibleLayer = scene.sources.some((s) => s.visible);
+          const hasVisibleLayer =
+            scene.sources.some((s) => s.visible) ||
+            Boolean(scene.selectedEffects?.some((e) => e.enabled));
 
           return (
             <div

@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { PanelContainer, PanelSection } from '../ui/PanelComponents';
-import { X, ChevronDown, GripVertical, Plus, Check /*, Edit2 */ } from 'lucide-react';
+import { X, ChevronDown, Plus, Check /*, Edit2 */ } from 'lucide-react';
 import { useScenes } from '../../context/SceneContext';
 import { useLanguage } from '../../context/LanguageContext';
 import type { LowerThirdSource } from '../../../../../shared/types';
@@ -106,7 +106,6 @@ export const LowerThirdsPanel = () => {
                 {/* Card Header */}
                 <div className="flex items-center justify-between px-2.5 py-2 border-b border-slate-100 dark:border-[#2A2D34]">
                   <div className="flex items-center gap-1 min-w-0">
-                    <GripVertical className="w-3 h-3 text-slate-300 dark:text-slate-600 shrink-0" />
                     <span className="text-slate-800 dark:text-slate-100 text-[11px] font-semibold truncate">
                       {displayLabel}
                     </span>

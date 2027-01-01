@@ -220,12 +220,49 @@ export interface TimeSource extends BaseSource {
 export type SceneSource = CameraSource | ScreenSource | ImageSource | TextSource | PdfSource | PowerPointSource | YouTubeSource | WebSource | LowerThirdSource | TimeSource | DrawSource | BlurSource;
 
 // --------------------------------------------------------
+// MAGIC EFFECTS
+// --------------------------------------------------------
+export interface SelectedMagicEffect {
+  instanceId: string;
+  effectId: string;
+  name: string;
+  folder: string;
+  enabled: boolean;
+  size: number;     // 0.1 .. 2.0 (default 1.0)
+  x: number;        // -0.5 .. 0.5 normalized offset (default 0)
+  y: number;        // -0.5 .. 0.5 normalized offset (default 0)
+  strength: number; // 0 .. 100 (default 80)
+  rotation?: number; // degrees (default 0)
+  flipX?: boolean;   // horizontal mirror (default false)
+}
+
+export interface CustomMagicEffect {
+  id: string;
+  name: string;
+  folder: string;
+  kind: 'image' | 'badge';
+  filePath?: string;
+  ext?: string;
+  dataUrl?: string;
+  badgeText?: string;
+  badgeColor?: string;
+  createdAt: number;
+}
+
+export interface MagicEffectsLibraryState {
+  favorites: string[];
+  customFolders: string[];
+  customEffects: CustomMagicEffect[];
+}
+
+// --------------------------------------------------------
 // SCENES
 // --------------------------------------------------------
 export interface Scene {
   id: string;
   name: string;
   sources: SceneSource[];
+  selectedEffects?: SelectedMagicEffect[];
 }
 
 export interface AppState {
@@ -264,6 +301,9 @@ declare global {
       selectDocumentFile: () => Promise<string | null>;
       readImageFile: (filePath: string) => Promise<string | null>; // Returns base64 or object URL for local images
       readDocumentFile: (filePath: string) => Promise<string | null>; // Returns base64 buffer string
+      loadMagicEffects?: () => Promise<MagicEffectsLibraryState>;
+      saveMagicEffects?: (state: MagicEffectsLibraryState) => Promise<{ ok: boolean; error?: string }>;
+      importMagicEffectFiles?: (targetFolder?: string) => Promise<{ canceled: boolean; effects: CustomMagicEffect[] }>;
       
       selectPowerPointFile: () => Promise<string | null>;
       startPowerPoint: (sourceId: string, filePath: string) => Promise<string | null>;

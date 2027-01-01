@@ -523,4 +523,37 @@ export const STUDIO_AI_TOOLS: AiToolDeclaration[] = [
       required: ['filePath'],
     },
   },
+  {
+    type: 'function',
+    name: 'control_magic_effects',
+    description: 'List available or applied Magic Effects, apply an effect to a preset, adjust its size/position/strength, reorder it, remove it, or mark/unmark it as a favourite. Never falls back to another preset if presetNameOrId does not exist.',
+    parameters: {
+      type: 'object',
+      properties: {
+        action: {
+          type: 'string',
+          enum: ['list', 'apply', 'adjust', 'remove', 'reorder', 'favourite', 'unfavourite'],
+        },
+        effectNameOrId: {
+          type: 'string',
+          description: 'Effect name or ID (e.g. "Neon Frame", "Warm Sunset", "Fire Flame", "Live Radar Pulse", "Pixelate").',
+        },
+        folder: {
+          type: 'string',
+          description: 'Optional folder filter when action is "list" (e.g. "Borders", "Overlays", "Filters", "Distortions", "Emojis", "GIFS").',
+        },
+        presetNameOrId: {
+          type: 'string',
+          description: 'Target preset name, number (e.g. "1" or "Preset 1"), or ID. Omit for active preset.',
+        },
+        size: { type: 'number', description: 'Effect size multiplier (0.2 to 2.0).' },
+        x: { type: 'number', description: 'Horizontal offset (-0.45 to 0.45).' },
+        y: { type: 'number', description: 'Vertical offset (-0.45 to 0.45).' },
+        strength: { type: 'number', description: 'Effect strength/opacity (0 to 100).' },
+        enabled: { type: 'boolean', description: 'Enable or disable the selected effect.' },
+        direction: { type: 'string', enum: ['up', 'down'], description: 'Reorder direction when action is "reorder".' },
+      },
+      required: ['action'],
+    },
+  },
 ];

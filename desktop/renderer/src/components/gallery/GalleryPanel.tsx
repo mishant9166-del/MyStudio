@@ -1,8 +1,161 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { PanelContainer } from '../ui/PanelComponents';
-import { Copy, MonitorPlay, Image as ImageIcon, Search, Plus, Equal, LayoutGrid, Aperture, X, Trash2, Check, ChevronLeft, ChevronRight, Play } from 'lucide-react';
+import { CreateFolderCard, PanelContainer } from '../ui/PanelComponents';
+import { Copy, MonitorPlay, Image as ImageIcon, Search, Plus, FolderPlus, Equal, LayoutGrid, Aperture, X, Trash2, Check, ChevronLeft, ChevronRight, Play, Pause, Volume2, VolumeX, Maximize } from 'lucide-react';
 import { useLanguage } from '../../context/LanguageContext';
+
+const PLAYBACK_SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2] as const;
+
+const formatPlayerTime = (seconds: number): string => {
+  if (!Number.isFinite(seconds) || seconds < 0) return '0:00';
+  const total = Math.floor(seconds);
+  const mins = Math.floor(total / 60);
+  const secs = total % 60;
+  return `${mins}:${secs.toString().padStart(2, '0')}`;
+};
+
+const ViewerVideoPlayer: React.FC<{ src: string }> = ({ src }) => {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const [playing, setPlaying] = useState(true);
+  const [muted, setMuted] = useState(false);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [duration, setDuration] = useState(0);
+  const [playbackRate, setPlaybackRate] = useState(1);
+  const [showSpeedMenu, setShowSpeedMenu] = useState(false);
+
+  useEffect(() => {
+    setPlaying(true);
+    setCurrentTime(0);
+    setDuration(0);
+    setShowSpeedMenu(false);
+    if (videoRef.current) {
+      videoRef.current.playbackRate = playbackRate;
+    }
+  }, [src]);
+
+  const togglePlay = () => {
+    const v = videoRef.current;
+    if (!v) return;
+    if (v.paused) {
+      void v.play();
+    } else {
+      v.pause();
+    }
+  };
+
+  const toggleMute = () => {
+    const v = videoRef.current;
+    if (!v) return;
+    v.muted = !v.muted;
+    setMuted(v.muted);
+  };
+
+  const handleSpeedSelect = (rate: number) => {
+    setPlaybackRate(rate);
+    if (videoRef.current) {
+      videoRef.current.playbackRate = rate;
+    }
+    setShowSpeedMenu(false);
+  };
+
+  const toggleFullscreen = () => {
+    if (document.fullscreenElement) {
+      void document.exitFullscreen();
+    } else {
+      void containerRef.current?.requestFullscreen?.();
+    }
+  };
+
+  return (
+    <div ref={containerRef} className="relative w-full h-full flex items-center justify-center bg-black select-none">
+      <video
+        ref={videoRef}
+        src={src}
+        autoPlay
+        disablePictureInPicture
+        onClick={togglePlay}
+        onPlay={() => setPlaying(true)}
+        onPause={() => setPlaying(false)}
+        onEnded={() => setPlaying(false)}
+        onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
+        onLoadedMetadata={(e) => {
+          setDuration(e.currentTarget.duration || 0);
+          e.currentTarget.playbackRate = playbackRate;
+        }}
+        className="w-full h-full object-contain outline-none cursor-pointer"
+      />
+      <div className="absolute bottom-0 left-0 right-0 bg-gradient-to-t from-black/85 via-black/45 to-transparent px-3 pt-6 pb-2.5 flex items-center gap-2.5 text-white z-40">
+        <button
+          type="button"
+          onClick={togglePlay}
+          className="p-1 rounded hover:bg-white/15 transition-colors cursor-pointer"
+          aria-label={playing ? 'Pause' : 'Play'}
+        >
+          {playing ? <Pause className="w-4 h-4 fill-white" /> : <Play className="w-4 h-4 fill-white" />}
+        </button>
+        <span className="text-[11px] font-medium tabular-nums text-white/90 whitespace-nowrap">
+          {formatPlayerTime(currentTime)} / {formatPlayerTime(duration)}
+        </span>
+        <input
+          type="range"
+          min={0}
+          max={duration || 0}
+          step={0.1}
+          value={Math.min(currentTime, duration || 0)}
+          onChange={(e) => {
+            const next = Number(e.target.value);
+            setCurrentTime(next);
+            if (videoRef.current) videoRef.current.currentTime = next;
+          }}
+          className="flex-1 h-1 accent-white cursor-pointer"
+        />
+        <button
+          type="button"
+          onClick={toggleMute}
+          className="p-1 rounded hover:bg-white/15 transition-colors cursor-pointer"
+          aria-label={muted ? 'Unmute' : 'Mute'}
+        >
+          {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+        </button>
+        <div className="relative">
+          <button
+            type="button"
+            onClick={() => setShowSpeedMenu((v) => !v)}
+            className="px-1.5 py-0.5 rounded bg-white/15 hover:bg-white/25 text-[11px] font-semibold tabular-nums transition-colors cursor-pointer"
+            title="Playback speed"
+          >
+            {playbackRate}x
+          </button>
+          {showSpeedMenu && (
+            <div className="absolute bottom-full right-0 mb-1.5 bg-[#1E2126]/95 border border-white/15 rounded-lg py-1 shadow-xl min-w-[64px]">
+              {PLAYBACK_SPEEDS.map((rate) => (
+                <button
+                  key={rate}
+                  type="button"
+                  onClick={() => handleSpeedSelect(rate)}
+                  className={`w-full px-2.5 py-1 text-left text-[11px] font-medium hover:bg-white/15 transition-colors cursor-pointer ${
+                    playbackRate === rate ? 'text-[#00B4FF]' : 'text-white/90'
+                  }`}
+                >
+                  {rate}x
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+        <button
+          type="button"
+          onClick={toggleFullscreen}
+          className="p-1 rounded hover:bg-white/15 transition-colors cursor-pointer"
+          aria-label="Fullscreen"
+        >
+          <Maximize className="w-4 h-4" />
+        </button>
+      </div>
+    </div>
+  );
+};
 
 export const GalleryPanel = () => {
   const { t } = useLanguage();
@@ -152,10 +305,10 @@ export const GalleryPanel = () => {
   const [editName, setEditName] = useState("");
   const [videoViewerIndex, setVideoViewerIndex] = useState<number | null>(null);
 
-  const [deleteConfirm, setDeleteConfirm] = useState<{show: boolean, filePath: string, type: 'snapshot' | 'recording' | 'album'}>({show: false, filePath: '', type: 'snapshot'});
+  const [deleteConfirm, setDeleteConfirm] = useState<{show: boolean, filePath: string, type: 'snapshot' | 'recording' | 'album' | 'albumMedia'}>({show: false, filePath: '', type: 'snapshot'});
   const [skipDeleteConfirm, setSkipDeleteConfirm] = useState(() => localStorage.getItem('mystudio_skip_delete_confirm') === 'true');
 
-  const executeDelete = async (filePath: string, type: 'snapshot' | 'recording' | 'album') => {
+  const executeDelete = async (filePath: string, type: 'snapshot' | 'recording' | 'album' | 'albumMedia') => {
     if (type === 'snapshot' && (window as any).electronAPI?.deleteSnapshot) {
        await (window as any).electronAPI.deleteSnapshot(filePath);
        setSnapshots(prev => prev.filter(s => s.path !== filePath));
@@ -168,11 +321,14 @@ export const GalleryPanel = () => {
          await (window as any).electronAPI.deleteAlbum(albumName);
          setAlbums(prev => prev.filter(s => s.path !== filePath));
        }
+    } else if (type === 'albumMedia' && (window as any).electronAPI?.deleteSnapshot) {
+       await (window as any).electronAPI.deleteSnapshot(filePath);
+       setAlbumMedia(prev => prev.filter(m => m.path !== filePath));
     }
     setDeleteConfirm({ show: false, filePath: '', type: 'snapshot' });
   };
 
-  const handleDelete = (e: React.MouseEvent, filePath: string, type: 'snapshot' | 'recording' | 'album') => {
+  const handleDelete = (e: React.MouseEvent, filePath: string, type: 'snapshot' | 'recording' | 'album' | 'albumMedia') => {
     e.stopPropagation();
     if (skipDeleteConfirm) {
       executeDelete(filePath, type);
@@ -219,7 +375,8 @@ export const GalleryPanel = () => {
     setEditingMedia(null);
   };
 
-  const handleCreateAlbum = async () => {
+  const handleCreateAlbum = async (e?: React.FormEvent) => {
+    e?.preventDefault();
     if (!newAlbumName.trim()) return;
     if ((window as any).electronAPI?.createAlbum) {
       const res = await (window as any).electronAPI.createAlbum(newAlbumName.trim());
@@ -304,16 +461,16 @@ export const GalleryPanel = () => {
       <div className="flex border-b border-slate-100 relative h-10 items-center">
         {isSearching ? (
           <div className="flex w-full items-center px-3 animate-in fade-in slide-in-from-right-4 duration-200">
-             <Search className="w-[18px] h-[18px] text-[#00B4FF] mr-2" strokeWidth={2.5} />
+             <Search className="w-[16px] h-[16px] text-[#00B4FF] mr-2 shrink-0" strokeWidth={2.5} />
              <input 
                autoFocus
                type="text" 
                placeholder={t('Search')} 
                value={searchQuery}
                onChange={(e) => setSearchQuery(e.target.value)}
-               className="flex-1 text-[13px] outline-none bg-transparent placeholder-slate-400 text-slate-700" 
+               className="flex-1 min-w-0 text-[13px] outline-none bg-transparent placeholder-slate-400 text-slate-700" 
              />
-             <button onClick={() => { setIsSearching(false); setSearchQuery(''); }} className="ml-2 text-[#00B4FF] hover:text-slate-600 transition-colors">
+             <button onClick={() => { setIsSearching(false); setSearchQuery(''); }} className="ml-2 text-[#00B4FF] hover:text-slate-600 transition-colors shrink-0">
                <X className="w-4 h-4" strokeWidth={3} />
              </button>
           </div>
@@ -332,26 +489,26 @@ export const GalleryPanel = () => {
                 onClick={() => setActiveTab('albums')}
                 className={`w-12 h-10 flex items-center justify-center relative z-10 transition-colors ${activeTab === 'albums' ? 'text-white' : 'text-[#88a8ba] hover:text-slate-600'}`}
               >
-                <Copy className="w-[18px] h-[18px]" strokeWidth={2} />
+                <Copy className="w-[14px] h-[14px]" strokeWidth={2} />
               </button>
               <button 
                 onClick={() => setActiveTab('recordings')}
                 className={`w-12 h-10 flex items-center justify-center relative z-10 transition-colors ${activeTab === 'recordings' ? 'text-white' : 'text-[#88a8ba] hover:text-slate-600'}`}
               >
-                <MonitorPlay className="w-[18px] h-[18px]" strokeWidth={2} />
+                <MonitorPlay className="w-[14px] h-[14px]" strokeWidth={2} />
               </button>
               <button 
                 onClick={() => setActiveTab('snapshots')}
                 className={`w-12 h-10 flex items-center justify-center relative z-10 transition-colors ${activeTab === 'snapshots' ? 'text-white' : 'text-[#88a8ba] hover:text-slate-600'}`}
               >
-                <ImageIcon className="w-[18px] h-[18px]" strokeWidth={2} />
+                <ImageIcon className="w-[14px] h-[14px]" strokeWidth={2} />
               </button>
             </div>
             
             {/* Search pushed to right */}
             <div className="ml-auto flex h-10">
               <button onClick={() => setIsSearching(true)} className="w-12 h-10 flex items-center justify-center text-[#88a8ba] hover:text-slate-600 transition-colors">
-                <Search className="w-5 h-5" strokeWidth={2.5} />
+                <Search className="w-[14px] h-[14px]" strokeWidth={2.5} />
               </button>
             </div>
           </>
@@ -368,8 +525,8 @@ export const GalleryPanel = () => {
             <div className="flex items-center justify-between px-3 py-2 mt-1">
               <h2 className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">{t('ALBUMS')}</h2>
               <div className="flex items-center space-x-2.5 text-slate-400">
-                <button onClick={() => setShowCreateAlbum(true)} className="hover:text-slate-600 transition-colors" title={t('Create New Album')}>
-                  <Plus className="w-[14px] h-[14px]" strokeWidth={2.5} />
+                <button onClick={() => setShowCreateAlbum((v) => !v)} className="hover:text-slate-600 transition-colors cursor-pointer" title={t('Create New Album')}>
+                  <FolderPlus className="w-3.5 h-3.5" />
                 </button>
                 <button 
                   onClick={() => setViewMode('list')}
@@ -385,6 +542,22 @@ export const GalleryPanel = () => {
                 </button>
               </div>
             </div>
+
+            {showCreateAlbum && (
+              <CreateFolderCard
+                title={t('New folder')}
+                name={newAlbumName}
+                onNameChange={setNewAlbumName}
+                namePlaceholder={t('Folder name...')}
+                onSubmit={handleCreateAlbum}
+                onCancel={() => {
+                  setShowCreateAlbum(false);
+                  setNewAlbumName("");
+                }}
+                cancelLabel={t('Cancel')}
+                submitLabel={t('Create')}
+              />
+            )}
 
             <div className={`px-3 mt-1 pb-4 ${viewMode === 'grid' ? 'grid grid-cols-2 gap-2' : 'flex flex-col space-y-3'}`}>
               <div 
@@ -470,9 +643,15 @@ export const GalleryPanel = () => {
           return (
             <>
               <div className="flex items-center justify-between px-3 py-2 mt-1 border-b border-slate-100">
-              <div className="flex items-center space-x-2">
-                <button onClick={() => setActiveAlbum(null)} className="text-slate-400 hover:text-slate-600 transition-colors">
-                  <ChevronLeft className="w-[18px] h-[18px]" strokeWidth={2.5} />
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  title={t('Back to folders')}
+                  aria-label={t('Back to folders')}
+                  onClick={() => setActiveAlbum(null)}
+                  className="-ml-1 p-0.5 rounded text-slate-400 hover:text-slate-600 transition-colors cursor-pointer"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" />
                 </button>
                 <h2 className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">{activeAlbum}</h2>
               </div>
@@ -516,6 +695,16 @@ export const GalleryPanel = () => {
                           isVideo ? <MonitorPlay className="w-8 h-8 text-[#88a8ba] group-hover:scale-110 transition-transform" strokeWidth={1.5} /> : <ImageIcon className="w-6 h-6 text-slate-500 animate-pulse" />
                         )}
 
+                        {/* Delete Button Overlay */}
+                        <button
+                          type="button"
+                          onClick={(e) => handleDelete(e, media.path, 'albumMedia')}
+                          className="absolute top-1 right-1 w-5 h-5 bg-black/60 rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity hover:bg-red-500/80 cursor-pointer"
+                          title={t('Delete media')}
+                        >
+                          <X className="w-3.5 h-3.5 text-white" strokeWidth={2.5} />
+                        </button>
+
                         {isVideo && media.duration && (
                           <div className="absolute bottom-1 right-1 bg-black/70 rounded-full flex items-center justify-center px-1.5 py-0.5 shadow-sm">
                             <Play className="w-2.5 h-2.5 text-white mr-1 fill-white" strokeWidth={1} />
@@ -547,7 +736,18 @@ export const GalleryPanel = () => {
           return (
             <>
               <div className="flex items-center justify-between px-3 py-2 mt-1">
-              <h2 className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">{t('MY RECORDINGS')}</h2>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  title={t('Back to folders')}
+                  aria-label={t('Back to folders')}
+                  onClick={() => { setActiveAlbum(null); setActiveTab('albums'); }}
+                  className="-ml-1 p-0.5 rounded text-slate-400 hover:text-slate-600 transition-colors cursor-pointer"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                </button>
+                <h2 className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">{t('MY RECORDINGS')}</h2>
+              </div>
               <div className="flex items-center space-x-2.5 text-slate-400">
                 <button 
                   onClick={() => setViewMode('list')}
@@ -640,7 +840,18 @@ export const GalleryPanel = () => {
           return (
             <>
               <div className="flex items-center justify-between px-3 py-2 mt-1">
-              <h2 className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">{t('MY SNAPSHOTS')}</h2>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  title={t('Back to folders')}
+                  aria-label={t('Back to folders')}
+                  onClick={() => { setActiveAlbum(null); setActiveTab('albums'); }}
+                  className="-ml-1 p-0.5 rounded text-slate-400 hover:text-slate-600 transition-colors cursor-pointer"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                </button>
+                <h2 className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">{t('MY SNAPSHOTS')}</h2>
+              </div>
               <div className="flex items-center space-x-2.5 text-slate-400">
                 <button 
                   onClick={() => setViewMode('list')}
@@ -726,52 +937,73 @@ export const GalleryPanel = () => {
       </div>
 
       {/* Delete Confirmation Modal */}
-      {deleteConfirm.show && (
-        <div className="absolute inset-0 bg-slate-900/20 z-[50] flex items-center justify-center p-4">
-          <div className="bg-white w-full max-w-[280px] rounded-xl shadow-2xl overflow-hidden animate-in fade-in zoom-in duration-200">
-            <div className="p-4">
-              <h3 className="text-sm font-bold text-slate-800 mb-2 flex items-center">
-                <Trash2 className="w-4 h-4 mr-2 text-red-500" />
-                {t('Delete Snapshot')}
+      {deleteConfirm.show && createPortal(
+        <div
+          className="fixed inset-0 bg-slate-900/40 backdrop-blur-[1px] z-[999999] flex items-center justify-center p-4 animate-in fade-in duration-150"
+          onClick={() => setDeleteConfirm({ show: false, filePath: '', type: 'snapshot' })}
+        >
+          <div
+            className="bg-white dark:bg-[#1E2126] border border-slate-200 dark:border-[#2F333B] w-full max-w-[340px] rounded-xl shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="p-5">
+              <h3 className="text-[14px] font-bold text-slate-800 dark:text-slate-100 mb-2 flex items-center gap-2">
+                <Trash2 className="w-4 h-4 text-red-500 shrink-0" />
+                <span>
+                  {deleteConfirm.type === 'recording'
+                    ? t('Delete Recording')
+                    : (deleteConfirm.type === 'album' || deleteConfirm.type === 'albumMedia')
+                      ? t('Delete Media')
+                      : t('Delete Snapshot')}
+                </span>
               </h3>
-              <p className="text-xs text-slate-500 mb-4">
-                {t('Are you sure you want to permanently delete this snapshot? This action cannot be undone.')}
+              <p className="text-[12px] leading-relaxed text-slate-500 dark:text-slate-400 mb-4">
+                {deleteConfirm.type === 'recording'
+                  ? t('Are you sure you want to permanently delete this recording? This action cannot be undone.')
+                  : (deleteConfirm.type === 'album' || deleteConfirm.type === 'albumMedia')
+                    ? t('Are you sure you want to permanently delete this item? This action cannot be undone.')
+                    : t('Are you sure you want to permanently delete this snapshot? This action cannot be undone.')}
               </p>
-              
-              <label className="flex items-center space-x-2 mb-5 cursor-pointer group w-fit">
-                <div className={`w-4 h-4 rounded-[4px] border flex items-center justify-center transition-colors ${skipDeleteConfirm ? 'bg-[#00B4FF] border-[#00B4FF]' : 'border-slate-300 bg-white group-hover:border-slate-400'}`}>
-                   <input 
-                     type="checkbox" 
-                     checked={skipDeleteConfirm}
-                     className="opacity-0 absolute w-0 h-0"
-                     onChange={(e) => {
-                       const val = e.target.checked;
-                       setSkipDeleteConfirm(val);
-                       localStorage.setItem('mystudio_skip_delete_confirm', val.toString());
-                     }}
-                   />
-                   {skipDeleteConfirm && <Check className="w-3 h-3 text-white" strokeWidth={3} />}
+
+              <label className="flex items-center gap-2 mb-5 cursor-pointer group w-fit">
+                <div className={`w-4 h-4 rounded-[4px] border shrink-0 flex items-center justify-center transition-colors ${skipDeleteConfirm ? 'bg-[#00B4FF] border-[#00B4FF]' : 'border-slate-300 dark:border-[#3A3F48] bg-white dark:bg-[#272B31] group-hover:border-slate-400'}`}>
+                  <input
+                    type="checkbox"
+                    checked={skipDeleteConfirm}
+                    className="opacity-0 absolute w-0 h-0"
+                    onChange={(e) => {
+                      const val = e.target.checked;
+                      setSkipDeleteConfirm(val);
+                      localStorage.setItem('mystudio_skip_delete_confirm', val.toString());
+                    }}
+                  />
+                  {skipDeleteConfirm && <Check className="w-3 h-3 text-white" strokeWidth={3} />}
                 </div>
-                <span className="text-[11px] text-slate-500 select-none group-hover:text-slate-700 transition-colors">{t("Don't show this warning again")}</span>
+                <span className="text-[11.5px] text-slate-500 dark:text-slate-400 select-none group-hover:text-slate-700 dark:group-hover:text-slate-200 transition-colors">
+                  {t("Don't show this warning again")}
+                </span>
               </label>
-              
-              <div className="flex items-center justify-end space-x-2">
-                <button 
+
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
                   onClick={() => setDeleteConfirm({ show: false, filePath: '', type: 'snapshot' })}
-                  className="px-4 py-1.5 rounded-lg text-[11px] font-semibold text-slate-600 hover:bg-slate-100 transition-colors"
+                  className="px-4 py-1.5 rounded-lg text-[12px] font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#2A2E35] transition-colors cursor-pointer"
                 >
                   {t('Cancel')}
                 </button>
-                <button 
+                <button
+                  type="button"
                   onClick={() => executeDelete(deleteConfirm.filePath, deleteConfirm.type)}
-                  className="px-4 py-1.5 rounded-lg text-[11px] font-semibold bg-red-500 text-white hover:bg-red-600 transition-colors shadow-sm shadow-red-500/30"
+                  className="px-4 py-1.5 rounded-lg text-[12px] font-semibold bg-red-500 text-white hover:bg-red-600 transition-colors shadow-sm shadow-red-500/30 cursor-pointer"
                 >
                   {t('Delete')}
                 </button>
               </div>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* Universal Media Viewer Modal (portaled to document.body so it stays centered over the whole window, never trapped inside the left sidebar) */}
@@ -850,14 +1082,7 @@ export const GalleryPanel = () => {
                      />
                    );
                  } else {
-                   return (
-                     <video 
-                        src={toFileUrl(path)} 
-                        controls
-                        autoPlay
-                        className="w-full h-full outline-none"
-                     />
-                   );
+                   return <ViewerVideoPlayer src={toFileUrl(path)} />;
                  }
                })()}
             </div>
@@ -870,49 +1095,6 @@ export const GalleryPanel = () => {
                 <ChevronRight className="w-6 h-6" />
               </button>
             )}
-          </div>
-        </div>,
-        document.body
-      )}
-
-      {/* Create New Album Modal */}
-      {showCreateAlbum && createPortal(
-        <div className="fixed inset-0 z-[999999] flex items-center justify-center bg-slate-900/40 p-4 animate-in fade-in duration-200">
-          <div className="bg-white w-full max-w-[300px] rounded-xl shadow-2xl overflow-hidden">
-            <div className="p-5 flex flex-col">
-              <div className="flex items-center mb-4">
-                <button onClick={() => setShowCreateAlbum(false)} className="mr-2 text-slate-400 hover:text-slate-600 transition-colors">
-                  <ChevronLeft className="w-5 h-5" />
-                </button>
-                <h3 className="text-sm font-bold text-slate-700 uppercase tracking-wide">{t('Create New Album')}</h3>
-              </div>
-              <div className="mb-4 flex flex-col">
-                <label className="text-[11px] font-semibold text-slate-500 mb-1">{t('Title')}</label>
-                <input 
-                  type="text" 
-                  placeholder={t('Enter Album Name')} 
-                  value={newAlbumName}
-                  onChange={(e) => setNewAlbumName(e.target.value)}
-                  onKeyDown={(e) => e.key === 'Enter' && handleCreateAlbum()}
-                  autoFocus
-                  className="w-full text-sm border border-slate-200 rounded-md px-3 py-2 outline-none focus:border-[#00B4FF] transition-colors"
-                />
-              </div>
-              <div className="flex items-center space-x-3 w-full">
-                <button 
-                  onClick={() => setShowCreateAlbum(false)}
-                  className="flex-1 py-2 rounded-lg text-xs font-semibold bg-[#f0f9ff] text-[#2d698e] hover:bg-[#e1f4ff] transition-colors"
-                >
-                  {t('Cancel')}
-                </button>
-                <button 
-                  onClick={handleCreateAlbum}
-                  className="flex-1 py-2 rounded-lg text-xs font-semibold bg-[#80d8ff] text-white hover:bg-[#40c4ff] transition-colors"
-                >
-                  {t('Create')}
-                </button>
-              </div>
-            </div>
           </div>
         </div>,
         document.body
