@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useReducer, useRef } from 'react';
+import React, { createContext, useContext, useEffect, useReducer, useRef, useState } from 'react';
 import type { AudioDevice, AudioSource, AudioSourceType, PlaylistItem } from '../../../../shared/types';
 import { audioEngine } from '../services/audioEngine';
 import { getStartupAudioMonitoring } from '../utils/audioDefaults';
@@ -415,6 +415,7 @@ const AudioContext = createContext<{
 
 export const AudioProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [state, dispatch] = useReducer(audioReducer, initialState, loadAudioInitialState);
+  const [deviceNotice, setDeviceNotice] = useState<string | null>(null);
   const stateRef = useRef(state);
   stateRef.current = state;
 
@@ -450,7 +451,12 @@ export const AudioProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
     // 2. Listen for audio engine track disconnects (unplugged or Bluetooth disconnected)
     audioEngine.onDeviceDisconnected((sourceId: string) => {
-      console.log(`[AudioContext] audioEngine reported device disconnected for source: ${sourceId}`);
+      const removed = stateRef.current.sources.find(s => s.id === sourceId);
+      const label = removed?.name || 'Audio device';
+      const message = `${label} was disconnected. Check the cable or reconnect it in Audio settings.`;
+      console.warn(`[AudioContext] ${message}`);
+      setDeviceNotice(message);
+      window.dispatchEvent(new CustomEvent('mystudio-device-error', { detail: { sourceId, message } }));
       dispatch({ type: 'REMOVE_SOURCE', payload: { sourceId } });
     });
 
@@ -470,9 +476,6 @@ export const AudioProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     };
 
     refreshDevices();
-
-    // Periodic check to detect device disconnections/connections seamlessly
-    const intervalId = setInterval(refreshDevices, 2000);
 
     if (navigator.mediaDevices && navigator.mediaDevices.addEventListener) {
       navigator.mediaDevices.addEventListener('devicechange', refreshDevices);
@@ -496,7 +499,6 @@ export const AudioProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     });
 
     return () => {
-      clearInterval(intervalId);
       window.removeEventListener('focus', refreshDevices);
       if (navigator.mediaDevices && navigator.mediaDevices.removeEventListener) {
         navigator.mediaDevices.removeEventListener('devicechange', refreshDevices);
@@ -507,6 +509,22 @@ export const AudioProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   return (
     <AudioContext.Provider value={{ state, dispatch }}>
       {children}
+      {deviceNotice && (
+        <div
+          role="alert"
+          data-testid="audio-device-disconnect-alert"
+          className="fixed bottom-14 right-4 z-[9999] max-w-sm rounded-lg border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/90 text-amber-900 dark:text-amber-100 shadow-lg px-3 py-2 text-xs flex items-start gap-2"
+        >
+          <span className="flex-1 leading-snug break-words">{deviceNotice}</span>
+          <button
+            type="button"
+            onClick={() => setDeviceNotice(null)}
+            className="shrink-0 font-semibold underline cursor-pointer"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
     </AudioContext.Provider>
   );
 };

@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useScenes } from '../../context/SceneContext';
+import { useRecording } from '../../context/RecordingContext';
+import { useStreaming } from '../../context/StreamingContext';
+import { useVirtualCamera } from '../../context/VirtualCameraContext';
 import { resolveCameraDevice, isPermissionError, getFileBaseName, type SourceStatusInfo } from '../../utils/sourceRecovery';
 import { TvStaticCanvas } from '../common/TvStaticCanvas';
 import { acquireCameraThumbnailVideo } from '../../utils/thumbnailStreamPool';
@@ -38,6 +41,7 @@ import { audioEngine } from '../../services/audioEngine';
 interface Props {
   selectedSourceId: string | null;
   onSelectSource: (id: string | null) => void;
+  isVisible?: boolean;
 }
 
 // Cached animated TV static frames so pure black elements remain visible on empty canvas
@@ -188,8 +192,12 @@ const formatVideoTime = (sec: number) => {
 
 // The canvas will now dynamically resize to its physical container dimensions
 
-export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
+export const PreviewArea = ({ selectedSourceId, onSelectSource, isVisible = true }: Props) => {
   const { state: sceneState, activeScene, dispatch } = useScenes();
+  const { isRecording } = useRecording();
+  const { isStreaming } = useStreaming();
+  const { isVCamActive } = useVirtualCamera();
+  const shouldKeepPreviewRunning = isVisible || isRecording || isStreaming || isVCamActive;
   const { t } = useLanguage();
   const { state: timeState, getTimeStateForScene, setClockPos, setStopwatchPos, setTimerPos } = useTime();
   const sceneStateRef = useRef(sceneState);
@@ -198,6 +206,7 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
   getTimeStateForSceneRef.current = getTimeStateForScene;
   const lastThumbRenderMsRef = useRef(0);
   const lastThumbTickRef = useRef(0);
+  const thumbCanvasMapRef = useRef<Map<string, HTMLCanvasElement>>(new Map());
   const timeStateRef = useRef(timeState);
   useEffect(() => {
     timeStateRef.current = timeState;
@@ -2313,14 +2322,33 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
       if (now - lastThumbTickRef.current >= thumbInterval) {
         lastThumbTickRef.current = now;
         const tStart = performance.now();
-        for (const scene of sceneStateRef.current.scenes) {
-          const thumbCanvas = document.querySelector<HTMLCanvasElement>(`canvas[data-preset-canvas="${scene.id}"]`);
-          if (!thumbCanvas) continue;
-          const thumbCtx = thumbCanvas.getContext('2d');
-          if (!thumbCtx) continue;
-          if (thumbCanvas.width !== 320) thumbCanvas.width = 320;
-          if (thumbCanvas.height !== 180) thumbCanvas.height = 180;
-          renderSceneToContext(scene, thumbCtx, 320, 180, dt, now, true);
+        const thumbMap = thumbCanvasMapRef.current;
+        const activeIds = new Set(sceneStateRef.current.scenes.map(s => s.id));
+        for (const cachedId of Array.from(thumbMap.keys())) {
+          const el = thumbMap.get(cachedId);
+          if (!activeIds.has(cachedId) || !el || !el.isConnected) {
+            thumbMap.delete(cachedId);
+          }
+        }
+        const shouldScanDom = thumbMap.size > 0 || Boolean(document.querySelector('canvas[data-preset-canvas]'));
+        if (shouldScanDom) {
+          for (const scene of sceneStateRef.current.scenes) {
+            let thumbCanvas = thumbMap.get(scene.id) ?? null;
+            if (!thumbCanvas || !thumbCanvas.isConnected) {
+              thumbCanvas = document.querySelector<HTMLCanvasElement>(`canvas[data-preset-canvas="${scene.id}"]`);
+              if (thumbCanvas) {
+                thumbMap.set(scene.id, thumbCanvas);
+              } else {
+                thumbMap.delete(scene.id);
+                continue;
+              }
+            }
+            const thumbCtx = thumbCanvas.getContext('2d');
+            if (!thumbCtx) continue;
+            if (thumbCanvas.width !== 320) thumbCanvas.width = 320;
+            if (thumbCanvas.height !== 180) thumbCanvas.height = 180;
+            renderSceneToContext(scene, thumbCtx, 320, 180, dt, now, true);
+          }
         }
         lastThumbRenderMsRef.current = performance.now() - tStart;
       }
@@ -2350,6 +2378,11 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
     document.addEventListener('visibilitychange', syncBackgroundTicker);
     syncBackgroundTicker();
 
+    if (!shouldKeepPreviewRunning) return;
+
+    // Immediately redraw preset thumbnails on resume
+    lastThumbTickRef.current = 0;
+
     animationId = requestAnimationFrame(rafLoop);
     return () => {
       cancelAnimationFrame(animationId);
@@ -2358,7 +2391,7 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
       window.removeEventListener('mystudio-window-visibility', syncBackgroundTicker);
       document.removeEventListener('visibilitychange', syncBackgroundTicker);
     };
-  }, [activeScene, selectedSourceId]);
+  }, [activeScene, selectedSourceId, shouldKeepPreviewRunning]);
 
   // 3. Mouse Interactions (Drag & Resize)
   const getLogicalMousePos = (e: React.MouseEvent | React.WheelEvent) => {

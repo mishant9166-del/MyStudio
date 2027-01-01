@@ -513,7 +513,7 @@ function App() {
                         setIsSettingsModalOpen(true);
                       }}
                     />}
-                    preview={<PreviewArea selectedSourceId={selectedSourceId} onSelectSource={setSelectedSourceId} />}
+                    preview={<PreviewArea selectedSourceId={selectedSourceId} onSelectSource={setSelectedSourceId} isVisible={appMode === 'studio'} />}
                     controls={<Controls
                       onOpenSettings={() => {
                         setSettingsTab('general');
