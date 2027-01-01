@@ -1,8 +1,9 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { useScenes } from '../../context/SceneContext';
 import { useLanguage } from '../../context/LanguageContext';
-import type { SceneSource, CameraDevice, DisplayDevice } from '../../../../../shared/types';
+import type { Crop, LayoutSlot, SceneSource, CameraDevice, DisplayDevice, Transform } from '../../../../../shared/types';
+import { computeSplitScreenLayout, type SplitScreenLayoutType } from '../../utils/splitScreen';
 import { v4 as uuidv4 } from 'uuid';
 
 import { ContextMenu } from '../ui/ContextMenu';
@@ -24,6 +25,14 @@ import {
   PlusSquare, 
   Layers, 
   Settings,
+  Trash2,
+  Undo2,
+  Columns2,
+  Rows2,
+  PictureInPicture2,
+  PanelRight,
+  LayoutGrid,
+  ArrowLeftRight,
   Type 
 } from 'lucide-react';
 
@@ -37,6 +46,7 @@ export const SourcePanel = ({ selectedSourceId, onSelectSource, onBack }: Props)
   const { dispatch, activeScene } = useScenes();
   const { t } = useLanguage();
   const [menuPos, setMenuPos] = useState<{ x: number; y: number } | null>(null);
+  const [menuVariant, setMenuVariant] = useState<'legacy' | 'preview'>('legacy');
   const [cameras, setCameras] = useState<CameraDevice[]>([]);
   const [displays, setDisplays] = useState<DisplayDevice[]>([]);
   const [windows, setWindows] = useState<Array<{ id: string; name: string }>>([]);
@@ -49,6 +59,38 @@ export const SourcePanel = ({ selectedSourceId, onSelectSource, onBack }: Props)
   const [showColorModal, setShowColorModal] = useState(false);
   const [colorInput, setColorInput] = useState('#1E293B');
   const [sourceNotice, setSourceNotice] = useState<string | null>(null);
+  const [confirmRemoveAll, setConfirmRemoveAll] = useState(false);
+  const [lastRemoved, setLastRemoved] = useState<{
+    sceneId: string;
+    label: string;
+    kind: 'remove';
+    sources: SceneSource[];
+  } | {
+    sceneId: string;
+    label: string;
+    kind: 'layout';
+    patches: Array<{ sourceId: string; transform: Transform; layoutSlot: LayoutSlot | null; crop: Crop }>;
+  } | null>(null);
+  const undoTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const onRemoveSourceById = (e: Event) => {
+      const id = (e as CustomEvent<string>).detail;
+      if (!id || !activeScene) return;
+      const target = activeScene.sources.find((s) => s.id === id);
+      if (target) {
+        removeSourcesWithUndo([target], target.name);
+      }
+    };
+    window.addEventListener('mystudio-remove-source', onRemoveSourceById);
+    return () => window.removeEventListener('mystudio-remove-source', onRemoveSourceById);
+  });
+
+  useEffect(() => {
+    return () => {
+      if (undoTimerRef.current) window.clearTimeout(undoTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     window.electronAPI.getCameras().then(setCameras).catch(() => {});
@@ -56,7 +98,8 @@ export const SourcePanel = ({ selectedSourceId, onSelectSource, onBack }: Props)
     window.electronAPI.listWindows?.().then(setWindows).catch(() => {});
 
     const handleOpenMenu = (e: Event) => {
-      const customEvent = e as CustomEvent<{ x: number, y: number }>;
+      const customEvent = e as CustomEvent<{ x: number; y: number; variant?: 'legacy' | 'preview' }>;
+      setMenuVariant(customEvent.detail?.variant === 'preview' ? 'preview' : 'legacy');
       setMenuPos({ x: customEvent.detail.x, y: customEvent.detail.y });
       window.electronAPI.listWindows?.().then(setWindows).catch(() => {});
     };
@@ -334,10 +377,103 @@ export const SourcePanel = ({ selectedSourceId, onSelectSource, onBack }: Props)
     dispatch({ type: 'UPDATE_SOURCE', payload: { sceneId: activeScene.id, sourceId: source.id, updates: { locked: !source.locked } } });
   };
 
+  const removeSourcesWithUndo = (sourcesToRemove: SceneSource[], label: string) => {
+    if (sourcesToRemove.length === 0) return;
+    const snapshots = sourcesToRemove.map((s) => JSON.parse(JSON.stringify(s)) as SceneSource);
+    const removedIds = new Set(snapshots.map((s) => s.id));
+    if (undoTimerRef.current) window.clearTimeout(undoTimerRef.current);
+    setLastRemoved({ sceneId: activeScene.id, kind: 'remove', sources: snapshots, label });
+    undoTimerRef.current = window.setTimeout(() => {
+      setLastRemoved(null);
+    }, 12000);
+    snapshots.forEach((s) => {
+      dispatch({ type: 'REMOVE_SOURCE', payload: { sceneId: activeScene.id, sourceId: s.id } });
+    });
+    if (selectedSourceId && removedIds.has(selectedSourceId)) {
+      onSelectSource(null);
+    }
+  };
+
+  const applySplitScreen = (layout: SplitScreenLayoutType, label: string) => {
+    const result = computeSplitScreenLayout(activeScene.sources, layout);
+    if (result.warnings.length > 0) {
+      setSourceNotice(result.warnings.join(' '));
+    } else {
+      setSourceNotice(null);
+    }
+    if (result.patches.length === 0) return;
+
+    const affectedIds = new Set(result.patches.map((p) => p.sourceId));
+    const prevPatches = activeScene.sources
+      .filter((s) => affectedIds.has(s.id))
+      .map((s) => ({
+        sourceId: s.id,
+        transform: { ...s.transform },
+        layoutSlot: s.layoutSlot ? { ...s.layoutSlot } : null,
+        crop: { ...s.crop },
+      }));
+
+    if (undoTimerRef.current) window.clearTimeout(undoTimerRef.current);
+    setLastRemoved({ sceneId: activeScene.id, kind: 'layout', patches: prevPatches, label });
+    undoTimerRef.current = window.setTimeout(() => {
+      setLastRemoved(null);
+    }, 12000);
+
+    dispatch({
+      type: 'APPLY_SOURCE_PATCHES',
+      payload: { sceneId: activeScene.id, patches: result.patches },
+    });
+  };
+
+  const handleUndoRemove = () => {
+    if (!lastRemoved) return;
+    if (undoTimerRef.current) window.clearTimeout(undoTimerRef.current);
+    if (lastRemoved.kind === 'remove') {
+      dispatch({
+        type: 'RESTORE_SOURCES',
+        payload: { sceneId: lastRemoved.sceneId, sources: lastRemoved.sources },
+      });
+      if (lastRemoved.sources.length === 1 && lastRemoved.sceneId === activeScene.id) {
+        onSelectSource(lastRemoved.sources[0].id);
+      }
+    } else {
+      dispatch({
+        type: 'APPLY_SOURCE_PATCHES',
+        payload: { sceneId: lastRemoved.sceneId, patches: lastRemoved.patches },
+      });
+    }
+    setLastRemoved(null);
+  };
+
+  const getSourceMenuIcon = (source: SceneSource) => {
+    switch (source.type) {
+      case 'camera':
+        return <Video className="text-[#0088FF]" />;
+      case 'screen':
+        return <Monitor className="text-[#0088FF]" />;
+      case 'image':
+        return <ImageIcon className="text-emerald-500" />;
+      case 'pdf':
+        return <FileText className="text-red-500" />;
+      case 'powerpoint':
+        return <Presentation className="text-orange-500" />;
+      case 'youtube':
+        return <PlaySquare className="text-red-600" />;
+      case 'web':
+        return <Link2 className="text-[#0066FF]" />;
+      case 'text':
+        return <Type className="text-slate-500" />;
+      default:
+        return <Palette className="text-indigo-500" />;
+    }
+  };
+
   const deleteSource = (sourceId: string, e: React.MouseEvent) => {
     e.stopPropagation();
-    dispatch({ type: 'REMOVE_SOURCE', payload: { sceneId: activeScene.id, sourceId } });
-    if (selectedSourceId === sourceId) onSelectSource(null);
+    const target = activeScene.sources.find((s) => s.id === sourceId);
+    if (target) {
+      removeSourcesWithUndo([target], target.name);
+    }
   };
 
   const reorder = (sourceId: string, direction: 'up' | 'down', e: React.MouseEvent) => {
@@ -349,11 +485,12 @@ export const SourcePanel = ({ selectedSourceId, onSelectSource, onBack }: Props)
 
   const handleContextMenu = (e: React.MouseEvent) => {
     e.preventDefault();
+    setMenuVariant('legacy');
     setMenuPos({ x: e.clientX, y: e.clientY });
   };
 
   // Placeholder menu items are hidden from the UI while keeping their definitions intact.
-  const allMenuItems: ContextMenuItem[] = [
+  const addSubmenuItems: ContextMenuItem[] = [
     {
       id: 'cat-media',
       label: t('MEDIA'),
@@ -512,7 +649,102 @@ export const SourcePanel = ({ selectedSourceId, onSelectSource, onBack }: Props)
         label: t('Solid Color'),
         onClick: () => setShowColorModal(true)
       }]
+    }
+  ];
+
+  const onScreenSources = [...activeScene.sources].sort((a, b) => b.zIndex - a.zIndex);
+
+  const removeSubmenuItems: ContextMenuItem[] = onScreenSources.length > 0
+    ? [
+        {
+          id: 'cat-on-screen',
+          label: t('ON SCREEN NOW'),
+          type: 'category'
+        },
+        ...onScreenSources.map((src) => ({
+          id: `remove-${src.id}`,
+          label: src.name,
+          icon: getSourceMenuIcon(src),
+          onClick: () => removeSourcesWithUndo([src], src.name)
+        })),
+        { id: 'sep-remove-all', label: '-', type: 'separator' },
+        {
+          id: 'remove-all',
+          label: t('Remove all…'),
+          icon: <Trash2 className="text-red-500" />,
+          onClick: () => setConfirmRemoveAll(true)
+        }
+      ]
+    : [
+        {
+          id: 'no-on-screen',
+          label: t('Nothing on screen'),
+          disabled: true
+        }
+      ];
+
+  const unlockedVisibleCount = activeScene.sources.filter((s) => s.visible && !s.locked).length;
+  const splitDisabled = unlockedVisibleCount < 2;
+
+  const splitScreenSubmenuItems: ContextMenuItem[] = [
+    {
+      id: 'cat-split-layout',
+      label: t('LAYOUT'),
+      type: 'category'
     },
+    {
+      id: 'split-side-by-side',
+      label: t('Side by side'),
+      badge: '50 / 50',
+      icon: <Columns2 className="text-[#0088FF] dark:text-[#00C4CC]" />,
+      disabled: splitDisabled,
+      onClick: () => applySplitScreen('side-by-side', t('Side by side'))
+    },
+    {
+      id: 'split-top-bottom',
+      label: t('Top and bottom'),
+      badge: '50 / 50',
+      icon: <Rows2 className="text-[#0088FF] dark:text-[#00C4CC]" />,
+      disabled: splitDisabled,
+      onClick: () => applySplitScreen('top-bottom', t('Top and bottom'))
+    },
+    {
+      id: 'split-pip',
+      label: t('Picture in picture'),
+      badge: t('Corner'),
+      icon: <PictureInPicture2 className="text-[#0088FF] dark:text-[#00C4CC]" />,
+      disabled: splitDisabled,
+      onClick: () => applySplitScreen('pip', t('Picture in picture'))
+    },
+    {
+      id: 'split-main-sidebar',
+      label: t('Main and sidebar'),
+      badge: '70 / 30',
+      icon: <PanelRight className="text-[#0088FF] dark:text-[#00C4CC]" />,
+      disabled: splitDisabled,
+      onClick: () => applySplitScreen('main-sidebar', t('Main and sidebar'))
+    },
+    {
+      id: 'split-grid',
+      label: t('Grid'),
+      badge: t('Up to 4'),
+      icon: <LayoutGrid className="text-[#0088FF] dark:text-[#00C4CC]" />,
+      disabled: splitDisabled,
+      onClick: () => applySplitScreen('grid', t('Grid'))
+    },
+    { id: 'sep-split-swap', label: '-', type: 'separator' },
+    {
+      id: 'split-swap',
+      label: t('Swap positions'),
+      icon: <ArrowLeftRight className="text-slate-600 dark:text-slate-300" />,
+      disabled: splitDisabled,
+      onClick: () => applySplitScreen('swap', t('Swap positions'))
+    }
+  ];
+
+  // Pre-Stage-1 flat menu used by the Presets panel ("Add new layer" / Sources panel)
+  const legacyMenuItems: ContextMenuItem[] = [
+    ...addSubmenuItems,
     { id: 'sep-other', label: '-', type: 'separator' },
     {
       id: 'manage',
@@ -543,7 +775,56 @@ export const SourcePanel = ({ selectedSourceId, onSelectSource, onBack }: Props)
       }
     }
   ];
-  const menuItems: ContextMenuItem[] = allMenuItems;
+
+  // Preview canvas right-click menu: Add, Remove, Split screen, Manage Layers, Properties.
+  const previewMenuItems: ContextMenuItem[] = [
+    {
+      id: 'add',
+      label: t('Add'),
+      icon: <PlusSquare className="text-[#0088FF] dark:text-[#00C4CC]" />,
+      items: addSubmenuItems
+    },
+    {
+      id: 'remove',
+      label: t('Remove'),
+      icon: <Trash2 className="text-red-500" />,
+      items: removeSubmenuItems
+    },
+    {
+      id: 'split-screen',
+      label: t('Split screen'),
+      icon: <Columns2 className="text-[#0088FF] dark:text-[#00C4CC]" />,
+      items: splitScreenSubmenuItems
+    },
+    { id: 'sep-manage', label: '-', type: 'separator' },
+    {
+      id: 'manage',
+      label: t('Manage Layers'),
+      icon: <Layers className="text-slate-600 dark:text-slate-300" />,
+      items: [{
+        id: 'clear',
+        label: t('Clear all layers'),
+        onClick: () => setConfirmRemoveAll(true)
+      }]
+    },
+    {
+      id: 'props',
+      label: t('Properties'),
+      icon: <Settings className="text-slate-600 dark:text-slate-300" />,
+      onClick: () => {
+        if (selectedSourceId) {
+          window.dispatchEvent(new CustomEvent('mystudio-open-properties', { detail: selectedSourceId }));
+        } else if (activeScene.sources.length > 0) {
+          const topSource = [...activeScene.sources].sort((a, b) => b.zIndex - a.zIndex)[0];
+          onSelectSource(topSource.id);
+          window.dispatchEvent(new CustomEvent('mystudio-open-properties', { detail: topSource.id }));
+        } else {
+          setSourceNotice(t('Select a layer first to view its properties.'));
+        }
+      }
+    }
+  ];
+  const menuItems: ContextMenuItem[] = menuVariant === 'preview' ? previewMenuItems : legacyMenuItems;
 
   return (
     <div 
@@ -567,6 +848,7 @@ export const SourcePanel = ({ selectedSourceId, onSelectSource, onBack }: Props)
         <button 
           onClick={(e) => {
             const rect = e.currentTarget.getBoundingClientRect();
+            setMenuVariant('legacy');
             setMenuPos({ x: rect.left, y: rect.bottom });
           }}
           className="text-xs text-[#00B4FF] font-semibold hover:text-blue-500 transition-colors flex items-center"
@@ -596,6 +878,78 @@ export const SourcePanel = ({ selectedSourceId, onSelectSource, onBack }: Props)
             {t('Dismiss')}
           </button>
         </div>
+      )}
+
+      {confirmRemoveAll && createPortal(
+        <div
+          className="fixed inset-0 bg-black/50 backdrop-blur-[2px] z-[10000] flex items-center justify-center p-4"
+          onMouseDown={() => setConfirmRemoveAll(false)}
+        >
+          <div
+            className="bg-white dark:bg-[#1B1D21] border border-slate-200 dark:border-[#2A2D34] rounded-xl shadow-2xl w-full max-w-[340px] p-4 space-y-3"
+            onMouseDown={(e) => e.stopPropagation()}
+          >
+            <h3 className="text-[13px] font-semibold text-slate-800 dark:text-slate-100">
+              {t('Remove all items from screen?')}
+            </h3>
+            <p className="text-[12px] text-slate-600 dark:text-slate-300">
+              {t('This clears the current preset screen. Files on disk will not be deleted, and you can undo right after.')}
+            </p>
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setConfirmRemoveAll(false)}
+                className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-[#2F333B] text-[11.5px] font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-[#252830] cursor-pointer"
+              >
+                {t('Cancel')}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const toClear = [...activeScene.sources];
+                  setConfirmRemoveAll(false);
+                  removeSourcesWithUndo(toClear, t(`${toClear.length} items`));
+                }}
+                className="px-3.5 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-[11.5px] font-semibold cursor-pointer"
+              >
+                {t('Remove all')}
+              </button>
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
+
+      {lastRemoved && createPortal(
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-16 left-1/2 -translate-x-1/2 z-[10001] flex items-center gap-3 px-4 py-2 rounded-lg bg-[#1B1D21] text-slate-100 border border-[#2F333B] shadow-2xl text-[12px]"
+        >
+          <span className="truncate max-w-[260px]">
+            {lastRemoved.kind === 'remove' ? t('Removed') : t('Applied')} <strong>{lastRemoved.label}</strong>
+          </span>
+          <button
+            type="button"
+            onClick={handleUndoRemove}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[#0088FF] hover:bg-[#0077E6] dark:bg-[#00C4CC] dark:hover:bg-[#00AEB5] text-white dark:text-[#111315] font-semibold text-[11.5px] cursor-pointer shrink-0"
+          >
+            <Undo2 className="w-3.5 h-3.5" />
+            {t('Undo')}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              if (undoTimerRef.current) window.clearTimeout(undoTimerRef.current);
+              setLastRemoved(null);
+            }}
+            className="text-slate-400 hover:text-white text-[11px] cursor-pointer shrink-0"
+            aria-label={t('Dismiss')}
+          >
+            ✕
+          </button>
+        </div>,
+        document.body
       )}
 
       {showColorModal && createPortal(

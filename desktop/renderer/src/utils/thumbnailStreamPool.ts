@@ -66,6 +66,18 @@ export function acquireCameraThumbnailVideo(
           if (current) current.promise = null;
           return null;
         }
+        // Ensure webcam auto-exposure is restored if a driver or previous tool left it stuck in manual mode
+        const vt = stream.getVideoTracks()[0];
+        if (vt && typeof vt.getSettings === 'function' && typeof vt.applyConstraints === 'function') {
+          try {
+            const s = vt.getSettings() as any;
+            if (s?.exposureMode === 'manual') {
+              await vt.applyConstraints({ advanced: [{ exposureMode: 'continuous' } as any] });
+            }
+          } catch {
+            // Best-effort only; some cameras do not expose manual/continuous switching
+          }
+        }
         const video = document.createElement('video');
         video.srcObject = stream;
         video.muted = true;

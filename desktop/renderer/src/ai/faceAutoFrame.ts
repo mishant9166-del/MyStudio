@@ -443,6 +443,23 @@ function updateAutoFrameTarget(
   return state;
 }
 
+const lastProcessedCameraFrames = new Map<string, HTMLCanvasElement>();
+
+function cacheProcessedCameraFrame(sourceId: string, src: CanvasImageSource): void {
+  if (typeof document === 'undefined') return;
+  let cached = lastProcessedCameraFrames.get(sourceId);
+  if (!cached) {
+    cached = document.createElement('canvas');
+    cached.width = 320;
+    cached.height = 180;
+    lastProcessedCameraFrames.set(sourceId, cached);
+  }
+  const cCtx = cached.getContext('2d');
+  if (!cCtx) return;
+  cCtx.clearRect(0, 0, cached.width, cached.height);
+  cCtx.drawImage(src, 0, 0, cached.width, cached.height);
+}
+
 /**
  * Draws a camera frame onto the studio canvas with Phase 2 AI enhancements:
  * Auto-Framing (Center Stage), Virtual Relighting, Eye-Contact Catchlight,
@@ -464,9 +481,23 @@ export function drawCameraWithAiEnhancements(
   flipX = false,
   flipY = false,
   chromaStrokes?: ChromaBrushStroke[],
-  aiOverride?: ReturnType<typeof getAiVisualSettings>
+  aiOverride?: ReturnType<typeof getAiVisualSettings>,
+  solidBackdropColor?: string,
+  isThumbnail = false
 ): void {
   const ai = aiOverride ?? getAiVisualSettings();
+
+  // For preset thumbnails, NEVER re-run segmentation or CPU chroma key and NEVER show raw background.
+  // Reuse the already-processed canvas when Virtual Background (blur/colour/image/chroma) is ON.
+  if (isThumbnail && ai.virtualBgEnabled) {
+    const cached = lastProcessedCameraFrames.get(sourceId);
+    if (cached) {
+      ctx.drawImage(cached, x, y, w, h);
+    } else {
+      drawVirtualBgPlaceholder(ctx, x, y, w, h, flipX, flipY, getVirtualBgStatus().error);
+    }
+    return;
+  }
   const hasAnyAiVisual =
     ai.autoFraming ||
     ai.relighting ||
@@ -564,6 +595,7 @@ export function drawCameraWithAiEnhancements(
     });
 
     if (chromaOut) {
+      cacheProcessedCameraFrame(sourceId, chromaOut);
       ctx.drawImage(chromaOut, x + offsetX, y + offsetY, drawW, drawH);
     } else {
       const chroma = ensureCanvas(vbgChromaCanvas, CHROMA_W, CHROMA_H, true);
@@ -683,6 +715,7 @@ export function drawCameraWithAiEnhancements(
         }
 
         cCtx.putImageData(imgData, 0, 0);
+        cacheProcessedCameraFrame(sourceId, vbgChromaCanvas);
         ctx.drawImage(vbgChromaCanvas, x + offsetX, y + offsetY, drawW, drawH);
       } catch {
         drawVirtualBgPlaceholder(ctx, x, y, w, h, flipX, flipY, getVirtualBgStatus().error);
@@ -715,7 +748,13 @@ export function drawCameraWithAiEnhancements(
         debugMask: ai.virtualBgBlurDebugMask,
       });
       if (blurredOut) {
-        ctx.drawImage(blurredOut, x + offsetX, y + offsetY, drawW, drawH);
+        const postStatus = getVirtualBgStatus();
+        if (postStatus.ready && postStatus.personDetected === false) {
+          drawVirtualBgPlaceholder(ctx, x, y, w, h, flipX, flipY, postStatus.error || 'No person detected — check lighting or camera framing.');
+        } else {
+          cacheProcessedCameraFrame(sourceId, blurredOut);
+          ctx.drawImage(blurredOut, x + offsetX, y + offsetY, drawW, drawH);
+        }
       } else {
         drawVirtualBgPlaceholder(ctx, x, y, w, h, flipX, flipY, vbgStatus.error);
       }
@@ -730,15 +769,20 @@ export function drawCameraWithAiEnhancements(
       if (flipY) ctx.scale(1, -1);
       ctx.translate(-rcx, -rcy);
     }
-    drawReplacementBackdrop(
-      ctx,
-      x,
-      y,
-      w,
-      h,
-      ai.virtualBgReplacePreset,
-      ai.virtualBgCustomImage
-    );
+    if (solidBackdropColor) {
+      ctx.fillStyle = solidBackdropColor;
+      ctx.fillRect(x, y, w, h);
+    } else {
+      drawReplacementBackdrop(
+        ctx,
+        x,
+        y,
+        w,
+        h,
+        ai.virtualBgReplacePreset,
+        ai.virtualBgCustomImage
+      );
+    }
     ctx.restore();
 
     const cutout = renderSegmentedPersonCutout({
@@ -754,7 +798,13 @@ export function drawCameraWithAiEnhancements(
       edgeRefinement: ai.virtualBgEdgeRefinement,
     });
     if (cutout) {
-      ctx.drawImage(cutout, x + offsetX, y + offsetY, drawW, drawH);
+      const vbgStatus = getVirtualBgStatus();
+      if (vbgStatus.ready && vbgStatus.personDetected === false) {
+        drawVirtualBgPlaceholder(ctx, x, y, w, h, flipX, flipY, vbgStatus.error || 'No person detected — check lighting or camera framing.');
+      } else {
+        cacheProcessedCameraFrame(sourceId, cutout);
+        ctx.drawImage(cutout, x + offsetX, y + offsetY, drawW, drawH);
+      }
     } else {
       drawVirtualBgPlaceholder(ctx, x, y, w, h, flipX, flipY, getVirtualBgStatus().error);
     }

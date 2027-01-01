@@ -1,4 +1,4 @@
-import type { Scene, SceneSource, AppState } from '../../../../shared/types';
+import type { Crop, LayoutSlot, Scene, SceneSource, AppState, Transform } from '../../../../shared/types';
 import { v4 as uuidv4 } from 'uuid';
 
 export type SceneAction =
@@ -10,6 +10,8 @@ export type SceneAction =
   | { type: 'ADD_SOURCE'; payload: { sceneId: string; source: SceneSource } }
   | { type: 'UPDATE_SOURCE'; payload: { sceneId: string; sourceId: string; updates: Partial<SceneSource> } }
   | { type: 'REMOVE_SOURCE'; payload: { sceneId: string; sourceId: string } }
+  | { type: 'RESTORE_SOURCES'; payload: { sceneId: string; sources: SceneSource[] } }
+  | { type: 'APPLY_SOURCE_PATCHES'; payload: { sceneId: string; patches: Array<{ sourceId: string; transform?: Transform; layoutSlot?: LayoutSlot | null; crop?: Crop }> } }
   | { type: 'REORDER_SOURCE'; payload: { sceneId: string; sourceId: string; direction: 'up' | 'down' | 'top' | 'bottom' } }
   | { type: 'SET_RESOLUTION'; payload: { resolution: string } }
   | { type: 'SET_FPS'; payload: { fps: number } };
@@ -92,9 +94,18 @@ export const sceneReducer = (state: AppState, action: SceneAction): AppState => 
           if (s.id !== action.payload.sceneId) return s;
           return {
             ...s,
-            sources: s.sources.map((src) =>
-              src.id === action.payload.sourceId ? ({ ...src, ...action.payload.updates } as SceneSource) : src
-            ),
+            sources: s.sources.map((src) => {
+              if (src.id !== action.payload.sourceId) return src;
+              const next = { ...src, ...action.payload.updates } as SceneSource;
+              // Clear split-screen layoutSlot when the user manually moves or resizes the source
+              if (
+                action.payload.updates.transform &&
+                !Object.prototype.hasOwnProperty.call(action.payload.updates, 'layoutSlot')
+              ) {
+                delete next.layoutSlot;
+              }
+              return next;
+            }),
           };
         }),
       };
@@ -107,6 +118,49 @@ export const sceneReducer = (state: AppState, action: SceneAction): AppState => 
           return { ...s, sources: s.sources.filter((src) => src.id !== action.payload.sourceId) };
         }),
       };
+
+    case 'RESTORE_SOURCES':
+      return {
+        ...state,
+        scenes: state.scenes.map((s) => {
+          if (s.id !== action.payload.sceneId) return s;
+          const existingIds = new Set(s.sources.map((src) => src.id));
+          const toRestore = action.payload.sources.filter((src) => !existingIds.has(src.id));
+          if (toRestore.length === 0) return s;
+          return {
+            ...s,
+            sources: [...s.sources, ...toRestore],
+          };
+        }),
+      };
+
+    case 'APPLY_SOURCE_PATCHES': {
+      const patchMap = new Map(action.payload.patches.map((p) => [p.sourceId, p]));
+      return {
+        ...state,
+        scenes: state.scenes.map((s) => {
+          if (s.id !== action.payload.sceneId) return s;
+          return {
+            ...s,
+            sources: s.sources.map((src) => {
+              const patch = patchMap.get(src.id);
+              if (!patch) return src;
+              const next = {
+                ...src,
+                ...(patch.transform ? { transform: { ...patch.transform } } : {}),
+                ...(patch.crop ? { crop: { ...patch.crop } } : {}),
+              } as SceneSource;
+              if (patch.layoutSlot === null) {
+                delete next.layoutSlot;
+              } else if (patch.layoutSlot) {
+                next.layoutSlot = { ...patch.layoutSlot };
+              }
+              return next;
+            }),
+          };
+        }),
+      };
+    }
 
     case 'REORDER_SOURCE':
       return {

@@ -693,17 +693,32 @@ class WebGLChromaPipeline {
 
 let webglChroma: WebGLChromaPipeline | null = null;
 let webglChromaFailed = false;
+let lastChromaPipelineMode: 'webgl2' | 'cpu' = 'webgl2';
+
+export function getChromaKeyPipelineMode(): 'webgl2' | 'cpu' {
+  return lastChromaPipelineMode;
+}
 
 export function renderWebGLChromaKey(params: ChromaRenderParams): HTMLCanvasElement | null {
-  if (webglChromaFailed) return null;
+  if (webglChromaFailed) {
+    lastChromaPipelineMode = 'cpu';
+    return null;
+  }
   try {
     if (!webglChroma) {
       webglChroma = new WebGLChromaPipeline();
     }
     const ok = webglChroma.render(params);
-    return ok ? webglChroma.canvas : null;
-  } catch {
+    if (ok) {
+      lastChromaPipelineMode = 'webgl2';
+      return webglChroma.canvas;
+    }
+    lastChromaPipelineMode = 'cpu';
+    return null;
+  } catch (err) {
     webglChromaFailed = true;
+    lastChromaPipelineMode = 'cpu';
+    console.warn('[ChromaKey] WebGL2 failed, using CPU fallback:', err);
     return null;
   }
 }

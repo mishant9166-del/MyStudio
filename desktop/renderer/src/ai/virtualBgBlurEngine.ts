@@ -21,9 +21,25 @@ interface TemporalMaskState {
   data: Uint8Array;
   floatBuf: Float32Array;
   lastSegmentedAt: number;
+  lastVideoTime: number;
+  personRatio: number;
+  noPersonFrames: number;
 }
 
 const TEMPORAL_MASKS = new Map<string, TemporalMaskState>();
+const PERSON_MIN_RATIO = 0.005;
+const NO_PERSON_FRAME_THRESHOLD = 10;
+const NO_PERSON_MESSAGE = 'No person detected — check lighting or camera framing.';
+
+export function shouldSkipSegmentationFrame(
+  lastVideoTime: number,
+  currentVideoTime: number,
+  personRatio: number
+): boolean {
+  if (currentVideoTime <= 0) return false;
+  if (personRatio < PERSON_MIN_RATIO) return false;
+  return lastVideoTime === currentVideoTime;
+}
 
 let segmenterPromise: Promise<ImageSegmenter | null> | null = null;
 let segmenterInstance: ImageSegmenter | null = null;
@@ -39,10 +55,26 @@ function setVbgError(msg: string | null): void {
   }
 }
 
-export function getVirtualBgStatus(): { ready: boolean; error: string | null } {
+export function getVirtualBgStatus(): {
+  ready: boolean;
+  error: string | null;
+  personDetected: boolean;
+  personRatio: number;
+} {
+  let anyProcessed = false;
+  let maxRatio = 0;
+  let anyNoPerson = false;
+  for (const s of TEMPORAL_MASKS.values()) {
+    anyProcessed = true;
+    if (s.personRatio > maxRatio) maxRatio = s.personRatio;
+    if (s.noPersonFrames >= NO_PERSON_FRAME_THRESHOLD) anyNoPerson = true;
+  }
+  const personDetected = !anyProcessed || !anyNoPerson || maxRatio >= PERSON_MIN_RATIO;
   return {
     ready: Boolean(segmenterInstance) && !webglFailed,
-    error: lastVbgError,
+    error: lastVbgError || (personDetected ? null : NO_PERSON_MESSAGE),
+    personDetected,
+    personRatio: maxRatio,
   };
 }
 
@@ -187,6 +219,18 @@ function updateSegmentationMask(sourceId: string, frame: CanvasImageSource, now:
     return state || null;
   }
 
+  const currentVideoTime = typeof anyFrame.currentTime === 'number' ? anyFrame.currentTime : -1;
+  // Never re-segment the exact same decoded camera frame when a person is already detected.
+  // Never freeze on currentVideoTime === 0 and always keep retrying if no person was detected yet.
+  if (
+    state &&
+    currentVideoTime > 0 &&
+    state.lastVideoTime === currentVideoTime &&
+    shouldSkipSegmentationFrame(state.lastVideoTime, currentVideoTime, state.personRatio)
+  ) {
+    return state;
+  }
+
   // Segment at up to ~30fps to keep main thread + GPU responsive
   if (state && now - state.lastSegmentedAt < 32) {
     return state;
@@ -209,6 +253,7 @@ function updateSegmentationMask(sourceId: string, frame: CanvasImageSource, now:
     const bgData = bgMask.getAsFloat32Array();
     const total = mw * mh;
 
+    let personCount = 0;
     if (!state || state.width !== mw || state.height !== mh) {
       state = {
         width: mw,
@@ -216,12 +261,16 @@ function updateSegmentationMask(sourceId: string, frame: CanvasImageSource, now:
         data: new Uint8Array(total),
         floatBuf: new Float32Array(total),
         lastSegmentedAt: 0,
+        lastVideoTime: -1,
+        personRatio: 1,
+        noPersonFrames: 0,
       };
       // Seed initial frame without lag
       for (let i = 0; i < total; i++) {
         const fg = Math.max(0, Math.min(1, 1.0 - bgData[i]));
         state.floatBuf[i] = fg;
         state.data[i] = Math.round(fg * 255);
+        if (fg > 0.35) personCount++;
       }
       TEMPORAL_MASKS.set(sourceId, state);
     } else {
@@ -234,13 +283,18 @@ function updateSegmentationMask(sourceId: string, frame: CanvasImageSource, now:
         const smoothed = prev * (1.0 - alpha) + fg * alpha;
         state.floatBuf[i] = smoothed;
         state.data[i] = Math.round(smoothed * 255);
+        if (smoothed > 0.35) personCount++;
       }
     }
 
+    state.personRatio = total > 0 ? personCount / total : 0;
+    state.noPersonFrames = state.personRatio < PERSON_MIN_RATIO ? state.noPersonFrames + 1 : 0;
     state.lastSegmentedAt = now;
+    state.lastVideoTime = currentVideoTime;
     result.close();
     return state;
-  } catch {
+  } catch (err) {
+    console.warn('[VBG] Segmentation failed:', err);
     return state || null;
   }
 }
@@ -615,6 +669,11 @@ class WebGLBlurPipeline {
 
 let webglPipeline: WebGLBlurPipeline | null = null;
 let webglFailed = false;
+let lastProcessedBlurCanvas: HTMLCanvasElement | null = null;
+
+export function getLastProcessedBlurCanvas(): HTMLCanvasElement | null {
+  return lastProcessedBlurCanvas;
+}
 
 export function renderSegmentedBackgroundBlur(params: BlurRenderParams): HTMLCanvasElement | null {
   if (webglFailed) return null;
@@ -625,7 +684,11 @@ export function renderSegmentedBackgroundBlur(params: BlurRenderParams): HTMLCan
     const mask = updateSegmentationMask(params.sourceId, params.frame, performance.now());
     if (!mask) return null;
     const ok = webglPipeline.render(params, mask);
-    return ok ? webglPipeline.canvas : null;
+    if (ok) {
+      lastProcessedBlurCanvas = webglPipeline.canvas;
+      return webglPipeline.canvas;
+    }
+    return null;
   } catch (err: any) {
     webglFailed = true;
     setVbgError(err?.message || 'WebGL2 Virtual Background blur failed.');

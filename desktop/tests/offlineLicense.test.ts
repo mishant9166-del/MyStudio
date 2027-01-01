@@ -11,31 +11,42 @@ import {
   setPersistedLicenseLock,
 } from '../electron/offlineLicense';
 
-function signWithServerKey(payload: Record<string, any>): string {
-  const privPem = fs.readFileSync(path.join(os.homedir(), '.mystudio-keys/ed25519-private.pem'), 'utf8');
-  const priv = crypto.createPrivateKey(privPem);
+function signWithTestKey(payload: Record<string, any>, privateKey: crypto.KeyObject): string {
   const dataB64 = Buffer.from(JSON.stringify(payload)).toString('base64url');
-  const sigB64 = crypto.sign(null, Buffer.from(dataB64), priv).toString('base64url');
+  const sigB64 = crypto.sign(null, Buffer.from(dataB64), privateKey).toString('base64url');
   return `${dataB64}.${sigB64}`;
 }
 
-test('offlineLicense: embedded public key, user/device binding, lock persistence, and clock-tamper recovery', () => {
+test('offlineLicense: temporary test key, user/device binding, lock persistence, and clock-tamper recovery', () => {
   const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mystudio-offline-test-'));
   try {
+    const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
+    const publicKeyPem = publicKey.export({ type: 'spki', format: 'pem' }).toString();
     const now = Date.now();
-    const token = signWithServerKey({
+    const token = signWithTestKey({
       user_id: 'CUST-AAA1',
       device_id: 'DEV-1111',
       status: 'Active',
       issued_at: now,
       grace_until: now + 72 * 60 * 60 * 1000,
-    });
+    }, privateKey);
 
-    // 1. Valid for matching user + device using EMBEDDED_LICENSE_PUBLIC_KEY (no server key passed)
+    // 0. Embedded key rejects tokens signed by an untrusted key
+    const untrusted = verifyOfflineLicenseToken(token, {
+      expectedUserId: 'CUST-AAA1',
+      expectedDeviceId: 'DEV-1111',
+      stateDir,
+      nowMs: now + 500,
+    });
+    assert.equal(untrusted.valid, false);
+    assert.equal(untrusted.reason, 'INVALID_SIGNATURE');
+
+    // 1. Valid for matching user + device using the temporary test public key
     const ok = verifyOfflineLicenseToken(token, {
       expectedUserId: 'CUST-AAA1',
       expectedDeviceId: 'DEV-1111',
       stateDir,
+      publicKeyPem,
       nowMs: now + 1000,
     });
     assert.equal(ok.valid, true);
@@ -45,6 +56,7 @@ test('offlineLicense: embedded public key, user/device binding, lock persistence
       expectedUserId: 'CUST-BBB2',
       expectedDeviceId: 'DEV-1111',
       stateDir,
+      publicKeyPem,
       nowMs: now + 2000,
     });
     assert.equal(wrongUser.valid, false);
@@ -54,6 +66,7 @@ test('offlineLicense: embedded public key, user/device binding, lock persistence
       expectedUserId: 'CUST-AAA1',
       expectedDeviceId: 'DEV-2222',
       stateDir,
+      publicKeyPem,
       nowMs: now + 2000,
     });
     assert.equal(wrongDevice.valid, false);
@@ -71,12 +84,14 @@ test('offlineLicense: embedded public key, user/device binding, lock persistence
       expectedUserId: 'CUST-AAA1',
       expectedDeviceId: 'DEV-1111',
       stateDir,
+      publicKeyPem,
       nowMs: now + 10 * 24 * 60 * 60 * 1000,
     });
     const tampered = verifyOfflineLicenseToken(token, {
       expectedUserId: 'CUST-AAA1',
       expectedDeviceId: 'DEV-1111',
       stateDir,
+      publicKeyPem,
       nowMs: now + 5000,
     });
     assert.equal(tampered.valid, false);
@@ -88,6 +103,7 @@ test('offlineLicense: embedded public key, user/device binding, lock persistence
       expectedUserId: 'CUST-AAA1',
       expectedDeviceId: 'DEV-1111',
       stateDir,
+      publicKeyPem,
       nowMs: now + 6000,
     });
     assert.equal(recovered.valid, true);

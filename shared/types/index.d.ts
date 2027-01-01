@@ -34,6 +34,13 @@ export interface Crop {
 // --------------------------------------------------------
 export type SourceType = 'camera' | 'screen' | 'image' | 'text' | 'pdf' | 'powerpoint' | 'youtube' | 'web' | 'lower-third' | 'time' | 'draw' | 'blur';
 
+export interface LayoutSlot {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
 export interface BaseSource {
   id: string;
   type: SourceType;
@@ -42,12 +49,17 @@ export interface BaseSource {
   locked: boolean;
   zIndex: number;
   transform: Transform;
+  /** Optional split-screen slot rectangle kept separate from the fitted picture transform. */
+  layoutSlot?: LayoutSlot;
   crop: Crop;
   zoom?: number;
   opacity: number; // 0 to 1
   flipX?: boolean;
   flipY?: boolean;
   cornerRadius?: number; // 0 to 100
+  borderWidth?: number; // 0 to 40 px in logical 1920x1080 space
+  borderColor?: string; // hex color, default '#FFFFFF'
+  shadowEnabled?: boolean;
   /** Optional per-source ISO recording flag (defaults to false). */
   isoEnabled?: boolean;
 }
@@ -61,10 +73,28 @@ export interface ChromaBrushStroke {
   points: Array<{ x: number; y: number }>; // normalized video-frame coordinates (0..1)
 }
 
+export interface CameraPictureSettings {
+  exposure: number;   // -1.0 to +1.0 EV
+  brightness: number; // -100 to +100
+  contrast: number;   // -100 to +100
+  saturation: number; // -100 to +100
+  warmth: number;     // -100 to +100
+}
+
 export interface CameraSource extends BaseSource {
   type: 'camera';
   deviceId: string;
   chromaMaskStrokes?: ChromaBrushStroke[];
+  cameraResolution?: '1080p' | '720p';
+  cameraFps?: 30 | 60;
+  backdropMode?: 'none' | 'blur' | 'color' | 'image' | 'chroma';
+  backdropColor?: string;
+  backdropImage?: string;
+  backdropBlurAmount?: number;
+  backdropEdgeFeather?: number;
+  backdropEdgeRefinement?: boolean;
+  backdropDebugMask?: boolean;
+  cameraPicture?: CameraPictureSettings;
 }
 
 export interface ScreenSource extends BaseSource {
@@ -77,9 +107,25 @@ export interface ScreenSource extends BaseSource {
   captureAudio?: boolean;
 }
 
+export interface MediaPictureSettings {
+  brightness: number; // -50 to +50
+  contrast: number;   // -50 to +50
+  saturation: number; // -100 to +100
+}
+
 export interface ImageSource extends BaseSource {
   type: 'image';
   filePath: string;
+  mediaFit?: 'fit' | 'fill' | 'crop';
+  mediaPicture?: MediaPictureSettings;
+  videoSpeed?: number;       // 0.5 to 2 (default 1)
+  videoLoop?: boolean;       // default true
+  videoAutoplay?: boolean;   // default true
+  videoStartSec?: number;    // default 0
+  videoEndSec?: number;      // optional end bound in seconds
+  videoMuted?: boolean;      // default false
+  videoVolume?: number;      // 0..1 (default 1)
+  videoMonitor?: boolean;    // headphone monitoring (default false)
 }
 
 export interface PdfSource extends BaseSource {
@@ -88,11 +134,18 @@ export interface PdfSource extends BaseSource {
   currentPage?: number;
   totalPages?: number;
   scrollOffset?: number;
+  pdfFit?: 'page' | 'width' | 'fill';
+  pdfRotation?: number; // 0, 90, 180, 270
+  pdfBackground?: 'white' | 'dark' | 'none';
+  pdfShowPageNumber?: boolean;
 }
 
 export interface PowerPointSource extends BaseSource {
   type: 'powerpoint';
   file?: string;
+  pptFit?: 'fit' | 'fill';
+  pptAutoAdvance?: boolean;
+  pptIntervalSec?: number; // seconds per slide (default 10)
 }
 
 export interface YouTubeSource extends BaseSource {

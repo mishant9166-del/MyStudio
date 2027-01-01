@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { Layers, AudioLines, VolumeX, History, LayoutGrid, SquareUserRound, SlidersHorizontal, SquarePen, Info } from 'lucide-react';
+import { Layers, AudioLines, VolumeX, History, SquareUserRound, SquarePen, Info } from 'lucide-react';
 import { useAudio } from '../../context/AudioContext';
 import { useLanguage } from '../../context/LanguageContext';
 import { useAiCopilot } from '../../ai/useAiCopilot';
@@ -69,16 +69,7 @@ const SidebarIconStrip: React.FC<{
           <History className="w-[15px] h-[15px]" strokeWidth={1.75} />
         </button>
 
-        {/* 5. Virtual Background (2x2 Grid) */}
-        <button
-          onClick={() => onTabChange(activeTab === 'background' ? null : 'background')}
-          className={iconBtnClass(activeTab === 'background')}
-          title={t('Virtual Background')}
-        >
-          <LayoutGrid className="w-[15px] h-[15px]" strokeWidth={1.75} />
-        </button>
-
-        {/* 6. Lower Thirds (User in Square) */}
+        {/* 5. Lower Thirds (User in Square) */}
         <button
           onClick={() => onTabChange(activeTab === 'lowerthirds' ? null : 'lowerthirds')}
           className={iconBtnClass(activeTab === 'lowerthirds')}
@@ -87,16 +78,7 @@ const SidebarIconStrip: React.FC<{
           <SquareUserRound className="w-[15px] h-[15px]" strokeWidth={1.75} />
         </button>
 
-        {/* 7. Magic Effects (Sliders) */}
-        <button
-          onClick={() => onTabChange(activeTab === 'magic' ? null : 'magic')}
-          className={iconBtnClass(activeTab === 'magic')}
-          title={t('Magic Effects')}
-        >
-          <SlidersHorizontal className="w-[15px] h-[15px]" strokeWidth={1.75} />
-        </button>
-
-        {/* 8. Gallery (SquarePen) */}
+        {/* 7. Gallery (SquarePen) — Magic Effects icon intentionally hidden while keeping its code */}
         <div className="group relative flex items-center justify-center">
           <button
             onClick={() => onTabChange(activeTab === 'gallery' ? null : 'gallery')}
@@ -136,20 +118,22 @@ export const MainLayout: React.FC<{
   header: React.ReactNode;
   preview: React.ReactNode;
   controls: React.ReactNode;
-  scenes: React.ReactNode;
   leftPanel: React.ReactNode;
   leftActiveTab: SidebarTab;
   onLeftTabChange: (tab: SidebarTab) => void;
   rightPanel?: React.ReactNode;
+  propertiesOpen?: boolean;
+  propertiesPanel?: React.ReactNode;
 }> = ({
   header,
   preview,
   controls,
-  scenes,
   leftPanel,
   leftActiveTab,
   onLeftTabChange,
   rightPanel,
+  propertiesOpen = false,
+  propertiesPanel,
 }) => {
   const { state: audioState } = useAudio();
   const { isOpen: rightOpen, setIsOpen: setRightOpen } = useAiCopilot();
@@ -273,28 +257,32 @@ export const MainLayout: React.FC<{
           {leftPanel}
         </aside>
 
-        {/* Center Canvas Area (Preview + Controls + Scenes) */}
+        {/* Center Canvas Area (Preview + optional Properties bar beside preview) */}
         <div className="flex-1 flex flex-col min-w-0 bg-slate-100 dark:bg-[#141518] relative overflow-hidden transition-colors">
 
-          {/* Main Preview with equal 16-20px gaps */}
-          <main id="main-preview-area" className="flex-1 bg-[#F8FAFC] dark:bg-[#141518] flex flex-col min-h-0 min-w-0 relative overflow-hidden p-4 md:p-5 transition-colors">
-            {preview}
-          </main>
+          {/* Preview row: Properties bar aligns top-to-bottom with #main-preview-area only */}
+          <div className="flex-1 flex flex-row min-h-0 min-w-0 overflow-hidden">
+            <main id="main-preview-area" className="flex-1 bg-[#F8FAFC] dark:bg-[#141518] flex flex-col min-h-0 min-w-0 relative overflow-hidden p-4 md:p-5 transition-colors">
+              {preview}
+            </main>
 
-          {/* Fixed Bottom Action Controls */}
-          <div className="shrink-0 z-20">
-            {controls}
-          </div>
-
-          {/* Fixed Bottom Preset Thumbnails Strip */}
-          <div className="shrink-0 h-[100px] w-full relative overflow-hidden bg-[#eef3f7] dark:bg-[#1B1D21] transition-colors">
-            {scenes}
+            {propertiesOpen && propertiesPanel && (
+              <aside
+                data-testid="studio-properties-aside"
+                style={{ width: '272px' }}
+                className="relative border-l overflow-hidden bg-white dark:bg-[#1B1D21] border-slate-200 dark:border-[#2A2D34] z-20 flex flex-col shrink-0 h-full"
+              >
+                <div className="relative z-10 h-full w-full flex flex-col min-h-0 overflow-hidden">
+                  {propertiesPanel}
+                </div>
+              </aside>
+            )}
           </div>
 
         </div>
 
-        {/* Docked Right AI Sidebar Frame (default 305px, manually resizable from 0px) */}
-        {rightPanel && (
+        {/* Docked Right AI Sidebar Frame (only when Properties bar is closed) */}
+        {!propertiesOpen && rightPanel && (
           <>
             <div className="relative w-0 z-[60] shrink-0">
               <div
@@ -326,13 +314,21 @@ export const MainLayout: React.FC<{
                 isResizingRight ? 'transition-none' : 'transition-[width] duration-300 ease-out'
               }`}
             >
-              <div style={{ width: `${Math.max(MIN_RIGHT_WIDTH, rightWidth)}px` }} className="relative z-10 h-full flex flex-col">
+              <div
+                style={{ width: `${Math.max(MIN_RIGHT_WIDTH, rightWidth)}px` }}
+                className="relative z-10 h-full flex flex-col"
+              >
                 {rightPanel}
               </div>
             </aside>
           </>
         )}
 
+      </div>
+
+      {/* Full-Width Bottom Control Bar (Properties and AI bars end above this bar) */}
+      <div data-testid="studio-bottom-bar" className="w-full shrink-0 z-30">
+        {controls}
       </div>
 
       {showInfoModal && (
@@ -359,9 +355,9 @@ export const MainLayout: React.FC<{
             <div className="text-xs text-slate-600 dark:text-slate-300 space-y-2">
               <p>Live studio &amp; built-in video editor with local project persistence and backup.</p>
               <div className="rounded-xl bg-slate-50 dark:bg-[#16181F] border border-slate-200 dark:border-[#2A2D34] p-3 space-y-1.5 font-mono text-[11px]">
-                <div className="flex justify-between"><span>Switch Presets</span><span>Bottom strip / AI</span></div>
+                <div className="flex justify-between"><span>Switch Presets</span><span>Presets panel / Bottom bar / AI</span></div>
                 <div className="flex justify-between"><span>Screen Picker</span><span>Bottom Screen button</span></div>
-                <div className="flex justify-between"><span>Virtual Background</span><span>Left rail → Background</span></div>
+                <div className="flex justify-between"><span>Virtual Background</span><span>Camera properties → Backdrop</span></div>
                 <div className="flex justify-between"><span>MyStudio AI</span><span>Top bar AI button</span></div>
               </div>
             </div>

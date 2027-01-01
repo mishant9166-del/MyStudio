@@ -1470,4 +1470,52 @@ input[type="range"]::-moz-range-thumb {
   cursor: not-allowed;
 }
 
+/* Scoped visible slider tracks for Studio Properties bar (light + dark) */
+.studio-prop-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  display: block;
+  width: 100%;
+  min-width: 0;
+  height: 16px;
+  background: transparent;
+  cursor: pointer;
+}
+.studio-prop-slider:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.studio-prop-slider::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 9999px;
+  background: #cbd5e1;
+}
+.dark .studio-prop-slider::-webkit-slider-runnable-track {
+  background: #3a3f4b;
+}
+.studio-prop-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 9999px;
+  margin-top: -4px;
+  background: #0088ff;
+  border: 2px solid #ffffff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
+}
+.dark .studio-prop-slider::-webkit-slider-thumb {
+  background: #00c4cc;
+  border: 2px solid #1b1d21;
+}
+.studio-prop-slider:focus-visible {
+  outline: none;
+}
+.studio-prop-slider:focus-visible::-webkit-slider-thumb {
+  box-shadow: 0 0 0 3px rgba(0, 136, 255, 0.35);
+}
+.dark .studio-prop-slider:focus-visible::-webkit-slider-thumb {
+  box-shadow: 0 0 0 3px rgba(0, 196, 204, 0.35);
+}
+
 
