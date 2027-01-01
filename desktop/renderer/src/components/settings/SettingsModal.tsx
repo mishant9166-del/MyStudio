@@ -512,7 +512,11 @@ export const SettingsModal = ({ onClose, onOpenAuth, initialTab = 'general', use
               <div className="flex items-center justify-between">
                 <h1 className="text-[15.5px] font-semibold text-slate-800">{t('General Settings')}</h1>
                 <div className="flex items-center space-x-5 mr-4">
-                  <button className="flex items-center space-x-1.5 text-[#00a9eb] hover:text-[#0092cc] text-[11.5px] font-medium cursor-pointer">
+                  <button
+                    type="button"
+                    onClick={() => window.dispatchEvent(new CustomEvent('mystudio-open-info'))}
+                    className="flex items-center space-x-1.5 text-[#00a9eb] hover:text-[#0092cc] text-[11.5px] font-medium cursor-pointer"
+                  >
                     <Info className="w-3.5 h-3.5 fill-current text-white" strokeWidth={1.2} />
                     <span>{t('About MyStudio')}</span>
                   </button>

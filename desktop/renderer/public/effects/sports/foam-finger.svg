@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <path d="M148 24 C162 24 170 36 168 52 L152 126 L184 126 C198 126 206 138 202 152 L188 214 C184 228 172 236 156 236 L76 236 C60 236 50 224 52 208 L64 132 C66 116 78 108 92 108 L108 108 L130 38 C134 28 140 24 148 24 Z" fill="#DC2626" stroke="#7F1D1D" stroke-width="6" stroke-linejoin="round"/>
+  <path d="M148 34 L132 104" stroke="#FCA5A5" stroke-width="4" stroke-dasharray="8 6" stroke-linecap="round"/>
+  <text x="122" y="198" text-anchor="middle" font-family="Arial, sans-serif" font-weight="900" font-size="44" fill="#FFFFFF">#1</text>
+</svg>

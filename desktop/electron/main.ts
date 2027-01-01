@@ -29,6 +29,12 @@ import {
   saveMigrationBackupToDisk,
 } from './sceneStorage';
 import {
+  loadMagicEffectsFromDisk,
+  saveMagicEffectsToDisk,
+  importMagicEffectFilesToDisk,
+  type MagicEffectsLibraryDiskState,
+} from './magicEffectsStorage';
+import {
   globalMediaAllowlist,
 } from './mediaProtocolHelpers';
 import {
@@ -1644,6 +1650,31 @@ ipcMain.handle('scenes:save-state', async (_event, state: unknown) => {
 
 ipcMain.handle('scenes:save-migration-backup', async (_event, rawLegacyJson: string) => {
   return saveMigrationBackupToDisk(app.getPath('userData'), rawLegacyJson);
+});
+
+ipcMain.handle('magic-effects:load', async () => {
+  return loadMagicEffectsFromDisk(app.getPath('userData'));
+});
+
+ipcMain.handle('magic-effects:save', async (_event, state: MagicEffectsLibraryDiskState) => {
+  return saveMagicEffectsToDisk(app.getPath('userData'), state);
+});
+
+ipcMain.handle('magic-effects:import-dialog', async (_event, targetFolder?: string) => {
+  const result = await dialog.showOpenDialog({
+    title: 'Import Magic Effect (PNG, WebP, GIF)',
+    properties: ['openFile', 'multiSelections'],
+    filters: [{ name: 'Effects (PNG, WebP, GIF)', extensions: ['png', 'webp', 'gif'] }],
+  });
+  if (result.canceled || result.filePaths.length === 0) {
+    return { canceled: true, effects: [] };
+  }
+  const effects = importMagicEffectFilesToDisk(
+    app.getPath('userData'),
+    result.filePaths,
+    targetFolder || 'Unordered'
+  );
+  return { canceled: false, effects };
 });
 
 ipcMain.handle('document:read', async (event, filePath: string) => {
