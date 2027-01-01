@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { FlipHorizontal2, ArrowUpToLine, Trash2 } from 'lucide-react';
 import { useScenes } from '../../context/SceneContext';
+import { useRecording } from '../../context/RecordingContext';
+import { useStreaming } from '../../context/StreamingContext';
+import { useVirtualCamera } from '../../context/VirtualCameraContext';
 import { resolveCameraDevice, isPermissionError, getFileBaseName, type SourceStatusInfo } from '../../utils/sourceRecovery';
 import { TvStaticCanvas } from '../common/TvStaticCanvas';
 import { acquireCameraThumbnailVideo } from '../../utils/thumbnailStreamPool';
@@ -20,6 +23,14 @@ import {
 import { getMagicEffectsLibrarySnapshot, initMagicEffectsLibrary } from '../../effects/magicEffectsStore';
 import { drawTimeOverlays, activeTimeOverlayBounds } from '../time/TimeRenderer';
 import { drawCameraWithAiEnhancements, drawLiveCaptionsOnCanvas } from '../../ai/faceAutoFrame';
+import {
+  buildCameraCanvasFilter,
+  buildMediaCanvasFilter,
+  computePdfPageDrawRect,
+  isVideoImageSource,
+  resolveCameraAiSettings,
+  shouldRunPptAutoAdvance,
+} from '../../utils/studioProperties';
 import {
   AI_VISUAL_EVENT,
   getAiVisualSettings,
@@ -42,6 +53,7 @@ import { audioEngine } from '../../services/audioEngine';
 interface Props {
   selectedSourceId: string | null;
   onSelectSource: (id: string | null) => void;
+  isVisible?: boolean;
 }
 
 // Cached animated TV static frames so pure black elements remain visible on empty canvas
@@ -257,8 +269,12 @@ const formatVideoTime = (sec: number) => {
 
 // The canvas will now dynamically resize to its physical container dimensions
 
-export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
+export const PreviewArea = ({ selectedSourceId, onSelectSource, isVisible = true }: Props) => {
   const { state: sceneState, activeScene, dispatch } = useScenes();
+  const { isRecording } = useRecording();
+  const { isStreaming } = useStreaming();
+  const { isVCamActive } = useVirtualCamera();
+  const shouldKeepPreviewRunning = isVisible || isRecording || isStreaming || isVCamActive;
   const { t } = useLanguage();
   const { state: timeState, getTimeStateForScene, setClockPos, setStopwatchPos, setTimerPos } = useTime();
   const sceneStateRef = useRef(sceneState);
@@ -267,6 +283,7 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
   getTimeStateForSceneRef.current = getTimeStateForScene;
   const lastThumbRenderMsRef = useRef(0);
   const lastThumbTickRef = useRef(0);
+  const thumbCanvasMapRef = useRef<Map<string, HTMLCanvasElement>>(new Map());
   const timeStateRef = useRef(timeState);
   useEffect(() => {
     timeStateRef.current = timeState;
@@ -1031,12 +1048,28 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
               if (isVideo) {
                 const video = document.createElement('video');
                 video.src = dataUrl;
-                video.loop = true;
-                video.muted = !isSceneActive;
+                video.loop = source.videoLoop ?? true;
+                video.playbackRate = source.videoSpeed ?? 1;
+                video.muted = !isSceneActive || Boolean(source.videoMuted);
                 video.playsInline = true;
-                audioEngine.addMediaElementInput(source.id, video, 0, false, source.name || 'Video Source');
+                const volPct = source.videoVolume ?? 1;
+                const volDb = volPct <= 0 ? -60 : 20 * Math.log10(Math.max(0.001, volPct));
+                audioEngine.addMediaElementInput(
+                  source.id,
+                  video,
+                  volDb,
+                  Boolean(source.videoMuted),
+                  source.name || 'Video Source',
+                  Boolean(source.videoMonitor)
+                );
                 video.onloadeddata = () => {
-                  video.play().catch(console.error);
+                  const startSec = Math.max(0, source.videoStartSec ?? 0);
+                  if (startSec > 0 && Number.isFinite(video.duration)) {
+                    try { video.currentTime = Math.min(startSec, video.duration); } catch {}
+                  }
+                  if (source.videoAutoplay !== false) {
+                    video.play().catch(console.error);
+                  }
                   frameCache.current[source.id] = video;
                   setSourceStatus(source.id, null);
                 };
@@ -1187,6 +1220,12 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
             stream.getTracks().forEach(track => track.stop());
             (cached as HTMLVideoElement).srcObject = null;
           } catch (e) {}
+        } else if (typeof HTMLVideoElement !== 'undefined' && cached instanceof HTMLVideoElement) {
+          try {
+            cached.pause();
+            cached.removeAttribute('src');
+            cached.load();
+          } catch {}
         }
         const queued = frameQueueRef.current[sourceId];
         if (queued && queued.length > 0) {
@@ -1199,6 +1238,89 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
     });
 
   }, [sceneState.scenes, activeScene?.id, sourceRetryTick]); // Keep all presets alive across switches
+
+  // PowerPoint auto-advance timers: stop immediately when a source is removed, hidden, or disabled.
+  useEffect(() => {
+    const timers: number[] = [];
+    const activeSources = activeScene?.sources ?? [];
+    for (const src of activeSources) {
+      if (src.type !== 'powerpoint') continue;
+      if (!shouldRunPptAutoAdvance(src)) continue;
+      const intervalMs = Math.max(1000, Math.round((src.pptIntervalSec ?? 10) * 1000));
+      const timerId = window.setInterval(() => {
+        window.electronAPI?.nextPowerPointSlide?.(src.id);
+      }, intervalMs);
+      timers.push(timerId);
+    }
+    return () => {
+      for (const id of timers) {
+        window.clearInterval(id);
+      }
+    };
+  }, [activeScene?.id, activeScene?.sources]);
+
+  // Sync Video source playback settings (speed, loop, mute, volume, monitor, start/end) and controls
+  useEffect(() => {
+    const activeSources = activeScene?.sources ?? [];
+    for (const src of activeSources) {
+      if (!isVideoImageSource(src)) continue;
+      const el = frameCache.current[src.id];
+      if (!el || !(typeof HTMLVideoElement !== 'undefined' && el instanceof HTMLVideoElement)) continue;
+      const imgSrc = src as any;
+      const speed = Math.max(0.25, Math.min(4, Number(imgSrc.videoSpeed ?? 1)));
+      if (Math.abs(el.playbackRate - speed) > 0.01) el.playbackRate = speed;
+      el.loop = imgSrc.videoLoop !== false;
+      const volPct = Math.max(0, Math.min(1, Number(imgSrc.videoVolume ?? 1)));
+      const volDb = volPct <= 0 ? -60 : 20 * Math.log10(Math.max(0.001, volPct));
+      audioEngine.setExternalInputVolume(src.id, volDb);
+      audioEngine.setExternalInputMute(src.id, Boolean(imgSrc.videoMuted));
+      audioEngine.setExternalInputMonitor(src.id, Boolean(imgSrc.videoMonitor));
+    }
+
+    const onVideoControl = (e: Event) => {
+      const detail = (e as CustomEvent<{ sourceId: string; action: 'toggle-play' | 'restart' }>).detail;
+      if (!detail) return;
+      const el = frameCache.current[detail.sourceId];
+      if (!el || !(typeof HTMLVideoElement !== 'undefined' && el instanceof HTMLVideoElement)) return;
+      const src = activeScene?.sources.find((s) => s.id === detail.sourceId) as any;
+      const startSec = Math.max(0, Number(src?.videoStartSec ?? 0));
+      if (detail.action === 'restart') {
+        try { el.currentTime = Number.isFinite(el.duration) ? Math.min(startSec, el.duration) : startSec; } catch {}
+        el.play().catch(() => {});
+      } else if (detail.action === 'toggle-play') {
+        if (el.paused) el.play().catch(() => {});
+        else el.pause();
+      }
+    };
+    window.addEventListener('mystudio-video-control', onVideoControl);
+    return () => window.removeEventListener('mystudio-video-control', onVideoControl);
+  }, [activeScene?.id, activeScene?.sources]);
+
+  // Enforce optional video start/end bounds cleanly during playback
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      const activeSources = activeScene?.sources ?? [];
+      for (const src of activeSources) {
+        if (!isVideoImageSource(src)) continue;
+        const el = frameCache.current[src.id];
+        if (!el || !(typeof HTMLVideoElement !== 'undefined' && el instanceof HTMLVideoElement)) continue;
+        const imgSrc = src as any;
+        const startSec = Math.max(0, Number(imgSrc.videoStartSec ?? 0));
+        const endSec = typeof imgSrc.videoEndSec === 'number' && imgSrc.videoEndSec > startSec
+          ? imgSrc.videoEndSec
+          : 0;
+        if (endSec > 0 && el.currentTime >= endSec) {
+          if (imgSrc.videoLoop !== false) {
+            try { el.currentTime = startSec; } catch {}
+            if (el.paused && imgSrc.videoAutoplay !== false) el.play().catch(() => {});
+          } else {
+            el.pause();
+          }
+        }
+      }
+    }, 200);
+    return () => window.clearInterval(id);
+  }, [activeScene?.id, activeScene?.sources]);
 
   // Sync Layout to Native Engine for Recording
   useEffect(() => {
@@ -1565,11 +1687,35 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
         const h = source.transform.height;
 
         if (source.type === 'camera' || source.type === 'screen' || source.type === 'image' || source.type === 'pdf' || source.type === 'powerpoint' || source.type === 'youtube' || source.type === 'web') {
-          if (source.cornerRadius && source.cornerRadius > 0) {
-            const r = Math.min(w, h) * (source.cornerRadius / 200);
+          const cornerR = source.cornerRadius && source.cornerRadius > 0
+            ? Math.min(w, h) * (source.cornerRadius / 200)
+            : 0;
+          const borderW = source.borderWidth && source.borderWidth > 0 ? source.borderWidth : 0;
+          const borderCol = source.borderColor || '#FFFFFF';
+
+          // Drop shadow drawn onto the main canvas before clipping (appears in recording & stream)
+          if (source.shadowEnabled) {
+            ctx.save();
+            ctx.shadowColor = 'rgba(0, 0, 0, 0.45)';
+            ctx.shadowBlur = 24;
+            ctx.shadowOffsetX = 0;
+            ctx.shadowOffsetY = 8;
+            ctx.fillStyle = '#000000';
+            ctx.beginPath();
+            if (cornerR > 0 && ctx.roundRect) {
+              ctx.roundRect(x, y, w, h, cornerR);
+            } else {
+              ctx.rect(x, y, w, h);
+            }
+            ctx.fill();
+            ctx.restore();
+          }
+
+          ctx.save();
+          if (cornerR > 0) {
             ctx.beginPath();
             if (ctx.roundRect) {
-              ctx.roundRect(x, y, w, h, r);
+              ctx.roundRect(x, y, w, h, cornerR);
             } else {
               ctx.rect(x, y, w, h);
             }
@@ -1577,8 +1723,14 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
           }
 
           if (source.type === 'pdf') {
-            ctx.fillStyle = '#454b51'; 
-            ctx.fillRect(x, y, w, h);
+            const pdfBg = source.pdfBackground || 'dark';
+            if (pdfBg === 'white') {
+              ctx.fillStyle = '#FFFFFF';
+              ctx.fillRect(x, y, w, h);
+            } else if (pdfBg === 'dark') {
+              ctx.fillStyle = '#454b51';
+              ctx.fillRect(x, y, w, h);
+            }
           }
 
           const cacheKey = source.type === 'pdf' ? `${source.id}_${source.currentPage || 1}` : source.id;
@@ -1605,17 +1757,31 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
                   const pfw = pgFrame.width || 0;
                   const pfh = pgFrame.height || 0;
                   if (pfw > 0 && pfh > 0) {
-                    const pdfAr = pfw / pfh;
-                    // Fit to height so it matches ManyCam aspect ratio perfectly, scaled by zoom
-                    const drawH = h * zoom;
-                    const drawW = h * pdfAr * zoom;
-                    const offsetX = (w - drawW) / 2;
-                    
+                    const pdfFit = source.pdfFit || 'page';
+                    const pdfRot = source.pdfRotation || 0;
+                    const { drawW, drawH, offsetX } = computePdfPageDrawRect(pfw, pfh, w, h, pdfFit, zoom, pdfRot);
+                    const cxPage = x + offsetX + drawW / 2;
+                    const cyPage = y + yOffset + drawH / 2;
+                    const normRot = ((Math.round(pdfRot / 90) * 90) % 360 + 360) % 360;
+                    const swapped = normRot === 90 || normRot === 270;
+
                     ctx.save();
                     ctx.beginPath();
                     ctx.rect(x, y, w, h);
                     ctx.clip();
-                    ctx.drawImage(pgFrame, 0, 0, pfw, pfh, x + offsetX, y + yOffset, drawW, drawH);
+                    ctx.translate(cxPage, cyPage);
+                    if (normRot !== 0) ctx.rotate((normRot * Math.PI) / 180);
+                    ctx.drawImage(
+                      pgFrame,
+                      0,
+                      0,
+                      pfw,
+                      pfh,
+                      -(swapped ? drawH : drawW) / 2,
+                      -(swapped ? drawW : drawH) / 2,
+                      swapped ? drawH : drawW,
+                      swapped ? drawW : drawH
+                    );
                     ctx.restore();
                     return drawH;
                   }
@@ -1669,6 +1835,31 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
                     ctx.fill();
                   }
                 }
+
+                // Draw PDF page number badge directly onto canvas (appears in recording & stream)
+                if (source.pdfShowPageNumber) {
+                  const badgeText = `${currentPageNum} / ${totalPages}`;
+                  ctx.save();
+                  ctx.font = '600 18px "Segoe UI", system-ui, sans-serif';
+                  const tw = ctx.measureText(badgeText).width;
+                  const bw = tw + 20;
+                  const bh = 30;
+                  const bx = x + w - bw - 14;
+                  const by = y + h - bh - 14;
+                  ctx.fillStyle = 'rgba(15, 23, 42, 0.78)';
+                  ctx.beginPath();
+                  if (ctx.roundRect) {
+                    ctx.roundRect(bx, by, bw, bh, 6);
+                  } else {
+                    ctx.rect(bx, by, bw, bh);
+                  }
+                  ctx.fill();
+                  ctx.fillStyle = '#FFFFFF';
+                  ctx.textBaseline = 'middle';
+                  ctx.textAlign = 'center';
+                  ctx.fillText(badgeText, bx + bw / 2, by + bh / 2);
+                  ctx.restore();
+                }
               }
             } else if (source.type === 'powerpoint') {
               const zoom = source.zoom || 1;
@@ -1679,7 +1870,8 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
               const sh = fh - sy - Math.max(Math.round(fh * 0.022), source.crop.bottom);
 
               if (sw > 0 && sh > 0) {
-                const fitScale = Math.max(w / sw, h / sh) * zoom;
+                const useContain = source.pptFit === 'fit';
+                const fitScale = (useContain ? Math.min(w / sw, h / sh) : Math.max(w / sw, h / sh)) * zoom;
                 const drawW = sw * fitScale;
                 const drawH = sh * fitScale;
                 const offsetX = (w - drawW) / 2;
@@ -1708,7 +1900,10 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
               const sh = baseSh - Math.max(0, source.crop.top) - Math.max(0, source.crop.bottom);
 
               if (sw > 0 && sh > 0) {
-                const fitScale = Math.min(w / sw, h / sh) * zoom;
+                const mediaFitMode = source.type === 'image' ? (source.mediaFit || 'fit') : 'fit';
+                const fitScale = (mediaFitMode === 'fill' || mediaFitMode === 'crop'
+                  ? Math.max(w / sw, h / sh)
+                  : Math.min(w / sw, h / sh)) * zoom;
                 const drawW = sw * fitScale;
                 const drawH = sh * fitScale;
                 const offsetX = (w - drawW) / 2;
@@ -1722,6 +1917,8 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
                   ctx.fillStyle = '#ffffff';
                   ctx.fillRect(x + offsetX, y + offsetY, drawW, drawH);
                 }
+                const mediaFilter = source.type === 'image' ? buildMediaCanvasFilter(source.mediaPicture) : 'none';
+                if (mediaFilter !== 'none') ctx.filter = mediaFilter;
                 ctx.drawImage(frame, sx, sy, sw, sh, x + offsetX, y + offsetY, drawW, drawH);
                 ctx.restore();
               }
@@ -1738,8 +1935,17 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
                     registerCameraFrameForFaceCheck(source.id, frame, fw, fh);
                   }
                   const sceneAi = getAiVisualSettingsForScene(targetScene.id);
-                  drawCameraWithAiEnhancements(ctx, source.id, frame, sx, sy, sw, sh, x, y, w, h, zoom, Boolean(source.flipX), Boolean(source.flipY), (source as any).chromaMaskStrokes, sceneAi);
-                  if (needsFaceTracking) {
+                  const { ai: camAi, solidBackdropColor } = resolveCameraAiSettings(sceneAi, source);
+                  const camFilter = buildCameraCanvasFilter(source.cameraPicture);
+                  if (camFilter !== 'none') {
+                    ctx.save();
+                    ctx.filter = camFilter;
+                    drawCameraWithAiEnhancements(ctx, source.id, frame, sx, sy, sw, sh, x, y, w, h, zoom, Boolean(source.flipX), Boolean(source.flipY), (source as any).chromaMaskStrokes, camAi, solidBackdropColor, isThumbnail);
+                    ctx.restore();
+                  } else {
+                    drawCameraWithAiEnhancements(ctx, source.id, frame, sx, sy, sw, sh, x, y, w, h, zoom, Boolean(source.flipX), Boolean(source.flipY), (source as any).chromaMaskStrokes, camAi, solidBackdropColor, isThumbnail);
+                  }
+                  if (needsFaceTracking && !isThumbnail) {
                     const normFaces = updateAndGetTrackedFacesForSource(source.id, frame, fw, fh, now, true);
                     const drawW = w * zoom;
                     const drawH = h * zoom;
@@ -1795,6 +2001,22 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
             ctx.fillStyle = statusInfo ? '#94A3B8' : '#64748B';
             ctx.font = '500 22px -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif';
             ctx.fillText(statusInfo ? statusInfo.message : 'Connecting...', x + 24, y + 42);
+            ctx.restore();
+          }
+          ctx.restore(); // End rounded-corner clip
+
+          // Border drawn onto the main canvas outside the clip (appears in recording & stream)
+          if (borderW > 0) {
+            ctx.save();
+            ctx.strokeStyle = borderCol;
+            ctx.lineWidth = borderW;
+            ctx.beginPath();
+            if (cornerR > 0 && ctx.roundRect) {
+              ctx.roundRect(x, y, w, h, cornerR);
+            } else {
+              ctx.rect(x, y, w, h);
+            }
+            ctx.stroke();
             ctx.restore();
           }
         } 
@@ -2377,14 +2599,33 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
       if (now - lastThumbTickRef.current >= thumbInterval) {
         lastThumbTickRef.current = now;
         const tStart = performance.now();
-        for (const scene of sceneStateRef.current.scenes) {
-          const thumbCanvas = document.querySelector<HTMLCanvasElement>(`canvas[data-preset-canvas="${scene.id}"]`);
-          if (!thumbCanvas) continue;
-          const thumbCtx = thumbCanvas.getContext('2d');
-          if (!thumbCtx) continue;
-          if (thumbCanvas.width !== 320) thumbCanvas.width = 320;
-          if (thumbCanvas.height !== 180) thumbCanvas.height = 180;
-          renderSceneToContext(scene, thumbCtx, 320, 180, dt, now, true);
+        const thumbMap = thumbCanvasMapRef.current;
+        const activeIds = new Set(sceneStateRef.current.scenes.map(s => s.id));
+        for (const cachedId of Array.from(thumbMap.keys())) {
+          const el = thumbMap.get(cachedId);
+          if (!activeIds.has(cachedId) || !el || !el.isConnected) {
+            thumbMap.delete(cachedId);
+          }
+        }
+        const shouldScanDom = thumbMap.size > 0 || Boolean(document.querySelector('canvas[data-preset-canvas]'));
+        if (shouldScanDom) {
+          for (const scene of sceneStateRef.current.scenes) {
+            let thumbCanvas = thumbMap.get(scene.id) ?? null;
+            if (!thumbCanvas || !thumbCanvas.isConnected) {
+              thumbCanvas = document.querySelector<HTMLCanvasElement>(`canvas[data-preset-canvas="${scene.id}"]`);
+              if (thumbCanvas) {
+                thumbMap.set(scene.id, thumbCanvas);
+              } else {
+                thumbMap.delete(scene.id);
+                continue;
+              }
+            }
+            const thumbCtx = thumbCanvas.getContext('2d');
+            if (!thumbCtx) continue;
+            if (thumbCanvas.width !== 320) thumbCanvas.width = 320;
+            if (thumbCanvas.height !== 180) thumbCanvas.height = 180;
+            renderSceneToContext(scene, thumbCtx, 320, 180, dt, now, true);
+          }
         }
         lastThumbRenderMsRef.current = performance.now() - tStart;
       }
@@ -2414,6 +2655,11 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
     document.addEventListener('visibilitychange', syncBackgroundTicker);
     syncBackgroundTicker();
 
+    if (!shouldKeepPreviewRunning) return;
+
+    // Immediately redraw preset thumbnails on resume
+    lastThumbTickRef.current = 0;
+
     animationId = requestAnimationFrame(rafLoop);
     return () => {
       cancelAnimationFrame(animationId);
@@ -2422,7 +2668,7 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
       window.removeEventListener('mystudio-window-visibility', syncBackgroundTicker);
       document.removeEventListener('visibilitychange', syncBackgroundTicker);
     };
-  }, [activeScene, selectedSourceId]);
+  }, [activeScene, selectedSourceId, shouldKeepPreviewRunning]);
 
   // 3. Mouse Interactions (Drag & Resize)
   const getLogicalMousePos = (e: React.MouseEvent | React.WheelEvent) => {
@@ -3380,7 +3626,7 @@ export const PreviewArea = ({ selectedSourceId, onSelectSource }: Props) => {
           className="w-full h-full block"
           onContextMenu={(e) => {
             e.preventDefault();
-            window.dispatchEvent(new CustomEvent('open-source-menu', { detail: { x: e.clientX, y: e.clientY } }));
+            window.dispatchEvent(new CustomEvent('open-source-menu', { detail: { x: e.clientX, y: e.clientY, variant: 'preview' } }));
           }}
           onMouseDown={handleMouseDown}
           onDoubleClick={handleDoubleClick}

@@ -569,6 +569,7 @@ class AudioEngine {
       stream?: MediaStream;
       volumeDb: number;
       muted: boolean;
+      monitorConnected?: boolean;
       label: string;
     }
   >();
@@ -640,7 +641,8 @@ class AudioEngine {
     element: HTMLMediaElement,
     volumeDb = 0,
     muted = false,
-    label?: string
+    label?: string,
+    monitor = false
   ): boolean {
     if (this.externalChannels.has(sourceId)) return true;
     const ctx = this.getAudioContext();
@@ -651,18 +653,38 @@ class AudioEngine {
       gain.gain.value = muted ? 0 : this.dbToLinear(volumeDb);
       node.connect(gain);
       gain.connect(this.masterGain);
-      gain.connect(ctx.destination);
+      if (monitor) {
+        gain.connect(ctx.destination);
+      }
       this.externalChannels.set(sourceId, {
         node,
         gain,
         volumeDb,
         muted,
+        monitorConnected: monitor,
         label: label || sourceId,
       });
       this.notifyExternalChanged();
       return true;
     } catch {
       return false;
+    }
+  }
+
+  public setExternalInputMonitor(sourceId: string, monitor: boolean): void {
+    const ch = this.externalChannels.get(sourceId);
+    const ctx = this.ctx;
+    if (!ch || !ctx) return;
+    if (monitor && !ch.monitorConnected) {
+      try {
+        ch.gain.connect(ctx.destination);
+        ch.monitorConnected = true;
+      } catch {}
+    } else if (!monitor && ch.monitorConnected) {
+      try {
+        ch.gain.disconnect(ctx.destination);
+        ch.monitorConnected = false;
+      } catch {}
     }
   }
 

@@ -1,16 +1,15 @@
 import { Header } from './components/layout/Header';
 import { MainLayout } from './components/layout/MainLayout';
-import { ScenePanel } from './components/scenes/ScenePanel';
 import { PreviewArea } from './components/preview/PreviewArea';
 import { SourcePanel } from './components/sources/SourcePanel';
 import { PropertiesPanel } from './components/sources/PropertiesPanel';
+import { StudioPropertiesBar } from './components/sources/StudioPropertiesBar';
 import { AudioMixer } from './components/audio/AudioMixer';
 import { RecordingSettings } from './components/recording/RecordingSettings';
 import { StreamingSettings } from './components/streaming/StreamingSettings';
 import { PresetsPanel } from './components/sidebar/PresetsPanel';
 import { EffectsPanel } from './components/effects/EffectsPanel';
 import { TimePanel } from './components/time/TimePanel';
-import { BackgroundPanel } from './components/effects/BackgroundPanel';
 import { LowerThirdsPanel } from './components/effects/LowerThirdsPanel';
 import { MagicEffectsPanel } from './components/effects/MagicEffectsPanel';
 import { GalleryPanel } from './components/gallery/GalleryPanel';
@@ -107,6 +106,7 @@ function LicenseLockGuard({
 
 function App() {
   const [selectedSourceId, setSelectedSourceId] = useState<string | null>(null);
+  const [studioPropertiesOpen, setStudioPropertiesOpen] = useState(false);
   const [appMode, setAppMode] = useState<'studio' | 'editor'>('studio');
   const [hasOpenedEditor, setHasOpenedEditor] = useState<boolean>(false);
   const [isEditorRecordingVoice, setIsEditorRecordingVoice] = useState<boolean>(false);
@@ -435,11 +435,20 @@ function App() {
       const customEvent = e as CustomEvent;
       setSelectedSourceId(customEvent.detail);
     };
+    const handleOpenProperties = (e: Event) => {
+      const customEvent = e as CustomEvent<string | null | undefined>;
+      if (customEvent.detail) {
+        setSelectedSourceId(customEvent.detail);
+      }
+      setStudioPropertiesOpen(true);
+    };
     window.addEventListener('open-source-menu', handleOpenMenu);
     window.addEventListener('select-source', handleSelectSource);
+    window.addEventListener('mystudio-open-properties', handleOpenProperties);
     return () => {
       window.removeEventListener('open-source-menu', handleOpenMenu);
       window.removeEventListener('select-source', handleSelectSource);
+      window.removeEventListener('mystudio-open-properties', handleOpenProperties);
     };
   }, []);
 
@@ -456,7 +465,6 @@ function App() {
       {tab === 'audio' && <AudioMixer />}
       {tab === 'effects' && <EffectsPanel selectedSourceId={selectedSourceId} />}
       {tab === 'time' && <TimePanel />}
-      {tab === 'background' && <BackgroundPanel />}
       {tab === 'lowerthirds' && <LowerThirdsPanel />}
       {tab === 'magic' && <MagicEffectsPanel />}
       {tab === 'gallery' && <GalleryPanel />}
@@ -505,7 +513,7 @@ function App() {
                         setIsSettingsModalOpen(true);
                       }}
                     />}
-                    preview={<PreviewArea selectedSourceId={selectedSourceId} onSelectSource={setSelectedSourceId} />}
+                    preview={<PreviewArea selectedSourceId={selectedSourceId} onSelectSource={setSelectedSourceId} isVisible={appMode === 'studio'} />}
                     controls={<Controls
                       onOpenSettings={() => {
                         setSettingsTab('general');
@@ -513,11 +521,17 @@ function App() {
                       }}
                       onOpenSidebarTab={setLeftSidebarTab}
                     />}
-                    scenes={<ScenePanel />}
                     leftPanel={renderSidebarPanel(leftSidebarTab, () => setLeftSidebarTab(null))}
                     leftActiveTab={leftSidebarTab}
                     onLeftTabChange={setLeftSidebarTab}
                       rightPanel={<AiCopilotDrawer />}
+                      propertiesOpen={studioPropertiesOpen && Boolean(selectedSourceId)}
+                      propertiesPanel={
+                        <StudioPropertiesBar
+                          selectedSourceId={selectedSourceId}
+                          onClose={() => setStudioPropertiesOpen(false)}
+                        />
+                      }
                     />
                   </div>
                   {(hasOpenedEditor || appMode === 'editor') && (

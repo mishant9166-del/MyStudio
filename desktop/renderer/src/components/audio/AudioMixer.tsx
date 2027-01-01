@@ -49,13 +49,18 @@ const VOICE_EFFECTS = [
 ];
 
 const MicAudioMeter = ({ sourceId }: { sourceId: string }) => {
-  const [level, setLevel] = useState(0);
+  const barRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     let animId: number;
+    let lastRounded = -1;
     const update = () => {
       const cur = audioEngine.getInputLevel(sourceId);
-      setLevel(cur);
+      const rounded = Math.max(0, Math.min(100, Math.round(cur)));
+      if (rounded !== lastRounded && barRef.current) {
+        lastRounded = rounded;
+        barRef.current.style.width = `${rounded}%`;
+      }
       animId = requestAnimationFrame(update);
     };
     animId = requestAnimationFrame(update);
@@ -65,9 +70,10 @@ const MicAudioMeter = ({ sourceId }: { sourceId: string }) => {
   return (
     <div className="w-full px-2.5 py-0.5">
       <div className="h-0.5 w-full bg-slate-100 rounded-full overflow-hidden">
-        <div 
+        <div
+          ref={barRef}
           className="h-full bg-[#10b981] transition-all duration-75 rounded-full"
-          style={{ width: `${level}%` }}
+          style={{ width: '0%' }}
         />
       </div>
     </div>

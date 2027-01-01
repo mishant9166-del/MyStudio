@@ -4,7 +4,7 @@ import { useRecording } from '../../context/RecordingContext';
 import { useStreaming } from '../../context/StreamingContext';
 import { useAudio } from '../../context/AudioContext';
 import { useScenes } from '../../context/SceneContext';
-import { Video, Radio, Camera, Mic, MicOff, Monitor, PlusSquare, Volume2, VolumeX, Maximize, Settings } from 'lucide-react';
+import { Video, Radio, Camera, Mic, MicOff, Monitor, PlusSquare, Plus, MoreHorizontal, Volume2, VolumeX, Maximize, Settings } from 'lucide-react';
 import { StreamConfigModal } from '../streaming/StreamConfigModal';
 import { useLanguage } from '../../context/LanguageContext';
 import type { SidebarTab } from '../layout/MainLayout';
@@ -25,15 +25,19 @@ export const Controls = ({
   const { isRecording, isPaused, isSaving, recordingTime, startRecording, stopRecording, pauseRecording, resumeRecording } = useRecording();
   const { isStreaming } = useStreaming();
   const { state: audioState, dispatch: audioDispatch } = useAudio();
-  const { activeScene, dispatch: sceneDispatch } = useScenes();
+  const { state: sceneState, activeScene, dispatch: sceneDispatch } = useScenes();
 
   const [showStreamingModal, setShowStreamingModal] = useState(false);
   const [showScreenPicker, setShowScreenPicker] = useState(false);
+  const [showPresetOverflow, setShowPresetOverflow] = useState(false);
+  const [presetContainerWidth, setPresetContainerWidth] = useState(320);
   const [screenDisplays, setScreenDisplays] = useState<DisplayDevice[]>([]);
   const [screenWindows, setScreenWindows] = useState<Array<{ id: string; name: string }>>([]);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [countdown, setCountdown] = useState<number | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const presetContainerRef = useRef<HTMLDivElement>(null);
+  const presetOverflowRef = useRef<HTMLDivElement>(null);
 
   const hasVisibleCamera = Boolean(activeScene?.sources?.some((s) => s.type === 'camera' && s.visible));
   const micSources = audioState.sources.filter((s) => s.type === 'mic');
@@ -227,6 +231,9 @@ export const Controls = ({
       if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
         setShowScreenPicker(false);
       }
+      if (presetOverflowRef.current && !presetOverflowRef.current.contains(event.target as Node)) {
+        setShowPresetOverflow(false);
+      }
     };
     const handleRemoteSnapshot = () => {
       handleTakeSnapshot();
@@ -238,6 +245,60 @@ export const Controls = ({
       document.removeEventListener('mousedown', handleClickOutside);
     };
   }, []);
+
+  useEffect(() => {
+    const el = presetContainerRef.current;
+    if (!el) return;
+    const updateWidth = () => {
+      const style = window.getComputedStyle(el);
+      const padX = (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0);
+      setPresetContainerWidth(Math.max(0, Math.floor(el.clientWidth - padX)));
+    };
+    updateWidth();
+    const raf = requestAnimationFrame(updateWidth);
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(updateWidth) : null;
+    ro?.observe(el);
+    window.addEventListener('resize', updateWidth);
+    return () => {
+      cancelAnimationFrame(raf);
+      ro?.disconnect();
+      window.removeEventListener('resize', updateWidth);
+    };
+  }, [isRecording, isStreaming, isPaused, isSaving, sceneState.scenes.length]);
+
+  const handleSelectPreset = (id: string) => {
+    sceneDispatch({ type: 'SELECT_SCENE', payload: { id } });
+    setShowPresetOverflow(false);
+  };
+
+  const handleAddPreset = () => {
+    sceneDispatch({ type: 'ADD_SCENE', payload: { name: `Preset ${sceneState.scenes.length + 1}` } });
+    setShowPresetOverflow(false);
+  };
+
+  // Compute how many 28px preset buttons fit alongside "+" (and "⋯" when overflowing)
+  const SLOT_W = 32; // 28px button + 4px gap
+  const allScenes = sceneState.scenes;
+  const activeIdx = allScenes.findIndex((s) => s.id === activeScene?.id);
+  const SAFETY_PX = 24;
+  const ADD_BTN_PX = 28;
+  const allFit = allScenes.length * SLOT_W + ADD_BTN_PX + SAFETY_PX <= presetContainerWidth;
+  const maxVisibleSlots = allFit
+    ? allScenes.length
+    : Math.max(1, Math.floor((presetContainerWidth - ADD_BTN_PX - SLOT_W - SAFETY_PX) / SLOT_W));
+
+  const visibleEntries = (() => {
+    const indexed = allScenes.map((scene, index) => ({ scene, index }));
+    if (allFit || indexed.length <= maxVisibleSlots) return indexed;
+    if (activeIdx < maxVisibleSlots) return indexed.slice(0, maxVisibleSlots);
+    // Keep the active preset visible even if it sits in the overflow range
+    return [...indexed.slice(0, Math.max(0, maxVisibleSlots - 1)), indexed[activeIdx]];
+  })();
+
+  const visibleIdSet = new Set(visibleEntries.map((entry) => entry.scene.id));
+  const overflowEntries = allScenes
+    .map((scene, index) => ({ scene, index }))
+    .filter((entry) => !visibleIdSet.has(entry.scene.id));
 
   const iconBtnClass = (active = false, danger = false) =>
     `h-8 px-2.5 rounded-lg flex items-center gap-1.5 text-xs font-medium transition-colors cursor-pointer shrink-0 ${
@@ -362,8 +423,91 @@ export const Controls = ({
           )}
         </div>
 
+        {/* Preset Switcher: Numbered Buttons + Overflow + Add */}
+        <div
+          ref={presetContainerRef}
+          data-testid="bottom-bar-presets"
+          className="flex items-center justify-center gap-1 min-w-0 flex-1 px-2"
+        >
+          <div className="flex items-center gap-1 min-w-0 relative" ref={presetOverflowRef}>
+            {visibleEntries.map(({ scene, index }) => {
+              const isActive = activeScene?.id === scene.id;
+              return (
+                <button
+                  key={scene.id}
+                  type="button"
+                  data-preset-btn={index + 1}
+                  onClick={() => handleSelectPreset(scene.id)}
+                  title={`${index + 1}. ${scene.name}`}
+                  aria-label={`${scene.name}`}
+                  aria-pressed={isActive}
+                  className={`w-7 h-7 rounded-md text-xs font-semibold flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
+                    isActive
+                      ? 'bg-[#0088FF] dark:bg-[#00C4CC] text-white dark:text-[#111315] shadow-sm'
+                      : 'bg-slate-100 hover:bg-slate-200 dark:bg-[#252830] dark:hover:bg-[#2F333B] text-slate-700 dark:text-slate-200'
+                  }`}
+                >
+                  {index + 1}
+                </button>
+              );
+            })}
+
+            {overflowEntries.length > 0 && (
+              <>
+                <button
+                  type="button"
+                  data-testid="preset-overflow-btn"
+                  onClick={() => setShowPresetOverflow((prev) => !prev)}
+                  title={t('More presets')}
+                  aria-label={t('More presets')}
+                  className="w-7 h-7 rounded-md flex items-center justify-center shrink-0 bg-slate-100 hover:bg-slate-200 dark:bg-[#252830] dark:hover:bg-[#2F333B] text-slate-600 dark:text-slate-300 cursor-pointer"
+                >
+                  <MoreHorizontal className="w-3.5 h-3.5" strokeWidth={2} />
+                </button>
+
+                {showPresetOverflow && (
+                  <div
+                    data-testid="preset-overflow-popover"
+                    className="absolute bottom-10 right-0 w-48 max-h-60 overflow-y-auto rounded-xl bg-white dark:bg-[#1E2028] border border-slate-200 dark:border-[#2E323D] shadow-xl p-1.5 z-[9999]"
+                  >
+                    {overflowEntries.map(({ scene, index }) => {
+                      const isActive = activeScene?.id === scene.id;
+                      return (
+                        <button
+                          key={scene.id}
+                          type="button"
+                          onClick={() => handleSelectPreset(scene.id)}
+                          className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs flex items-center gap-2 cursor-pointer ${
+                            isActive
+                              ? 'bg-[#0088FF]/15 text-[#0088FF] dark:bg-[#00C4CC]/15 dark:text-[#00C4CC] font-semibold'
+                              : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#2A2D37]'
+                          }`}
+                        >
+                          <span className="w-5 text-center font-mono text-[11px] opacity-70">{index + 1}</span>
+                          <span className="truncate flex-1">{scene.name}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </>
+            )}
+
+            <button
+              type="button"
+              data-control="add-preset"
+              onClick={handleAddPreset}
+              title={t('Add Preset')}
+              aria-label={t('Add Preset')}
+              className="w-7 h-7 rounded-md flex items-center justify-center shrink-0 border border-dashed border-slate-300 dark:border-[#3A3F4B] hover:border-[#0088FF] dark:hover:border-[#00C4CC] text-slate-500 dark:text-slate-300 hover:text-[#0088FF] dark:hover:text-[#00C4CC] transition-colors cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" strokeWidth={2.2} />
+            </button>
+          </div>
+        </div>
+
         {/* Center: Record with Timer, Go Live, Snapshot */}
-        <div className="flex items-center justify-center gap-3 shrink-0 px-2">
+        <div className="flex items-center justify-center gap-2 shrink-0 px-1.5">
           <div className="relative flex items-center gap-2">
             {isRecording && (
               <div className="flex items-center gap-2 mr-1">
